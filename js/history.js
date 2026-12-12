@@ -1,4 +1,5 @@
 /* Copyright 2014, Blaise Tine. */
+import { swapTiles, recordBytes } from './tileUndo.js';
 
 //--
 var MAX_BUFFER_SIZE = 40000000; // 40 MB
@@ -22,9 +23,6 @@ var History = function () {
     this.doc = null;
 
     //--
-    this.colorBufferPrev = null;    // active layer pixels before the current stroke
-
-    //--
     this.canvasWidth = 0;
     this.canvasHeight = 0;
     this.changes = null;
@@ -44,13 +42,7 @@ History.prototype.attachDocument = function (doc) {
     var that = this;
     this.doc = doc;
     doc.on('reset', function () { that.reset(doc.width, doc.height); });
-    doc.on('layers', function () { that.__snapshot(); });
-    doc.on('active', function () { that.__snapshot(); });
 };
-
-Object.defineProperty(History.prototype, 'activeLayer', {
-    get: function () { return this.doc.activeLayer; }
-});
 
 History.prototype.reset = function (canvasWidth, canvasHeight) {
     //--
@@ -68,11 +60,6 @@ History.prototype.reset = function (canvasWidth, canvasHeight) {
     app.historyNext.enable(false);
 };
 
-History.prototype.__snapshot = function () {
-    //--
-    var layer = this.doc.activeLayer;
-    this.colorBufferPrev = layer ? new Uint32Array(layer.colorBuffer) : null;
-};
 
 History.prototype.addLayerNew = function (index) {
     //--
@@ -171,127 +158,31 @@ History.prototype.__revertLayerMove = function (index, change) {
     this.replaceIndex = -1;
 };
 
-// dirtyRectsList: linked list of {buffer: Uint32Array of packed tile rects, size, next}
-History.prototype.addLayerDraw = function (dirtyRectsList) {
+// record: a TileRecord from the stroke recorder; it owns its layer, so undo/redo do not depend on
+// which layer is active
+History.prototype.addLayerDraw = function (record) {
     //--
-    var canvasWidth     = this.canvasWidth;
-    var canvasHeight    = this.canvasHeight;
-    var colorBuffer     = this.activeLayer.colorBuffer;
-    var colorBufferPrev = this.colorBufferPrev;
-
-    //--
-    var prevData = null;
-    var storageSize = 0;
-
-    //--
-    for (var list = dirtyRectsList; list; list = list.next)
-    for (var r = 0, dirtyRects = list.buffer, numRects = list.size; r < numRects; ++r) {
-        var rect = dirtyRects[r];
-        if (rect == 0) continue;
-
-        //--
-        var x0 = Math.min((rect & 0xff) << 5, canvasWidth);
-        var y0 = Math.min(((rect >> 8) & 0xff) << 5, canvasHeight);
-        var x1 = Math.min(((rect >> 16) & 0xff) << 5, canvasWidth);
-        var y1 = Math.min((rect >>> 24) << 5, canvasHeight);
-
-        //--
-        var width  = x1 - x0;
-        var height = y1 - y0;
-        var colorBufferNew = new Uint32Array(width * height);
-
-        //--
-        for (var y = 0; y < height; ++y) {
-            //--
-            var row_i = y * width;
-            var row_j = x0 + (y + y0) * canvasWidth;
-            //--
-            for (var x = 0; x < width; ++x) {
-                //--
-                var i = x + row_i;
-                var j = x + row_j;
-                //--
-                colorBufferNew[i]  = colorBufferPrev[j];
-                colorBufferPrev[j] = colorBuffer[j];
-            }
-        }
-
-        //--
-        var data = {
-            colorBuffer: colorBufferNew,
-            x0: x0,
-            y0: y0,
-            x1: x1,
-            y1: y1,
-            next: null
-        };
-        data.next = prevData;
-        prevData = data;
-
-        //--
-        storageSize += 6 * 8 + colorBufferNew.length * 4;
-    }
-
-    //--
-    if (prevData) {
-        // the record owns its layer: undo/redo must not depend on which layer is active
-        this.__add(RecordType.LAYER_DRAW, {layer:this.activeLayer, rects:prevData}, 8 + storageSize);
-    }
+    this.__add(RecordType.LAYER_DRAW, record, recordBytes(record));
 };
 
 History.prototype.__revertLayerDraw = function (index, change) {
     //--
-    var canvasWidth     = this.canvasWidth;
-    var canvasHeight    = this.canvasHeight;
-    var layer           = change.data.layer;
-    var colorBuffer     = layer.colorBuffer;
-    var isActiveLayer   = (layer === this.activeLayer);
-    var colorBufferPrev = this.colorBufferPrev;
-
-    //--
-    // Each rect swaps its saved pixels with the layer, so each step is its own inverse.
-    // Rects may overlap: the list is reversed after every revert so that the next revert
-    // (redo after undo, undo after redo) replays the swaps in mirror order.
-    var currData = change.data.rects;
-    var reversed = null;
-    while (currData) {
-        //--
-        var x0     = currData.x0;
-        var y0     = currData.y0;
-        var width  = currData.x1 - x0;
-        var height = currData.y1 - y0;
-        var colorBufferNew = currData.colorBuffer;
-        //--
-        for (var y = 0; y < height; ++y) {
-            //--
-            var row_i = y * width;
-            var row_j = x0 + (y + y0) * canvasWidth;
-            //--
-            for (var x = 0; x < width; ++x) {
-                //--
-                var i = x + row_i;
-                var j = x + row_j;
-                //--
-                var color          = colorBufferNew[i];
-                colorBufferNew[i]  = colorBuffer[j];
-                colorBuffer[j]     = color;
-                if (isActiveLayer) {
-                    colorBufferPrev[j] = color;
-                }
-            }
-        }
-        //--
-        var next = currData.next;
-        currData.next = reversed;
-        reversed = currData;
-        currData = next;
-    }
-    change.data.rects = reversed;
-
-    //--
+    var record = change.data;
+    var layer  = record.layer;
     console.assert(this.doc.layers.indexOf(layer) >= 0, 'undo record for a layer that is not in the document');
+
+    //--
+    swapTiles(record, this.canvasWidth);
     this.doc.layerChanged(layer, 'pixels');
-    app.device.present(0, 0, canvasWidth, canvasHeight);
+
+    //--
+    var x0 = this.canvasWidth, y0 = this.canvasHeight, x1 = 0, y1 = 0;
+    for (var i = 0; i < record.tiles.length; ++i) {
+        var t = record.tiles[i];
+        x0 = Math.min(x0, t.x); y0 = Math.min(y0, t.y);
+        x1 = Math.max(x1, t.x + t.w); y1 = Math.max(y1, t.y + t.h);
+    }
+    app.device.present(x0, y0, x1, y1);
 };
 
 History.prototype.prev = function () {

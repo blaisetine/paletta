@@ -42,7 +42,7 @@ describe('layer panel and history (B1, B2, B6, B10, C1)', () => {
     bottom.colorBuffer.fill(0xff00ff00);
     lp.setActiveLayer(1);
     top.colorBuffer.fill(0xff0000ff);
-    history.addLayerDraw({ buffer: new Uint32Array([(1 << 24) | (1 << 16)]), size: 1, next: null });
+    history.addLayerDraw({ layer: top, tiles: [{ x: 0, y: 0, w: 32, h: 32, pixels: new Uint32Array(32 * 32) }] });
     lp.setActiveLayer(0);
     history.prev();
     expect(top.colorBuffer.every((v) => v === 0)).toBe(true);
@@ -73,29 +73,6 @@ describe('layer panel and history (B1, B2, B6, B10, C1)', () => {
     const s = setupPanel(3, 64, 64);
     s.lp.deleteLayer(2); s.history.prev(); s.history.prev(); s.history.next(); s.lp.addLayer(true);
     expect(s.history.storageSize).toBe(s.history.changes.reduce((a, c) => a + c.size, 0));
-  });
-
-  it('200 random overlapping-rect records undo/redo exactly', () => {
-    const W = 128, H = 128;
-    let seed = 99; const rnd = (n) => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed % n; };
-    const { lp, history } = setupPanel(1, W, H);
-    const layer = lp.layers[0];
-    for (let t = 0; t < 200; t++) {
-      for (let i = 0; i < layer.colorBuffer.length; i++) layer.colorBuffer[i] = rnd(0x7fffffff);
-      history.reset(W, H); history.__snapshot();
-      const before = new Uint32Array(layer.colorBuffer), rects = [];
-      for (let k = 0; k < 1 + rnd(6); k++) {
-        const x = rnd(4), y = rnd(4), x1 = x + 1 + rnd(4 - x), y1 = y + 1 + rnd(4 - y);
-        rects.push((y1 << 24) | (x1 << 16) | (y << 8) | x);
-        for (let py = y * 32; py < y1 * 32; py++) for (let px = x * 32; px < x1 * 32; px++) layer.colorBuffer[px + py * W] = rnd(0x7fffffff);
-      }
-      const after = new Uint32Array(layer.colorBuffer);
-      history.addLayerDraw({ buffer: new Uint32Array(rects), size: rects.length, next: null });
-      const same = (a) => a.every((v, i) => v === layer.colorBuffer[i]);
-      history.prev(); expect(same(before)).toBe(true);
-      history.next(); expect(same(after)).toBe(true);
-      history.prev(); expect(same(before)).toBe(true);
-    }
   });
 });
 
@@ -146,7 +123,7 @@ describe('document model views (1.2)', () => {
     ];
     for (let t = 0; t < 400; t++) {
       const [name, op] = ops[rnd(ops.length)];
-      paint(); history.__snapshot();
+      paint();
       const before = device.backBufferBuilds;
       op();
       const ok = consistent(s);

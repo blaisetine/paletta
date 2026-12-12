@@ -36,11 +36,13 @@ describe('strokes and undo (B3, B4, B21)', () => {
     expect(eq(layer.colorBuffer, s0)).toBe(true);
   });
 
-  it('clearStencil clears exactly the rect', () => {
-    const { device } = makeDevice(1, 256, 128);
-    const pitch = (256 + 31) >> 5;
+  it('ending a stroke clears exactly the stencil words of its marked tiles', () => {
+    const { device, layer } = makeDevice(1, 256, 128);
+    const pitch = (256 + 31) >> 5, rec = device.recorder;
     device.stencilBuffer.fill(0xffffffff);
-    device.clearStencil(new Uint32Array([(2 << 24) | (3 << 16) | (1 << 8) | 1]), 1);
+    rec.begin(layer); rec.mark(32, 32, 96, 64);                // tiles (1,1) and (2,1)
+    const record = rec.end();
+    expect(record.tiles.map((t) => [t.x, t.y, t.w, t.h])).toEqual([[32, 32, 32, 32], [64, 32, 32, 32]]);
     expect(device.stencilBuffer.filter((w) => w === 0).length).toBe(2 * 32);
     expect(device.stencilBuffer[1 + 32 * pitch]).toBe(0);
     expect(device.stencilBuffer[3 + 32 * pitch]).toBe(0xffffffff);

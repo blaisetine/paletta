@@ -1,6 +1,5 @@
 import { fakeElement } from './setup/globals.js';
 import { BlendOps } from '../js/blendOps.js';
-import { DirtyRects } from '../js/dirtyRects.js';
 import { History } from '../js/history.js';
 import { Device } from '../js/device.js';
 import { LayerPanel } from '../js/layers.js';
@@ -19,7 +18,7 @@ export function makeDevice(dpr, W, H) {
                      layerPanel: lp, colorPicker: {}, document: doc };
   const history = new History(); history.layerPanel = lp; history.attachDocument(doc);
   const device = new Device();
-  Object.assign(device, { history, dirtyRects: new DirtyRects(), layerPanel: lp, canvas: fakeElement('canvas') });
+  Object.assign(device, { history, layerPanel: lp, canvas: fakeElement('canvas') });
   device.attachDocument(doc);
   device.context = device.canvas.getContext('2d');
   globalThis.app.device = device;
@@ -65,11 +64,10 @@ export function setupPanel(nLayers, W = 8, H = 8) {
   return { lp, history, device, doc };
 }
 
-// The back buffer, when valid, equals the composite of the visible layers below the active one,
-// and the history snapshot equals the active layer.
+// The views share the document's state, and the back buffer equals the composite of the visible
+// layers below the active one.
 export const consistent = ({ lp, device, history, doc }) => {
-  if (lp.layers !== doc.layers || lp.activeLayer !== doc.activeLayer || history.activeLayer !== doc.activeLayer) return false;
-  if (!history.colorBufferPrev.every((v, i) => v === doc.activeLayer.colorBuffer[i])) return false;
+  if (lp.layers !== doc.layers || lp.activeLayer !== doc.activeLayer || history.doc !== doc) return false;
   const expect = new Uint32Array(doc.width * doc.height).fill(doc.bgColor);
   for (let i = 0; i < doc.activeIndex; i++) {
     const l = doc.layers[i];

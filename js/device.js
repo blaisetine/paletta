@@ -1,5 +1,6 @@
 /* Copyright 2014, Blaise Tine. */
 
+import { StrokeRecorder } from './tileUndo.js';
 import * as utils from './utils.js';
 import { BlendMode } from './blendOps.js';
 import { PaintTool } from './paintTools.js';
@@ -28,7 +29,7 @@ var Device = function () {
     this.handTool = null;
     this.eyeDropper = null;
     this.history = null;
-    this.dirtyRects = null;
+    this.recorder = new StrokeRecorder();
     this.layerPanel = null;
     /** @type {import('./document.js').PaintDocument | null} */
     this.doc = null;
@@ -46,6 +47,7 @@ var Device = function () {
     this.brushBuffers = null;
     this.cbrushBuffer = null;
     this.cbrushBufferP = null;
+    this.pickup = null;     // brush pickup state at beginStroke, restored by cancelStroke
 
     //--
     this.paintTool = 0;
@@ -94,7 +96,6 @@ Device.prototype.init = function () {
     this.handTool    = app.handTool;
     this.eyeDropper  = app.eyeDropper;
     this.history     = app.history;
-    this.dirtyRects  = app.dirtyRects;
     this.layerPanel  = app.layerPanel;
     this.attachDocument(app.document);
 
@@ -149,6 +150,11 @@ Device.prototype.initPaintTools = function () {
     var brushSize = this.maxBrushSize+1;
     this.cbrushBuffer = new Uint32Array(brushSize * brushSize);
     this.cbrushBufferP= new Uint32Array(brushSize * brushSize);
+    this.pickup = {
+        cbrushBuffer:  new Uint32Array(brushSize * brushSize),
+        cbrushBufferP: new Uint32Array(brushSize * brushSize),
+        last_pos: 0, last_frac: 0, last_brushSize: 0, resetBrushColor: false
+    };
 
     //--
     this.setBrushColor(Globals.DEFAULT_BRUSH_COLOR);
@@ -229,6 +235,7 @@ Device.prototype.reset = function (canvasWidth, canvasHeight, bgColor) {
     this.stencilBuffer = new Uint32Array(((canvasWidth + 31) >> 5) * canvasHeight);
     this.stagingBuffer = new Uint32Array(bufferSize);
     this.aaBuffer      = new Uint16Array(bufferSize);
+    this.recorder.bind(canvasWidth, canvasHeight, this.stencilBuffer, this.stagingBuffer);
     this.displayImage  = this.context.createImageData(canvasWidth, canvasHeight);
     this.displayBuffer = new Uint32Array(this.displayImage.data.buffer);
     this.backBufferValid = false;
@@ -601,12 +608,10 @@ Device.prototype.drawLine = function (cx, cy, brushSize, opacity) {
         return; // entirely outside the canvas
     }
     this.present(x0, y0, x1, y1);
+    this.recorder.mark(x0, y0, x1, y1);
+};
 
-    //--
-    this.dirtyRects.add(x0 >> 5, y0 >> 5, (x1 + 31) >> 5, (y1 + 31) >> 5);
-   };
-
-   Device.prototype.drawPoint = function (x, y, brushSize, opacity) {
+Device.prototype.drawPoint = function (x, y, brushSize, opacity) {
     //--
     this.__draw(x, y, brushSize, opacity);
 
@@ -623,9 +628,7 @@ Device.prototype.drawLine = function (cx, cy, brushSize, opacity) {
         return; // entirely outside the canvas
     }
     this.present(x0, y0, x1, y1);
-
-    //--
-    this.dirtyRects.add(x0 >> 5, y0 >> 5, (x1 + 31) >> 5, (y1 + 31) >> 5);
+    this.recorder.mark(x0, y0, x1, y1);
 };
 
 Device.prototype.calcOpacity = function (pressure) {
@@ -1240,6 +1243,20 @@ Device.prototype.beginStroke = function (pageX, pageY, pressure) {
     this.prevOpacity = this.calcOpacity(pressure);
 
     //--
+    // a stroke whose END never arrived (the long-press eyedropper takes the input) is committed
+    if (this.recorder.active) {
+        this.__commitStroke();
+    }
+    this.recorder.begin(this.doc.activeLayer);
+    var pickup = this.pickup;
+    pickup.cbrushBuffer.set(this.cbrushBuffer);
+    pickup.cbrushBufferP.set(this.cbrushBufferP);
+    pickup.last_pos = this.last_pos;
+    pickup.last_frac = this.last_frac;
+    pickup.last_brushSize = this.last_brushSize;
+    pickup.resetBrushColor = this.resetBrushColor;
+
+    //--
     this.isStrokeStart = true;
 };
 
@@ -1269,7 +1286,7 @@ Device.prototype.endStroke = function () {
     this.drawPoint(this.prevCoords.x, this.prevCoords.y, this.prevBrushSize, this.prevOpacity);
 
     //--
-    this.dirtyCanvas();
+    this.__commitStroke();
 
     //--
     if (this.paintTool == PaintTool.BRUSH) {
@@ -1345,48 +1362,45 @@ Device.prototype.drawImage = function (url, onDone) {
     img.src = url;
 };
 
-Device.prototype.dirtyCanvas = function () {
+Device.prototype.__commitStroke = function () {
     //--
-    var dirtyRectsList = this.dirtyRects.clear();
-    for (var dirtyRects = dirtyRectsList; dirtyRects; dirtyRects = dirtyRects.next) {
-        this.clearStencil(dirtyRects.buffer, dirtyRects.size);
+    var record = this.recorder.end();
+    if (record) {
+        this.history.addLayerDraw(record);
+        this.doc.layerChanged(record.layer, 'pixels');
     }
-    if (dirtyRectsList) {
-        this.history.addLayerDraw(dirtyRectsList);
-    }
-
-    //--
-    this.doc.layerChanged(this.doc.activeLayer, 'pixels');
 
     //--
     this.isCanvasDirty = true;
 };
 
-Device.prototype.clearStencil = function (dirtyRects, numRects) {
+// Aborts the current stroke: its pixels and the brush pickup state return to how they were at
+// beginStroke, and nothing is recorded (a touch stroke that turns into a pinch).
+Device.prototype.cancelStroke = function () {
     //--
-    var canvasWidth   = this.canvasWidth;
-    var canvasHeight  = this.canvasHeight;
-    var stencilPitch  = (canvasWidth + 31) >> 5;
-    var stencilBuffer = this.stencilBuffer;
+    if (!this.recorder.active) {
+        return;
+    }
+    var layer = this.recorder.layer;
+    var tiles = this.recorder.cancel();
 
     //--
-    for (var r = 0; r < numRects; ++r) {
-        //--
-        var rect = dirtyRects[r];
-        if (rect == 0) {
-            continue;
-        }
-        //--
-        var x0 = rect & 0xff;
-        var y0 = Math.min(((rect >> 8) & 0xff) << 5, canvasHeight);
-        var x1 = (rect >> 16) & 0xff;
-        var y1 = Math.min((rect >>> 24) << 5, canvasHeight);
-        //--
-        for (var y = y0; y < y1; ++y) {
-            for (var i = x0 + y * stencilPitch, i1 = i + (x1 - x0); i < i1; ++i) {
-                stencilBuffer[i] = 0x0;
-            }
-        }
+    var pickup = this.pickup;
+    this.cbrushBuffer.set(pickup.cbrushBuffer);
+    this.cbrushBufferP.set(pickup.cbrushBufferP);
+    this.last_pos = pickup.last_pos;
+    this.last_frac = pickup.last_frac;
+    this.last_brushSize = pickup.last_brushSize;
+    this.resetBrushColor = pickup.resetBrushColor;
+    this.isStrokeStart = false;
+
+    //--
+    for (var i = 0; i < tiles.length; ++i) {
+        var t = tiles[i];
+        this.present(t.x, t.y, t.x + t.w, t.y + t.h);
+    }
+    if (tiles.length) {
+        this.doc.layerChanged(layer, 'pixels');
     }
 };
 

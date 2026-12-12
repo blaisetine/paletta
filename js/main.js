@@ -5,7 +5,6 @@ import * as utils from './utils.js';
 import { ColorPicker } from './colorPicker.js';
 import { DeviantArt } from './deviantArt-client.js';
 import { Device } from './device.js';
-import { DirtyRects } from './dirtyRects.js';
 import { Dropbox } from './dropbox-client.js';
 import { EyeDropper } from './eyeDropper.js';
 import { Facebook } from './facebook-client.js';
@@ -39,7 +38,6 @@ var Application = function () {
     this.colorPicker  = new ColorPicker();
     this.handTool     = new HandTool();
     this.history      = new History();
-    this.dirtyRects   = new DirtyRects();
     this.eyeDropper   = new EyeDropper();
     this.facebook     = new Facebook();
     this.deviantArt   = new DeviantArt();
