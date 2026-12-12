@@ -3,11 +3,8 @@
 import { PaintDocument } from './document.js';
 import * as utils from './utils.js';
 import { ColorPicker } from './colorPicker.js';
-import { DeviantArt } from './deviantArt-client.js';
 import { Device } from './device.js';
-import { Dropbox } from './dropbox-client.js';
 import { EyeDropper } from './eyeDropper.js';
-import { Facebook } from './facebook-client.js';
 import { Gallery } from './gallery.js';
 import { HandTool } from './handTool.js';
 import { History, HistoryNext, HistoryPrev } from './history.js';
@@ -31,7 +28,7 @@ var Application = function () {
     //--
     this.settings     = new Settings();
     this.logger       = null;//new Worker('src/logger.js');
-    this.playback     = new Playback(false);
+    this.playback     = new Playback(new URLSearchParams(window.location.search).get('playback'));
     this.touch        = new utils.Touch();
     this.document     = new PaintDocument();
     this.device       = new Device();
@@ -41,9 +38,6 @@ var Application = function () {
     this.handTool     = new HandTool();
     this.history      = new History();
     this.eyeDropper   = new EyeDropper();
-    this.facebook     = new Facebook();
-    this.deviantArt   = new DeviantArt();
-    this.dropbox      = new Dropbox();
     this.reference    = new Reference();
 
     this.storage      = new ProjectStore({onBlocked: function (blocked) { blockedToast(blocked); }});
@@ -125,9 +119,10 @@ Application.prototype.start = async function () {
     this.playback.init();
 
     //--
-    this.facebook.init();
-    this.deviantArt.init();
-    this.dropbox.init();
+    // the removed DeviantArt exporter kept OAuth tokens here
+    ['deviantart.expire_time', 'deviantart.access_token', 'deviantart.refresh_token'].forEach(function (key) {
+        try { localStorage.removeItem(key); } catch (e) { /* storage disabled */ }
+    });
 
     //--
     this.device.init();
@@ -252,14 +247,10 @@ function main() {
     window.app = new Application();
 
     //--
-    if (window.PhoneGap) {
-        document.addEventListener("deviceready", function () { app.start(); }, false);
-    } else {
-        app.start().catch(function (e) {
-            console.error(e);
-            toast(describeError(e), {kind: 'error', timeout: 0});
-        });
-    }
+    app.start().catch(function (e) {
+        console.error(e);
+        toast(describeError(e), {kind: 'error', timeout: 0});
+    });
 }
 
 window.addEventListener('load', main, false);

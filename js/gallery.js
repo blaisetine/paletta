@@ -23,6 +23,8 @@ var Gallery = function () {
     this.menuNew = null;
     this.menuEdit = null;
     this.menuExport = null;
+    this.shareButton = null;
+    this.shareFile = null;          // the PNG of the painting the export menu is open for
     this.active_menu = null;
     this.newProjBgColor = null;
     this.newProjWidth = null;
@@ -90,20 +92,12 @@ Gallery.prototype.init = function () {
     openButton.addEventListener('click', function (event) { that.__export(); }, false);
 
     //--
-    var devianartButton = document.getElementById('gallery-export-devianart-btn');
-    devianartButton.addEventListener('click', function () { that.__saveToDevianArt(); }, false);
+    this.shareButton = document.getElementById('gallery-export-share-btn');
+    this.shareButton.addEventListener('click', function () { that.__share(); }, false);
 
     //--
-    var facebookButton = document.getElementById('gallery-export-facebook-btn');
-    facebookButton.addEventListener('click', function () { that.__saveToFacebook(); }, false);
-
-    //--
-    var dropboxButton = document.getElementById('gallery-export-dropbox-btn');
-    dropboxButton.addEventListener('click', function () { that.__saveToDropbox(); }, false);
-
-    //--
-    var galleryButton = document.getElementById('gallery-export-gallery-btn');
-    galleryButton.addEventListener('click', function () { that.__saveToGallery(); }, false);
+    var imageButton = document.getElementById('gallery-export-gallery-btn');
+    imageButton.addEventListener('click', function () { that.__downloadImage(); }, false);
 
     //--
     this.menuNew  = document.getElementById('gallery-new');
@@ -500,6 +494,7 @@ Gallery.prototype.__importProject = function (file) {
 // Downloads the selected project's file, as stored, for backup or another device.
 Gallery.prototype.__downloadProject = function () {
     //--
+    var that = this;
     var project = this.active_project;
 
     //--
@@ -507,83 +502,65 @@ Gallery.prototype.__downloadProject = function () {
         if (!blob) {
             throw new Error('This painting is no longer stored.');
         }
-        var name = (project.name || 'untitled').replace(/[\\/:*?"<>|]+/g, '_');
-        utils.saveAs(blob, name + '.paletta');
+        utils.saveAs(blob, that.__fileName(project) + '.paletta');
     }).catch(function (e) {
         toast(describeError(e), {kind: 'error'});
     });
 };
 
+// The export menu works on the selected painting, loaded into the canvas first. The PNG is made
+// while the menu opens: Safari only lets share() run inside the tap that asks for it.
 Gallery.prototype.__export = function () {
     //--
-    if (this.active_menu) {
-        this.active_menu.style.display = 'none';
+    var that = this;
+    var project = this.active_project;
+
+    //--
+    this.shareFile = null;
+    this.__loadProject(function () {
+        app.device.getCanvas().toBlob(function (blob) {
+            if (!blob) {
+                toast('The image could not be made.', {kind: 'error'});
+                return;
+            }
+            var file = new File([blob], that.__fileName(project) + '.png', {type: 'image/png'});
+            var canShare = !!(navigator.canShare && navigator.canShare({files: [file]}));
+            that.shareFile = file;
+            that.shareButton.style.display = canShare ? '' : 'none';
+            if (that.active_menu) {
+                that.active_menu.style.display = 'none';
+            }
+            that.active_menu = that.menuExport;
+            that.active_menu.style.display = 'block';
+        }, 'image/png');
+    });
+};
+
+/** A file name from a painting's name. */
+Gallery.prototype.__fileName = function (project) {
+    //--
+    return ((project && project.name) || 'untitled').replace(/[\\/:*?"<>|]+/g, '_');
+};
+
+Gallery.prototype.__share = function () {
+    //--
+    var file = this.shareFile;
+    if (!file) {
+        return;
     }
-    this.active_menu = this.menuExport;
-    this.active_menu.style.display = 'block';
-};
-
-Gallery.prototype.__saveToDevianArt = function () {
-    //--
-    var that = this;
-
-    //--
-    this.__loadProject(function () {
-        //--
-        var deviantArt = app.deviantArt;
-        var canvas = app.device.getCanvas();
-
-        //--
-        var url = canvas.toDataURL('image/png');
-        var filename = new Date().valueOf() + '.png';
-        deviantArt.save(filename, that.active_project.name, url);
+    // no await before share(): it must run inside the tap
+    navigator.share({files: [file], title: file.name.replace(/\.png$/, '')}).catch(function (e) {
+        if (e && e.name !== 'AbortError') {
+            toast(describeError(e), {kind: 'error'});
+        }
     });
 };
 
-Gallery.prototype.__saveToFacebook = function () {
+Gallery.prototype.__downloadImage = function () {
     //--
-    var that = this;
-
-    //--
-    this.__loadProject(function () {
-        //--
-        var facebook = app.facebook;
-        var canvas = app.device.getCanvas();
-
-        //--
-        var url = canvas.toDataURL('image/png');
-        var filename = new Date().valueOf() + '.png';
-        facebook.save(filename, that.active_project.name, url);
-    });
-};
-
-Gallery.prototype.__saveToDropbox = function () {
-    //--
-    this.__loadProject(function () {
-        //--
-        var dropbox = app.dropbox;
-        var canvas = app.device.getCanvas();
-
-        //--
-        var url = canvas.toDataURL('image/png');
-        var filename = new Date().valueOf() + '.png';
-        dropbox.save(filename, url);
-    });
-};
-
-Gallery.prototype.__saveToGallery = function () {
-    //--
-    this.__loadProject(function () {
-        //--
-        var dropbox = app.dropbox;
-        var canvas = app.device.getCanvas();
-
-        //--
-        var url  = canvas.toDataURL('image/png');
-        var blob = utils.dataURItoBlob(url);
-        var filename = new Date().valueOf() + '.png';
-        utils.saveAs(blob, filename);
-    });
+    if (this.shareFile) {
+        utils.saveAs(this.shareFile, this.shareFile.name);
+    }
 };
 
 export { Gallery };

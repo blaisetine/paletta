@@ -26,12 +26,12 @@ window.PNG4 = () => new Blob([new Uint8Array([0x89, 0x50, 0x4e, 0x47])], { type:
 async function boot(page) {
   await page.goto('index.html');
   await page.waitForFunction(() => window.app && window.app.started);
-  await page.addScriptTag({ content: HELPERS });
+  await page.evaluate(HELPERS);
 }
 
 async function blank(page) {
   await page.goto('e2e/blank.html');
-  await page.addScriptTag({ content: HELPERS });
+  await page.evaluate(HELPERS);
 }
 
 const state = (page) => page.evaluate(() => window.layerState(app.layerPanel.layers));

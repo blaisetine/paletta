@@ -89,13 +89,6 @@
 	z-index: 9999;
 }
 
-#oauth-page {
-    position: absolute;
-    left: 0px;
-    top: 0px;
-    width: 100%;
-    height: 100%;
-}
 
 /* status messages (js/toast.js) */
 #toasts {

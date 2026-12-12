@@ -45,6 +45,8 @@ Reference.prototype.init = function () {
     //--
     var file = document.getElementById('reference-file');
     file.addEventListener('change', function (e) { that.__onLoadFromLocalDrive(e.target.files[0]); }, false);
+    var browseButton = document.getElementById('reference-file-browse-btn');
+    browseButton.addEventListener('click', function () { file.click(); }, false);
 
     //--
     var closeButton = document.getElementById('reference-close');

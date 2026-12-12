@@ -32,6 +32,10 @@ test.describe('input', () => {
     expect(errors).toEqual([]);
   });
 
+  test.afterEach(async () => {
+    expect(errors).toEqual([]);                              // CSP violations are console errors too
+  });
+
   test('mouse: layer panel buttons and the visibility icon work (no pointer capture on panels)', async ({ page }) => {
     await page.evaluate(() => app.layerPanel.open());
     await page.locator('#layers-add').click();

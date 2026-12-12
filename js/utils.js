@@ -631,31 +631,4 @@ function saveAs(blob, filename) {
     }
 }
 
-// Loads a script once; onload/onerror run when it settles (immediately if it already has).
-function loadscript(src, id, onload, onerror) {
-    var script = document.getElementById(id);
-    if (script) {
-        if (script.getAttribute('data-state') == 'loaded') {
-            onload();
-        } else if (script.getAttribute('data-state') == 'error') {
-            if (onerror) onerror();
-        } else {
-            script.addEventListener('load', function () { onload(); }, false);
-            if (onerror) script.addEventListener('error', function () { onerror(); }, false);
-        }
-        return;
-    }
-    script = document.createElement('script');
-    script.id = id;
-    script.src = src;
-    script.setAttribute('data-state', 'loading');
-    script.addEventListener('load', function () { script.setAttribute('data-state', 'loaded'); onload(); }, false);
-    script.addEventListener('error', function () {
-        script.setAttribute('data-state', 'error');
-        script.parentNode.removeChild(script); // allow a retry on the next click
-        if (onerror) onerror();
-    }, false);
-    document.body.appendChild(script);
-}
-
-export { ceilE, imod, fmod, strpad, csscolor2hex, rgba2bgra, rgb2hex, hex2rgb, hsl2rgb, rgb2hsl, hsv2rgb, rgb2hsv, cmyk2rgb, rgb2cmyk, saveAs, bitBlt32_nearest, bitBlt32_bilinear, bitBlt32_bicubic, putImageData, clear32, resize32_abuffer, isLittleEndian, distance, angle, generateThumbNail, dataURItoBlob, loadscript };
+export { ceilE, imod, fmod, strpad, csscolor2hex, rgba2bgra, rgb2hex, hex2rgb, hsl2rgb, rgb2hsl, hsv2rgb, rgb2hsv, cmyk2rgb, rgb2cmyk, saveAs, bitBlt32_nearest, bitBlt32_bilinear, bitBlt32_bicubic, putImageData, clear32, resize32_abuffer, isLittleEndian, distance, angle, generateThumbNail, dataURItoBlob };

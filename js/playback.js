@@ -1,11 +1,12 @@
 /* Copyright 2014, Blaise Tine. */
 
-var JSON_URL = 'https://dl.dropboxusercontent.com/u/74135594/Paletta/playback.json';
-
-//--
-var Playback = function (enabled) {
+// Dev tool: replays a recorded trace named by `?playback=<file>`, a same-origin relative path
+// (e.g. ?playback=playback.json).
+var Playback = function (url) {
     //--
-    this.enabled   = enabled;
+    var relative = typeof url === 'string' && /^[\w./-]+$/.test(url) && url.indexOf('//') < 0 && url.indexOf('..') < 0;
+    this.url       = relative ? url : null;
+    this.enabled   = relative;
     this.jsonObj   = null;
     this.autostart = false;
 };
@@ -27,7 +28,7 @@ Playback.prototype.init = function () {
             }
         }
     };
-    xhr.open("GET", JSON_URL, true);
+    xhr.open("GET", this.url, true);
     xhr.send();
 };
 
