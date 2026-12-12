@@ -60,7 +60,7 @@ matrix.prototype.toStr = function () {
 
 matrix.fromStr = function (str) {
     //--
-    var r = str.match(/\(([^\)]+)\)/i)[1].split(',');
+    var r = str.match(/\(([^)]+)\)/i)[1].split(',');
     return new matrix(
         parseFloat(r[0]),
         parseFloat(r[1]),

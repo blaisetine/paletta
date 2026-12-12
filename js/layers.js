@@ -4,7 +4,6 @@ import * as utils from './utils.js';
 import { BlendMode, BlendOps } from './blendOps.js';
 import { BubbleCtrl } from './bubbleCtrl.js';
 import { PageSlider } from './pageSlider.js';
-import { Globals } from './settings.js';
 
 //--
 var TouchEvent = utils.TouchEvent;

@@ -2,7 +2,6 @@
 
 import * as utils from './utils.js';
 import { PaintTool } from './paintTools.js';
-import { Globals } from './settings.js';
 
 //--
 var TouchEvent = utils.TouchEvent;

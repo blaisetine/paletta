@@ -20,9 +20,7 @@ import { Reference } from './reference.js';
 import { Settings } from './settings.js';
 import { Toolbar } from './toolbar.js';
 
-// Globals
-var app = null;
-
+// The application object is a property of the global object: modules look it up as `app` at run time.
 //--
 var POPUP_ZINDEX = 3;
 
@@ -201,7 +199,7 @@ Application.prototype.trace = function (msg) {
 // Application entry point
 function main() {
     //--
-    app = new Application();
+    window.app = new Application();
 
     //--
     if (window.PhoneGap) {
@@ -210,5 +208,7 @@ function main() {
         app.start();
     }
 }
+
+window.addEventListener('load', main, false);
 
 export { Application };
