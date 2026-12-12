@@ -7,6 +7,7 @@ import { BlendMode } from './blendOps.js';
 import { PaintTool } from './paintTools.js';
 import { Globals } from './settings.js';
 import { encodeProject, decodeProject } from './projectFile.js';
+import { mixPaint, mixLight } from './pigment.js';
 
 //--
 var TouchEvent = utils.TouchEvent;
@@ -23,6 +24,15 @@ function coverageBlend(mask, xfrac, yfrac) {
     var r0 = ((mask & 0xff) * xfrac + ((mask >>> 8) & 0xff) * (0x10000 - xfrac) + 0x8000) >> 16;
     var r1 = (((mask >>> 16) & 0xff) * xfrac + ((mask >>> 24) & 0xff) * (0x10000 - xfrac) + 0x8000) >> 16;
     return (r0 * yfrac + r1 * (0x10000 - yfrac) + 0x8000) >> 16;
+}
+
+// Straight colour (24-bit) of a premultiplied pixel with alpha a > 0.
+function unpremultiply(color, a) {
+    //--
+    var r = Math.min(255, Math.round((color & 0xff) * 255 / a));
+    var g = Math.min(255, Math.round(((color >> 8) & 0xff) * 255 / a));
+    var b = Math.min(255, Math.round(((color >> 16) & 0xff) * 255 / a));
+    return (b << 16) | (g << 8) | r;
 }
 
 // A full 2×2 mask blends to 255 at any fraction; this is that coverage in Q16, as the brush computes it.
@@ -142,6 +152,8 @@ var Device = function () {
     //--
     this.pressureOpacity = true;
     this.pressureSize = true;
+    this.mixing = 'paint';      // how the brush picks up colour: 'paint' (pigment) or 'light'
+    this.__mix = mixPaint;
     this.penCurve = 0.5;        // pen pressure p gives p^penCurve of the stated size and opacity
     this.strokePen = false;     // the current stroke comes from a pen
     this.penPressure = 1;       // the pen's last non-zero pressure
@@ -446,6 +458,12 @@ Device.prototype.setBrushColor = function (color) {
     }
 };
 
+Device.prototype.setMixing = function (mode) {
+    //--
+    this.mixing = (mode == 'light') ? 'light' : 'paint';
+    this.__mix = (this.mixing == 'light') ? mixLight : mixPaint;
+};
+
 Device.prototype.getBrushOpacity = function () {
     //--
     return this.opacity;
@@ -709,23 +727,12 @@ Device.prototype.__cleanBrush = function (brushSize) {
 // brushWidth² corner in use is reloaded; the rest is never read before it is written again.
 Device.prototype.__onBrushStrokeStart = function (cbrushBuffer, brushWidth, stride) {
     //--
-    var brushColor  = this.brushColor;
-    var brushColorB = (brushColor >> 16) & 0xff;
-    var brushColorG = (brushColor >> 8) & 0xff;
-    var brushColorR = brushColor & 0xff;
+    var brushColor = this.brushColor & 0xffffff;
+    var mix = this.__mix;
     //--
     for (var r = 0, rowEnd = brushWidth; r < brushWidth; ++r, rowEnd += stride) {
         for (var i = rowEnd - brushWidth; i < rowEnd; ++i) {
-            //--
-            var color  = cbrushBuffer[i];
-            var colorB = (color >> 16) & 0xff;
-            var colorG = (color >> 8) & 0xff;
-            var colorR = color & 0xff;
-            //--
-            colorB = (brushColorB + colorB + 1) >> 1;
-            colorG = (brushColorG + colorG + 1) >> 1;
-            colorR = (brushColorR + colorR + 1) >> 1;
-            cbrushBuffer[i] = 0xff000000 | (colorB << 16) | (colorG << 8) | colorR;
+            cbrushBuffer[i] = 0xff000000 | mix(cbrushBuffer[i] & 0xffffff, brushColor, 0.5);
         }
     }
     //--
@@ -741,6 +748,7 @@ Device.prototype.__drawBrush = function (cx, cy, brushSize, opacity) {
     var brushBuffer   = this.brushBuffers[brushSize-1];
     var aaBuffer      = this.aaBuffer;
     var loading       = this.loading;
+    var mix           = this.__mix;
 
     //--
     var cbrushBuffer  = this.cbrushBuffer;
@@ -932,18 +940,19 @@ Device.prototype.__drawBrush = function (cx, cy, brushSize, opacity) {
                     oo = opacity;
                 }
 
-                // Expand destination brush color
-                var dstColorA = dstColor >>> 24; // Unsigned shift!
-                var dstColorB = (dstColor >> 16) & 0xff;
-                var dstColorG = (dstColor >> 8) & 0xff;
-                var dstColorR = dstColor & 0xff;
-
-                // Apply color mixing
-                var invAlpha = 0x10000 - ((dstColorA * loading * 257 + 257) >>> 16);
-                brushColorB = (dstColorB * loading + brushColorB * invAlpha + 0x8000) >> 16;
-                brushColorG = (dstColorG * loading + brushColorG * invAlpha + 0x8000) >> 16;
-                brushColorR = (dstColorR * loading + brushColorR * invAlpha + 0x8000) >> 16;
-                brushColor  = 0xff000000 | (brushColorB << 16) | (brushColorG << 8) | brushColorR;
+                // Pick up the colour under the brush, weighted by its alpha (the canvas is
+                // premultiplied); a pixel already painted by this stroke holds the brush colour
+                if (dstColor !== brushColor) {
+                    var dstColorA = dstColor >>> 24; // Unsigned shift!
+                    if (dstColorA != 0) {
+                        var under = (dstColorA == 255) ? (dstColor & 0xffffff) : unpremultiply(dstColor, dstColorA);
+                        var mixed = mix(brushColor & 0xffffff, under, dstColorA * loading / 16711680);
+                        brushColor  = (0xff000000 | mixed) >>> 0;
+                        brushColorB = (mixed >> 16) & 0xff;
+                        brushColorG = (mixed >> 8) & 0xff;
+                        brushColorR = mixed & 0xff;
+                    }
+                }
 
                 // Update buffers
                 cbrushBuffer[srcIndex] = brushColor;

@@ -1,12 +1,21 @@
 // Stroke cost in the real app, in Chromium: rasterization (the dab loop) against the frame flush
 // (compositing and putImageData), per tool and brush size.
-//   node bench/stroke.mjs [WxH] [dpr]
+//   node bench/stroke.mjs [WxH] [dpr] [--throttle N] [--ground layers|flat|noise] [--mixing paint|light] [--tools brush,pencil,eraser]
+// --throttle slows the CPU N times (Chrome DevTools emulation), a rough stand-in for a tablet.
+// --ground: 'layers' paints over three translucent layers; 'flat' and 'noise' over an opaque
+// ground of one colour or of random colours (every brush pickup is then a new colour pair).
 /* global app */
 import { chromium } from '@playwright/test';
 import { spawn } from 'node:child_process';
 
-const [W, H] = (process.argv[2] || '2048x1536').split('x').map(Number);
-const dpr = Number(process.argv[3] || 2);
+const args = process.argv.slice(2);
+const opt = (name, def) => { const i = args.indexOf(`--${name}`); return i >= 0 ? args.splice(i, 2)[1] : def; };
+const throttle = Number(opt('throttle', 1));
+const ground = opt('ground', 'layers');
+const mixing = opt('mixing', 'paint');
+const tools = opt('tools', 'brush,pencil,eraser').split(',');
+const [W, H] = (args[0] || '2048x1536').split('x').map(Number);
+const dpr = Number(args[1] || 2);
 const server = spawn(process.execPath, ['e2e/static-server.js', '4175'], { stdio: 'ignore' });
 await new Promise((r) => setTimeout(r, 500));
 try {
@@ -14,27 +23,41 @@ try {
     const page = await browser.newPage({ viewport: { width: 1024, height: 768 }, deviceScaleFactor: dpr, serviceWorkers: 'block' });
     await page.goto('http://127.0.0.1:4175/index.html');
     await page.waitForFunction(() => window.app && window.app.started);
-    const rows = await page.evaluate(([W, H]) => {
+    if (throttle > 1) await (await page.context().newCDPSession(page)).send('Emulation.setCPUThrottlingRate', { rate: throttle });
+    const rows = await page.evaluate(([W, H, ground, mixing, tools]) => {
         const d = app.device;
         app.gallery.open();
         d.newProject(W, H, 0xffffff);
-        for (let i = 0; i < 3; ++i) {                      // three painted layers above the background
+        if (d.setMixing) d.setMixing(mixing);
+        const layers = ground === 'layers' ? 3 : 1;
+        for (let i = 0; i < layers; ++i) {
             app.layerPanel.addLayer(false);
-            const l = d.layers[d.activeLayerIndex]; l.colorBuffer.fill(0x40204080 + i); l.tiles.fill(1);
+            d.layers[d.activeLayerIndex].tiles.fill(1);
         }
-        d.backBufferValid = false;
-        let flushMs = 0, putMs = 0;
-        const put = d.context.putImageData.bind(d.context);
-        d.context.putImageData = (...a) => { const t = performance.now(); put(...a); putMs += performance.now() - t; };
+        let seed = 1;
+        const paintGround = () => {
+            const px = d.layers[d.activeLayerIndex].colorBuffer;
+            if (ground === 'layers') {
+                for (let i = 0; i < layers; ++i) d.layers[d.layers.length - 1 - i].colorBuffer.fill(0x40204080 + i);
+            } else if (ground === 'flat') {
+                px.fill(0xff3060c0);
+            } else {
+                for (let i = 0; i < px.length; ++i) { seed = (seed * 1103515245 + 12345) & 0x7fffffff; px[i] = 0xff000000 | (seed >>> 7); }
+            }
+            d.backBufferValid = false;
+        };
+        let flushMs = 0;
         const rows = [];
-        // a 3000 px zig-zag at 24 px per frame in 4 samples, pressure 0.5 (the stated size and opacity)
+        // a 3000 px zig-zag at 24 px per frame in 4 samples, mouse input (the stated size and opacity)
         function stroke(tool, size) {
+            paintGround();
             d.setPaintTool(tool); d.setBrushSize(tool, size); d.cleanBrush();
             const s = d.cvTransform.s;
-            let x = 100, y = 100, dx = 6, rasterMs = 0;
-            flushMs = putMs = 0;
+            let x = 100, y = 100, dx = 6;
+            const frames = [];
+            flushMs = 0;
             const toPage = (cx, cy) => [cx * s + d.cvTransform.tx, cy * s + d.cvTransform.ty];   // unrotated fit view
-            d.beginStroke(...toPage(x, y), 0.5);
+            d.beginStroke(...toPage(x, y), 0.5, 'mouse');
             for (let f = 0; f < 125; ++f) {
                 const t0 = performance.now();
                 for (let k = 0; k < 4; ++k) {
@@ -44,25 +67,28 @@ try {
                 }
                 const t1 = performance.now();
                 d.__flushFrame();
-                rasterMs += t1 - t0; flushMs += performance.now() - t1;
+                frames.push(t1 - t0); flushMs += performance.now() - t1;
             }
             d.endStroke();
-            return { rasterMs, flushMs, putMs };
+            const sorted = frames.slice().sort((a, b) => a - b);
+            return { mean: frames.reduce((a, b) => a + b, 0) / frames.length, p95: sorted[Math.floor(frames.length * 0.95)],
+                     max: sorted[sorted.length - 1], first: frames[0], flush: flushMs / frames.length };
         }
         for (const [tool, name] of [[0, 'brush'], [1, 'pencil'], [2, 'eraser']]) {
+            if (!tools.includes(name)) continue;
             for (const size of [4, 12, 32, 64]) {
                 stroke(tool, size);                          // warm-up
-                const best = [0, 1, 2].map(() => stroke(tool, size)).sort((a, b) => a.rasterMs - b.rasterMs)[1];
-                rows.push({ tool: name, px: Math.ceil(size * devicePixelRatio),
-                            raster_ms_per_frame: +(best.rasterMs / 125).toFixed(3),
-                            flush_ms_per_frame: +(best.flushMs / 125).toFixed(3),
-                            put_ms_per_frame: +(best.putMs / 125).toFixed(3) });
+                const runs = [0, 1, 2].map(() => stroke(tool, size)).sort((a, b) => a.mean - b.mean);
+                const r = runs[1];
+                rows.push({ tool: name, px: Math.ceil(size * devicePixelRatio), ...Object.fromEntries(Object.entries(r).map(([k, v]) => [k, +v.toFixed(3)])) });
             }
         }
         return rows;
-    }, [W, H]);
-    console.log(`canvas ${W}x${H}, dpr ${dpr}, 4 layers; per frame = 24 px of stroke (median of 3)`);
-    for (const r of rows) console.log(`${r.tool.padEnd(7)} ${String(r.px).padStart(4)} px  raster ${String(r.raster_ms_per_frame).padStart(8)} ms  flush ${String(r.flush_ms_per_frame).padStart(7)} ms  (put ${r.put_ms_per_frame})`);
+    }, [W, H, ground, mixing, tools]);
+    console.log(`canvas ${W}x${H}, dpr ${dpr}, ground ${ground}, mixing ${mixing}, cpu x${throttle}; raster ms per frame of 24 px (median of 3 runs)`);
+    for (const r of rows) {
+        console.log(`${r.tool.padEnd(7)} ${String(r.px).padStart(4)} px  mean ${String(r.mean).padStart(8)}  p95 ${String(r.p95).padStart(8)}  max ${String(r.max).padStart(8)}  first ${String(r.first).padStart(8)}  flush ${String(r.flush).padStart(7)}`);
+    }
     await browser.close();
 } finally {
     server.kill();

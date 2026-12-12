@@ -8,6 +8,7 @@
     "dev": "vite",
     "build": "vite build",
     "sw": "node scripts/sw-manifest.mjs",
+    "pigment": "node scripts/pigment-tables.mjs",
     "lint": "eslint .",
     "typecheck": "tsc --noEmit -p .",
     "test": "vitest run",

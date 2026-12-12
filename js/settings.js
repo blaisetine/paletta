@@ -25,7 +25,7 @@ var PEN_CURVES = { soft: 0.5, medium: 1, firm: 2 };
 var Settings = function () {
     //--
     this.panel = null;
-    this.values = { 'pen.curve': 'soft', 'pen.size': true, 'pen.opacity': true };
+    this.values = { 'brush.mixing': 'paint', 'pen.curve': 'soft', 'pen.size': true, 'pen.opacity': true };
 };
 
 Settings.prototype.init = function () {
@@ -33,6 +33,9 @@ Settings.prototype.init = function () {
     var that = this;
     this.panel = document.getElementById('settings');
     document.getElementById('settings-close').addEventListener('click', function () { app.toolbar.close(that); }, false);
+    this.panel.querySelectorAll('input[name="settings-mixing"]').forEach(function (input) {
+        input.addEventListener('change', function () { if (input.checked) that.set('brush.mixing', input.value); }, false);
+    });
     this.panel.querySelectorAll('input[name="settings-pen-curve"]').forEach(function (input) {
         input.addEventListener('change', function () { if (input.checked) that.set('pen.curve', input.value); }, false);
     });
@@ -64,10 +67,12 @@ Settings.prototype.set = function (key, value) {
 Settings.prototype.__apply = function () {
     //--
     var v = this.values;
+    app.device.setMixing(v['brush.mixing']);
     app.device.penCurve = PEN_CURVES[v['pen.curve']];
     app.device.pressureSize = v['pen.size'];
     app.device.pressureOpacity = v['pen.opacity'];
     if (this.panel) {
+        this.panel.querySelectorAll('input[name="settings-mixing"]').forEach(function (input) { input.checked = (input.value == v['brush.mixing']); });
         this.panel.querySelectorAll('input[name="settings-pen-curve"]').forEach(function (input) { input.checked = (input.value == v['pen.curve']); });
         document.getElementById('settings-pen-size').checked = v['pen.size'];
         document.getElementById('settings-pen-opacity').checked = v['pen.opacity'];

@@ -57,13 +57,14 @@ const CASES = [];
 for (const [tool, name] of [[PaintTool.BRUSH, 'brush'], [PaintTool.PENCIL, 'pencil'], [PaintTool.ERASER, 'eraser']]) {
   for (const dpr of [1, 2]) CASES.push({ key: `${name}@${dpr}`, tool, dpr });
 }
+for (const dpr of [1, 2]) CASES.push({ key: `brushLight@${dpr}`, tool: PaintTool.BRUSH, dpr, mixing: 'light' });   // brush@ is Paint, the default
 
 describe('stroke goldens', () => {
   const golden = fs.existsSync(FIXTURE) ? JSON.parse(fs.readFileSync(FIXTURE, 'utf8')) : {};
   if (process.env.UPDATE_GOLDEN) {
     it('rewrites the fixture', () => {
       const out = {};
-      for (const c of CASES) out[c.key] = battery(c.tool, c.dpr, (d) => { d.dabSpacing = false; });
+      for (const c of CASES) out[c.key] = battery(c.tool, c.dpr, (d) => { d.dabSpacing = false; if (c.mixing) d.setMixing(c.mixing); });
       fs.writeFileSync(FIXTURE, JSON.stringify(out, null, 0) + '\n');
     });
     return;
@@ -71,7 +72,7 @@ describe('stroke goldens', () => {
   for (const c of CASES) {
     it(`${c.key}: every stroke matches`, () => {
       expect(golden[c.key], 'fixture present').toBeDefined();
-      const hashes = battery(c.tool, c.dpr, (d) => { d.dabSpacing = false; });   // spacing is compared below
+      const hashes = battery(c.tool, c.dpr, (d) => { d.dabSpacing = false; if (c.mixing) d.setMixing(c.mixing); });   // spacing is compared below
       const first = hashes.findIndex((h, i) => h !== golden[c.key][i]);
       expect(first, `first differing stroke`).toBe(-1);
     });

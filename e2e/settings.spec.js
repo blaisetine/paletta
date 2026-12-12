@@ -59,12 +59,13 @@ test.describe('settings', () => {
       await app.storage.setSetting('reference.view', { tx: 'x' });
       await app.storage.setSetting('pen.curve', 'extreme');
       await app.storage.setSetting('pen.size', 'yes');
+      await app.storage.setSetting('brush.mixing', 'oil');
     });
     await boot(page);
     expect(await page.evaluate(() => ({ brush: app.device.getBrushSize(0), opacity: app.device.getBrushOpacity(),
       color: app.device.getBrushColor() & 0xffffff, swatches: app.colorPicker.getSwatches().filter(Boolean).length,
-      curve: app.device.penCurve, penSize: app.device.pressureSize })))
-      .toEqual({ brush: 24, opacity: 100, color: 0, swatches: 0, curve: 0.5, penSize: true });
+      curve: app.device.penCurve, penSize: app.device.pressureSize, mixing: app.device.mixing })))
+      .toEqual({ brush: 24, opacity: 100, color: 0, swatches: 0, curve: 0.5, penSize: true, mixing: 'paint' });
   });
 
   test('a resize refits the automatic view and keeps a zoomed one reachable; the new-painting size follows', async ({ page }) => {
@@ -144,7 +145,46 @@ test.describe('settings', () => {
     expect(await page.evaluate(() => ({ values: app.settings.values, curve: app.device.penCurve,
       size: app.device.pressureSize, opacity: app.device.pressureOpacity,
       checked: document.querySelector('input[name="settings-pen-curve"]:checked').value })))
-      .toEqual({ values: { 'pen.curve': 'medium', 'pen.size': true, 'pen.opacity': false }, curve: 1, size: true, opacity: false, checked: 'medium' });
+      .toEqual({ values: { 'brush.mixing': 'paint', 'pen.curve': 'medium', 'pen.size': true, 'pen.opacity': false }, curve: 1, size: true, opacity: false, checked: 'medium' });
+  });
+
+  test('brush mixing: yellow over blue is green in Paint, a grey in Light; the choice is remembered', async ({ page }) => {
+    // a yellow brush stroke into a blue band; the mean colour of its centre line just inside the band's edge,
+    // where the brush carries both colours (further in, it has taken up the blue)
+    const yellowOverBlue = () => page.evaluate(() => {
+      const d = app.device, canvas = d.canvas, r = canvas.getBoundingClientRect(), s = d.cvTransform.s;
+      const send = (type, x, y) => canvas.dispatchEvent(new PointerEvent(type, {
+        pointerId: 3, pointerType: 'mouse', isPrimary: true, clientX: r.left + x * s, clientY: r.top + y * s,
+        buttons: type === 'pointerup' ? 0 : 1, bubbles: true, cancelable: true, composed: true }));
+      const line = (x0, x1, y) => { send('pointerdown', x0, y); for (let x = x0 + 5; x <= x1; x += 5) send('pointermove', x, y); send('pointerup', x1, y); };
+      d.setBrushOpacity(100);
+      d.setPaintTool(1); d.setBrushSize(1, 60); d.setBrushColor(0x0000ff);          // blue (0xRRGGBB)
+      for (let y = 260; y <= 340; y += 20) line(250, 550, y);
+      d.setPaintTool(0); d.setBrushSize(0, 40); d.setBrushColor(0xffff00);          // yellow
+      line(150, 520, 300);
+      const px = d.layers[d.activeLayerIndex].colorBuffer, W = d.canvasWidth, sum = [0, 0, 0];
+      for (let x = 236; x < 256; x++) { const c = px[x + 300 * W]; sum[0] += c & 255; sum[1] += (c >> 8) & 255; sum[2] += (c >> 16) & 255; }
+      return sum.map((v) => Math.round(v / 20));
+    });
+    await boot(page);
+    await page.evaluate(() => { app.gallery.open(); app.gallery.__newProject(); });
+    await page.locator('#toolbar-settings').click();
+    await expect(page.locator('input[name="settings-mixing"][value="paint"]')).toBeChecked();   // the default
+    await page.locator('#settings-close').click();
+    const [pr, pg, pb] = await yellowOverBlue();
+    expect(pg - Math.max(pr, pb), `paint ${[pr, pg, pb]}`).toBeGreaterThanOrEqual(25);
+
+    await page.locator('#toolbar-settings').click();
+    await page.locator('#settings label', { hasText: 'Light' }).click();
+    await page.locator('#settings-close').click();
+    await page.evaluate(() => { app.gallery.open(); app.gallery.__newProject(); });
+    const [lr, lg, lb] = await yellowOverBlue();
+    expect(Math.abs(lr - lg), `light ${[lr, lg, lb]}`).toBeLessThanOrEqual(12);   // a grey or blue-grey, not green
+    expect(lb, `light ${[lr, lg, lb]}`).toBeGreaterThanOrEqual(lg);
+
+    await page.waitForTimeout(800);                          // writes are debounced
+    await boot(page);
+    expect(await page.evaluate(() => [app.device.mixing, document.querySelector('input[name="settings-mixing"]:checked').value]))
+      .toEqual(['light', 'light']);
   });
 });
-
