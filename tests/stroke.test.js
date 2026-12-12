@@ -1,0 +1,136 @@
+import { describe, it, expect } from 'vitest';
+import { PaintTool } from '../js/paintTools.js';
+import { makeDevice, stroke, stencilBits } from './helpers.js';
+
+describe('brush stroke start', () => {
+  it('a stroke starting where the previous one ended paints as if it started anywhere else', () => {
+    const run = (forget) => {
+      const { device, layer } = makeDevice(1, 64, 64);
+      device.brushColor = 0x0000ff; device.opacity = 100;
+      stroke(device, PaintTool.BRUSH, 12, [[30, 30], [30, 30]]);
+      if (forget) { device.last_x = 0; device.last_y = 60; device.last_frac = 0; }   // as if it ended far away
+      stroke(device, PaintTool.BRUSH, 12, [[30, 30], [30, 30]]);
+      return { pixels: new Uint32Array(layer.colorBuffer), bits: stencilBits(device) };
+    };
+    const a = run(false), b = run(true);
+    expect(a.bits).toBe(0);
+    expect(a.pixels.every((v, i) => v === b.pixels[i])).toBe(true);
+  });
+});
+
+describe('tile-diff undo (1.3)', () => {
+  const W = 200, H = 150;
+  const tools = [PaintTool.PENCIL, PaintTool.BRUSH, PaintTool.ERASER];
+  const randomStroke = (rnd) => {
+    const n = 2 + rnd(12), pts = [];
+    let x = rnd(W + 80) - 40, y = rnd(H + 80) - 40;           // may start and wander off the canvas
+    for (let i = 0; i < n; i++) { pts.push([x, y]); x += rnd(61) - 30; y += rnd(61) - 30; }
+    return pts;
+  };
+
+  it('random strokes: every changed pixel is in a recorded tile; undo/redo walk is exact', () => {
+    let seed = 2024; const rnd = (n) => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed % n; };
+    const { device, history, layer } = makeDevice(1, W, H);
+    device.opacity = 100;
+    const states = [new Uint32Array(layer.colorBuffer)];
+    for (let k = 0; k < 60; k++) {
+      device.brushColor = rnd(0xffffff);
+      const before = new Uint32Array(layer.colorBuffer), index = history.index;
+      stroke(device, tools[rnd(3)], 1 + rnd(48), randomStroke(rnd), () => (1 + rnd(100)) / 100);
+      expect(stencilBits(device)).toBe(0);
+      if (history.index === index) {                         // nothing recorded: nothing may have changed
+        expect(layer.colorBuffer.every((v, i) => v === before[i])).toBe(true);
+        continue;
+      }
+      expect(history.index).toBe(index + 1);
+      const rec = history.changes[history.index - 1].data;
+      const inTile = new Uint8Array(W * H);
+      for (const t of rec.tiles) for (let y = t.y; y < t.y + t.h; y++) for (let x = t.x; x < t.x + t.w; x++) inTile[x + y * W] = 1;
+      for (let i = 0; i < W * H; i++) if (layer.colorBuffer[i] !== before[i]) expect(inTile[i], `stroke ${k} pixel ${i}`).toBe(1);
+      states.push(new Uint32Array(layer.colorBuffer));
+    }
+    const eqs = (a) => layer.colorBuffer.every((v, i) => v === a[i]);
+    for (let k = states.length - 1; k > 0; k--) { history.prev(); expect(eqs(states[k - 1])).toBe(true); }
+    for (let k = 1; k < states.length; k++) { history.next(); expect(eqs(states[k])).toBe(true); }
+    for (let k = states.length - 1; k > 0; k--) { history.prev(); expect(eqs(states[k - 1])).toBe(true); }
+  });
+
+  it('a cancelled stroke leaves no trace: cancel then stroke equals the stroke alone', () => {
+    for (const tool of tools) {
+      const run = (withCancel) => {
+        const { device, history, layer } = makeDevice(1, W, H);
+        device.brushColor = 0x2080ff; device.opacity = 100;
+        stroke(device, tool, 20, [[40, 40], [90, 60]]);        // something underneath
+        const base = new Uint32Array(layer.colorBuffer), index = history.index;
+        if (withCancel) {
+          device.brushColor = 0xff0000;
+          device.setPaintTool(tool); device.setBrushSize(tool, 30);
+          device.beginStroke(50, 30, 0.9); device.moveStroke(120, 80, 0.4); device.moveStroke(150, 40, 0.7);
+          device.cancelStroke();
+          expect(layer.colorBuffer.every((v, i) => v === base[i])).toBe(true);
+          expect(history.index).toBe(index);
+          expect(stencilBits(device)).toBe(0);
+        }
+        device.brushColor = 0x00ff00;
+        stroke(device, tool, 16, [[60, 50], [110, 90], [30, 100]]);
+        return new Uint32Array(layer.colorBuffer);
+      };
+      const a = run(true), b = run(false);
+      expect(a.every((v, i) => v === b[i]), `tool ${tool}`).toBe(true);
+    }
+  });
+
+  it('a stroke whose END never arrived is committed as its own record by the next beginStroke', () => {
+    const { device, history, layer } = makeDevice(1, W, H);
+    device.opacity = 100; device.brushColor = 0xff0000;
+    device.setPaintTool(PaintTool.PENCIL); device.setBrushSize(PaintTool.PENCIL, 10);
+    const s0 = new Uint32Array(layer.colorBuffer);
+    device.beginStroke(20, 20, 0.5); device.moveStroke(80, 20, 0.5);   // END swallowed
+    const s1 = new Uint32Array(layer.colorBuffer);
+    stroke(device, PaintTool.PENCIL, 10, [[20, 100], [80, 100]]);
+    expect(history.index).toBe(2);
+    expect(stencilBits(device)).toBe(0);
+    history.prev(); expect(layer.colorBuffer.every((v, i) => v === s1[i])).toBe(true);
+    history.prev(); expect(layer.colorBuffer.every((v, i) => v === s0[i])).toBe(true);
+  });
+
+  it('a record costs its tile pixels plus fixed overhead, exactly', () => {
+    const { device, history } = makeDevice(1, W, H);
+    device.opacity = 100;
+    stroke(device, PaintTool.PENCIL, 40, [[10, 10], [190, 140]]);
+    const c = history.changes[0];
+    expect(c.size).toBe(3 * 8 + 8 + c.data.tiles.reduce((a, t) => a + t.w * t.h * 4 + 32, 0));   // change header + record
+    expect(history.storageSize).toBe(c.size);
+  });
+});
+
+describe('brush transport at the top and left edges (3.1b)', () => {
+  // Moving straight down (or right), each brush column (row) only exchanges colour with itself. On a
+  // ground that varies only along the motion, the visible part of a stroke that overhangs the left
+  // (top) edge must then equal the same stroke 100 px away from the edge, pixel for pixel.
+  for (const [name, pts, shift] of [['left edge, moving down', [[6, 20], [6, 30], [6, 45], [6, 70]], [100, 0]],
+                                    ['top edge, moving right', [[20, 6], [30, 6], [45, 6], [70, 6]], [0, 100]]]) {
+    it(name, () => {
+      const W = 200, H = 200, alongY = shift[0] !== 0;
+      const run = (dx, dy) => {
+        const { device, layer } = makeDevice(1, W, H);
+        for (let i = 0; i < W * H; i++) {
+          const t = alongY ? (i / W) | 0 : i % W;
+          layer.colorBuffer[i] = 0xff000000 | (t * 2) << 16 | (255 - t) << 8 | (t * 7) & 0xff;
+        }
+        device.setBrushColor(0x2050f0); device.opacity = 100;
+        for (let pass = 0; pass < 2; pass++) stroke(device, PaintTool.BRUSH, 24, pts.map(([x, y]) => [x + dx, y + dy]));
+        return layer.colorBuffer;
+      };
+      const edge = run(0, 0), away = run(...shift);
+      let painted = 0, mismatched = 0;
+      for (let y = 0; y < 100; y++) for (let x = 0; x < 100; x++) {
+        const i = x + y * W, j = (x + shift[0]) + (y + shift[1]) * W;
+        if (edge[i] !== away[i]) painted++;               // the far stroke left this pixel alone
+        if (edge[i] !== away[j]) mismatched++;
+      }
+      expect(painted).toBeGreaterThan(500);
+      expect(mismatched).toBe(0);
+    });
+  }
+});

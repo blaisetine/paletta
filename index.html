@@ -1,14 +1,17 @@
 <!DOCTYPE html>
-<!-- Copyright � 2022 Blaise Tine. All Rights Reserved. -->
-<!-- html manifest="paletta.appcache" -->
+<!-- Copyright © 2022 Blaise Tine. All Rights Reserved. -->
 <html>
 <head>
     <title>Paletta</title>
     <meta charset="utf-8"/>
     <meta name="description" content="Online Digital Canvas" />
     <meta name="viewport" content="initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+    <!-- 'unsafe-eval': the blend kernels are generated (blendOps.js); 'unsafe-inline' styles: the style attributes below -->
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; connect-src 'self'; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'">
     <meta name="mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-capable" content="yes">
+    <link rel="manifest" href="manifest.webmanifest">
+    <meta name="theme-color" content="#171717">
     <link rel="apple-touch-icon" href="icons/icon.png">
     <link rel="icon" href="icons/icon.png">
     <link rel="shortcut icon" href="icons/favicon.ico" />
@@ -22,7 +25,7 @@
     <link type="text/css" rel="stylesheet" href="css/info.css" />
     <link type="text/css" rel="stylesheet" href="css/main.css" />
 </head>
-<body onload="main();">
+<body>
     <div id="viewport">
         <div id="gallery">
             <div id="gallery-header">
@@ -33,6 +36,7 @@
                 <input id="gallery-width" type="number" min="1" max="2048" value="0">
                 <input id="gallery-height" type="number" min="1" max="2048" value="0">
                 <input id="gallery-create-btn" class="button" type="submit" value="Create">
+                <label id="gallery-import-btn" class="button">Import<input id="gallery-import-file" type="file" hidden></label>
             </div>
             <div id="gallery-edit" style="display:none">
                 <input id="gallery-open-btn" class="button" type="submit" value="Open">
@@ -40,10 +44,9 @@
                 <input id="gallery-export-btn" class="button" type="submit" value="Export">
             </div>
             <div id="gallery-export" style="display:none">
-                <input id="gallery-export-devianart-btn" class="button" type="submit" value="devianart">
-                <input id="gallery-export-facebook-btn" class="button" type="submit" value="facebook">
-                <input id="gallery-export-dropbox-btn" class="button" type="submit" value="dropbox">
-                <input id="gallery-export-gallery-btn" class="button" type="submit" value="gallery">
+                <input id="gallery-export-share-btn" class="button" type="submit" value="Share" style="display:none">
+                <input id="gallery-export-gallery-btn" class="button" type="submit" value="Image">
+                <input id="gallery-export-project-btn" class="button" type="submit" value="Project">
             </div>
             <div id="gallery-files"><div id="gallery-files-newProject" class="fileItem"><div class="img"></div></div></div>
             <div id="gallery-footer">© 2022 Blaise Tine</div>
@@ -69,12 +72,29 @@
             </div>
             <div id="reference" style="display:none" class="control">
                 <input id="reference-file" type="file" accept="image/*" style="visibility:hidden;">
-                <input id="reference-file-browse-btn" class="button" type="submit" onclick="document.getElementById('reference-file').click();" value="Browse...">
+                <input id="reference-file-browse-btn" class="button" type="button" value="Browse...">
                 <div id="reference-close"></div>
                 <div id="reference-image">
                     <canvas id="reference-canvas"></canvas>
                 </div>
                 <div id="reference-resize"></div>
+            </div>
+            <div id="settings" style="display:none" class="control">
+                <div id="settings-close"></div>
+                <div class="settings-title">Settings</div>
+                <fieldset id="settings-mixing">
+                    <legend>Brush colour mixing</legend>
+                    <label><input type="radio" name="settings-mixing" value="paint"> Paint (yellow + blue = green)</label>
+                    <label><input type="radio" name="settings-mixing" value="light"> Light</label>
+                </fieldset>
+                <fieldset id="settings-pen">
+                    <legend>Pen pressure</legend>
+                    <label><input type="radio" name="settings-pen-curve" value="soft"> Soft</label>
+                    <label><input type="radio" name="settings-pen-curve" value="medium"> Medium</label>
+                    <label><input type="radio" name="settings-pen-curve" value="firm"> Firm</label>
+                    <label><input type="checkbox" id="settings-pen-size"> Changes the size</label>
+                    <label><input type="checkbox" id="settings-pen-opacity"> Changes the opacity</label>
+                </fieldset>
             </div>
             <div id="colorPicker" style="display:none" class="control">
                 <ul class="colorPicker-tabs">
@@ -113,34 +133,6 @@
             <input id="save-no-btn" type="submit" class="button" value="   No  ">
         </div>
     </div>
-    <div id="fb-root"></div>
-    <script type="text/javascript" src="js/indexedDB.js"></script>
-	<script type="text/javascript" src="js/utils.js"></script>   
-	<script type="text/javascript" src="js/matrix.js"></script>
-    <script type="text/javascript" src="js/touch.js"></script>	
-    <script type="text/javascript" src="js/fileData.js"></script>
-    <script type="text/javascript" src="js/fileDataDB.js"></script>
-    <script type="text/javascript" src="js/pageSlider.js"></script>
-    <script type="text/javascript" src="js/bubbleCtrl.js"></script>
-    <script type="text/javascript" src="js/blendOps.js"></script>
-    <script type="text/javascript" src="js/dirtyRects.js"></script>
-    <script type="text/javascript" src="js/history.js"></script>
-    <script type="text/javascript" src="js/layers.js"></script>
-    <script type="text/javascript" src="js/info.js"></script>
-    <script type="text/javascript" src="js/settings.js"></script>
-    <script type="text/javascript" src="js/reference.js"></script>
-    <script type="text/javascript" src="js/colorPicker.js"></script>
-    <script type="text/javascript" src="js/eyeDropper.js"></script>
-    <script type="text/javascript" src="js/paintTools.js"></script>
-    <script type="text/javascript" src="js/handTool.js"></script>
-    <script type="text/javascript" src="js/imageTool.js"></script>
-    <script type="text/javascript" src="js/gallery.js"></script>
-    <script type="text/javascript" src="js/toolbar.js"></script>
-    <script type="text/javascript" src="js/device.js"></script>
-	<script type="text/javascript" src="js/playback.js"></script> 
-	<script type="text/javascript" src="js/deviantArt-client.js"></script>
-    <script type="text/javascript" src="js/facebook-client.js"></script>
-    <script type="text/javascript" src="js/dropbox-client.js"></script>	
-	<script type="text/javascript" src="js/main.js"></script>
+    <script type="module" src="js/main.js"></script>
 </body>
 </html>

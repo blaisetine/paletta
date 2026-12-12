@@ -1,41 +1,95 @@
 /* Copyright 2014, Blaise Tine. */
 
-var paletta = paletta || {};
+var Globals = {        
+    MAX_CANVAS_WIDTH:       2048,
+    MAX_CANVAS_HEIGHT:      2048,
+    MIN_CANVAS_WIDTH:       64,
+    MIN_CANVAS_HEIGHT:      64,
+    DEFAULT_CANVAS_COLOR:   0xffffff, // white
+    MAX_BRUSH_SIZE:         64,                
+    DEFAULT_BRUSH_SIZE:     24,
+    DEFAULT_PENCIL_SIZE:    4,
+    DEFAULT_ERASER_SIZE:    32,
+    DEFAULT_BRUSH_LOAD:     1638, // in fixed-point 16.16 format
+    DEFAULT_BRUSH_COLOR:    0x000000, // black
+    EYEDROPPER_TIMEOUT:     1000,  // 1 sec
+    GALLERY_THUMBNAIL_SIZE: 150,
+    MAX_BRUSH_LEVELS:       256,  // brush pressure levels   
+    MAX_LAYERS:             64,   // a 2048² painting at the cap holds 1 GiB of layers
+};
 
-(function () {
-    'use strict';
-    
-    var Globals = {        
-        MAX_CANVAS_WIDTH:       2048,
-        MAX_CANVAS_HEIGHT:      2048,
-        MIN_CANVAS_WIDTH:       64,
-        MIN_CANVAS_HEIGHT:      64,
-        DEFAULT_CANVAS_COLOR:   0xffffff, // white
-        MAX_BRUSH_SIZE:         64,                
-        DEFAULT_BRUSH_SIZE:     24,
-        DEFAULT_PENCIL_SIZE:    4,
-        DEFAULT_ERASER_SIZE:    32,
-        DEFAULT_BRUSH_LOAD:     1638, // in fixed-point 16.16 format
-        DEFAULT_BRUSH_COLOR:    0x000000, // black
-        EYEDROPPER_TIMEOUT:     1000,  // 1 sec
-        GALLERY_THUMBNAIL_SIZE: 150,
-        MAX_BRUSH_LEVELS:       256,  // brush pressure levels   
-    };
+// Pen pressure curves: pressure p gives p^gamma of the stated size and opacity.
+var PEN_CURVES = { soft: 0.5, medium: 1, firm: 2 };
 
+// The settings panel. Each option applies to the app at once and is remembered (app.preferences).
+var Settings = function () {
     //--
-    var Settings = function () {
-        //--
-    };
+    this.panel = null;
+    this.values = { 'brush.mixing': 'paint', 'pen.curve': 'soft', 'pen.size': true, 'pen.opacity': true };
+};
 
-    Settings.prototype.init = function () {
-        //--
-    };
+Settings.prototype.init = function () {
+    //--
+    var that = this;
+    this.panel = document.getElementById('settings');
+    document.getElementById('settings-close').addEventListener('click', function () { app.toolbar.close(that); }, false);
+    this.panel.querySelectorAll('input[name="settings-mixing"]').forEach(function (input) {
+        input.addEventListener('change', function () { if (input.checked) that.set('brush.mixing', input.value); }, false);
+    });
+    this.panel.querySelectorAll('input[name="settings-pen-curve"]').forEach(function (input) {
+        input.addEventListener('change', function () { if (input.checked) that.set('pen.curve', input.value); }, false);
+    });
+    document.getElementById('settings-pen-size').addEventListener('change', function (e) { that.set('pen.size', e.target.checked); }, false);
+    document.getElementById('settings-pen-opacity').addEventListener('change', function (e) { that.set('pen.opacity', e.target.checked); }, false);
+    this.__apply();
+};
 
-    Settings.prototype.open = function () {
-        //--
-        return false;
-    };   
+// Applies remembered values (already validated by app.preferences) without writing them back.
+Settings.prototype.restore = function (values) {
+    //--
+    for (var key in this.values) {
+        if (values[key] !== undefined) {
+            this.values[key] = values[key];
+        }
+    }
+    this.__apply();
+};
 
-    paletta.Globals  = Globals;
-    paletta.Settings = Settings;
-}());
+Settings.prototype.set = function (key, value) {
+    //--
+    this.values[key] = value;
+    this.__apply();
+    if (app.preferences) {
+        app.preferences.save(key, value);
+    }
+};
+
+Settings.prototype.__apply = function () {
+    //--
+    var v = this.values;
+    app.device.setMixing(v['brush.mixing']);
+    app.device.penCurve = PEN_CURVES[v['pen.curve']];
+    app.device.pressureSize = v['pen.size'];
+    app.device.pressureOpacity = v['pen.opacity'];
+    if (this.panel) {
+        this.panel.querySelectorAll('input[name="settings-mixing"]').forEach(function (input) { input.checked = (input.value == v['brush.mixing']); });
+        this.panel.querySelectorAll('input[name="settings-pen-curve"]').forEach(function (input) { input.checked = (input.value == v['pen.curve']); });
+        document.getElementById('settings-pen-size').checked = v['pen.size'];
+        document.getElementById('settings-pen-opacity').checked = v['pen.opacity'];
+    }
+};
+
+Settings.prototype.open = function () {
+    //--
+    app.moveToTopWindow(this.panel);
+    this.panel.style.display = 'block';
+    return true;
+};
+
+Settings.prototype.close = function () {
+    //--
+    this.panel.style.display = 'none';
+    app.moveToBottomWindow(this.panel);
+};
+
+export { Globals, Settings, PEN_CURVES };

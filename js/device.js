@@ -1,857 +1,907 @@
 /* Copyright 2014, Blaise Tine. */
 
-var paletta = paletta || {};
+import { composite } from './composite.js';
+import { StrokeRecorder, markOccupancy } from './tileUndo.js';
+import * as utils from './utils.js';
+import { BlendMode } from './blendOps.js';
+import { PaintTool } from './paintTools.js';
+import { Globals } from './settings.js';
+import { encodeProject, decodeProject } from './projectFile.js';
+import { mixPaint, mixLight } from './pigment.js';
 
-(function () {
-    'use strict';
+//--
+var TouchEvent = utils.TouchEvent;
+
+function coverageMask(pixels, x, y, width) {
+    //--
+    var width1 = width + 1;
+    var index = x + y * width1;
+    return (pixels[index+1+width1] << 24) | (pixels[index+width1] << 16) | (pixels[index+1] << 8) | pixels[index];
+}
+
+function coverageBlend(mask, xfrac, yfrac) {
+    //--
+    var r0 = ((mask & 0xff) * xfrac + ((mask >>> 8) & 0xff) * (0x10000 - xfrac) + 0x8000) >> 16;
+    var r1 = (((mask >>> 16) & 0xff) * xfrac + ((mask >>> 24) & 0xff) * (0x10000 - xfrac) + 0x8000) >> 16;
+    return (r0 * yfrac + r1 * (0x10000 - yfrac) + 0x8000) >> 16;
+}
+
+// Straight colour (24-bit) of a premultiplied pixel with alpha a > 0.
+function unpremultiply(color, a) {
+    //--
+    var r = Math.min(255, Math.round((color & 0xff) * 255 / a));
+    var g = Math.min(255, Math.round(((color >> 8) & 0xff) * 255 / a));
+    var b = Math.min(255, Math.round(((color >> 16) & 0xff) * 255 / a));
+    return (b << 16) | (g << 8) | r;
+}
+
+// A full 2×2 mask blends to 255 at any fraction; this is that coverage in Q16, as the brush computes it.
+var AA_FULL = (255 * 0x1010000 + 257) >>> 16;
+
+// Per row of a dab of the given size: [n0, n1) where the 2×2 coverage mask is non-zero, then [f0, f1)
+// where it is full. The dab loops visit only [n0, n1): a zero mask paints nothing.
+function coverageSpans(brushBuffer, brushWidth) {
+    //--
+    var spans = new Int32Array(brushWidth * 4);
+    for (var y = 0; y < brushWidth; ++y) {
+        var n0 = -1, n1 = -1, f0 = -1, f1 = -1;
+        for (var x = 0; x < brushWidth; ++x) {
+            var mask = coverageMask(brushBuffer, x, y, brushWidth);
+            if (mask != 0) {
+                if (n0 < 0) n0 = x;
+                else if (n1 >= 0) n1 = -2;                  // a gap: not a single span
+                if (mask == -1) {
+                    if (f0 < 0) f0 = x;
+                    else if (f1 >= 0) f1 = -2;
+                } else if (f0 >= 0 && f1 == -1) {
+                    f1 = x;
+                }
+            } else {
+                if (n0 >= 0 && n1 == -1) n1 = x;
+                if (f0 >= 0 && f1 == -1) f1 = x;
+            }
+        }
+        if (n0 >= 0 && n1 == -1) n1 = brushWidth;
+        if (f0 >= 0 && f1 == -1) f1 = brushWidth;
+        if (n1 == -2) { n0 = 0; n1 = brushWidth; }        // not convex: visit the whole row
+        if (f0 < 0 || f1 == -2) { f0 = 0; f1 = 0; }       // no single full run: no fast path
+        if (n0 < 0) { n0 = 0; n1 = 0; }
+        spans[y * 4] = n0; spans[y * 4 + 1] = n1; spans[y * 4 + 2] = f0; spans[y * 4 + 3] = f1;
+    }
+    return spans;
+}
+
+// Pencil and eraser keep the highest alpha per pixel within a stroke, so their dabs can be spaced:
+// discs of diameter D placed s apart depart from the swept stroke by at most s²/(4D) px, which this
+// keeps within 1/8 px.
+function dabSpacing(brushSize) {
+    //--
+    return Math.max(1, Math.floor(Math.sqrt(brushSize / 2)));
+}
+
+var Device = function () {
+    //--
+    this.colorPicker = null;
+    this.handTool = null;
+    this.eyeDropper = null;
+    this.history = null;
+    this.recorder = new StrokeRecorder();
+    this.layerPanel = null;
+    /** @type {import('./document.js').PaintDocument | null} */
+    this.doc = null;
 
     //--
-    var Globals = paletta.Globals;
-    var TouchEvent = utils.TouchEvent;
-    var PaintTool = paletta.PaintTool;
+    this.context = null;
+    this.canvas = null;
+    this.displayBuffer = null;
+    this.displayImage = null;
+    this.backBuffer = null;
+    this.backBufferValid = false;   // composite of the visible layers below the active one
+    this.stencilBuffer = null;
+    this.stagingBuffer = null;
+    this.aaBuffer = null;
+    this.brushBuffers = null;
+    this.cbrushBuffer = null;
+    this.cbrushBufferP = null;
+    this.pickup = null;     // brush pickup state at beginStroke, restored by cancelStroke
+    this.sampleQueue = [];  // pointer samples waiting for the next animation frame
+    this.frameRequest = 0;
+    this.frameTiles = [];   // 32×32 tiles drawn since the last flush, as tile indices
+    this.frameMarks = null;
+    this.gestureTouch = false;
+    this.gestureTime = 0;
+    this.gestureEnded = false;
+
+    //--
+    this.paintTool = 0;
+    this.brushWidth = 0;
+    this.pencilWidth = 0;
+    this.eraserWidth = 0;
+    this.toolSizes = [];    // CSS px per paint tool, as given to setBrushSize
+    this.opacity = 0;
+    this.brushColor = 0x0;
+    this.loading = Globals.DEFAULT_BRUSH_LOAD;
+    this.maxBrushSize = utils.ceilE(Globals.MAX_BRUSH_SIZE * window.devicePixelRatio);
+    //--
+    this.isStrokeStart = false;
+    this.eyeDropperTimeoutID = null;
+    this.prevCoords = {x:0, y:0};
+    this.prevOpacity = 0;
+    this.prevBrushSize = 0;
+    this.last_x = 0;            // top-left of the last brush dab, in canvas px (may be negative)
+    this.last_y = 0;
+    this.last_frac = 0;
+    this.last_brushSize = 0;
+    this.isCanvasDirty = false;
+    this.projectCreated = 0;            // ms since epoch, kept across saves of an opened painting
+    this.viewIsFit = false;             // the view is the automatic fit (it follows window resizes)
+    this.__fitting = false;
+    this.isCanvasRotated = false;
+    this.resetBrushColor = false;
+
+    //--
+    this.__draw = null;
+    this.__onTouch = null;
+
+
+    //--
+    this.screenToCanvas = null;
+    this.cvTransform = null;
+    this.positionChanged = true;
+
+    //--
+    this.pressureOpacity = true;
+    this.pressureSize = true;
+    this.mixing = 'paint';      // how the brush picks up colour: 'paint' (pigment) or 'light'
+    this.__mix = mixPaint;
+    this.penCurve = 0.5;        // pen pressure p gives p^penCurve of the stated size and opacity
+    this.strokePen = false;     // the current stroke comes from a pen
+    this.penPressure = 1;       // the pen's last non-zero pressure
+    this.dabSpacing = true;     // space pencil and eraser dabs (tests turn it off to compare with 1 px steps)
+    this.dabCarry = 0;          // px travelled since the last spaced dab
+    this.dabDirection = null;   // unit direction of the last spaced segment
+    this.brushSpans = null;
+};
+
+Device.prototype.init = function () {
+    //--
+    var that = this;
+
+    //--
+    this.colorPicker = app.colorPicker;
+    this.handTool    = app.handTool;
+    this.eyeDropper  = app.eyeDropper;
+    this.history     = app.history;
+    this.layerPanel  = app.layerPanel;
+    this.attachDocument(app.document);
+
+    //--
+    this.canvas  = document.getElementById('canvas');
+    this.context = this.canvas.getContext('2d');
+    this.context.globalCompositeOperation = 'copy';
+
+    //--
+    app.touch.attach(this.canvas, TouchEvent.ALL | TouchEvent.MULTI | TouchEvent.CAPTURE,
+                     function (event) {that.__onTouch(event);});
+
+    //--
+    var viewport = document.getElementById('viewport');
+    viewport.addEventListener('wheel', function (event) {that.__onWheel(event);}, {passive: false});
+    viewport.addEventListener('gesturestart', function (event) {that.__onGesture(event);}, false);
+    viewport.addEventListener('gesturechange', function (event) {that.__onGesture(event);}, false);
+
+    //--
+    this.setInputCallback(null);
+
+    //--
+    this.initPaintTools();
+};
+
+// Canvas size, background, layers and the active layer are read from the document.
+Object.defineProperties(Device.prototype, {
+    canvasWidth:      { get: function () { return this.doc.width; } },
+    canvasHeight:     { get: function () { return this.doc.height; } },
+    bgColor:          { get: function () { return this.doc.bgColor; } },
+    layers:           { get: function () { return this.doc.layers; } },
+    activeLayerIndex: { get: function () { return this.doc.activeIndex; } },
+    colorBuffer:      { get: function () { var l = this.doc.activeLayer; return l ? l.colorBuffer : null; } },
+    isLayerWriteEnabled: { get: function () { var l = this.doc.activeLayer; return !!l && l.visible && !l.locked; } },
+});
+
+Device.prototype.attachDocument = function (doc) {
+    //--
+    var that = this;
+    this.doc = doc;
+    function invalidate() { that.backBufferValid = false; }
+    doc.on('layers', invalidate);
+    doc.on('active', invalidate);
+    doc.on('layer', function (e) {
+        if (e.what !== 'locked' && doc.layers.indexOf(e.layer) < doc.activeIndex) {
+            invalidate();
+        }
+    });
+    // any change to the layer stack is unsaved work (strokes and undo/redo mark it themselves)
+    function dirty() { that.isCanvasDirty = true; }
+    doc.on('layers', dirty);
+    doc.on('layer', dirty);
+};
+
+Device.prototype.initPaintTools = function () {         
+    //--
+    this.brushBuffers = new Array(this.maxBrushSize);
+    this.brushSpans = new Array(this.maxBrushSize + 1);     // by size; [0] stays undefined
+    for (var i = 0, n = this.maxBrushSize; i < n; ++i) {
+        this.brushBuffers[i] = this.createBrushBuffer(i+1);
+        this.brushSpans[i+1] = coverageSpans(this.brushBuffers[i], i+2);
+    }
+
+    //--
+    var brushSize = this.maxBrushSize+1;
+    this.cbrushBuffer = new Uint32Array(brushSize * brushSize);
+    this.cbrushBufferP= new Uint32Array(brushSize * brushSize);
+    this.pickup = {
+        cbrushBuffer:  new Uint32Array(brushSize * brushSize),
+        cbrushBufferP: new Uint32Array(brushSize * brushSize),
+        last_x: 0, last_y: 0, last_frac: 0, last_brushSize: 0, resetBrushColor: false
+    };
+
+    //--
+    this.setBrushColor(Globals.DEFAULT_BRUSH_COLOR);
+    this.setBrushSize(PaintTool.BRUSH, Globals.DEFAULT_BRUSH_SIZE);
+    this.setBrushSize(PaintTool.PENCIL, Globals.DEFAULT_PENCIL_SIZE);
+    this.setBrushSize(PaintTool.ERASER, Globals.DEFAULT_ERASER_SIZE);
+    this.setBrushOpacity(100);
+};
+
+Device.prototype.createBrushBuffer = function (paintSize) {
+    //--
+    var width  = paintSize + 2;
+    var height = paintSize + 2;
+
+    //--
+    var canvas = document.createElement('canvas');
+    canvas.width  = width;
+    canvas.height = height;
+    var ctx = canvas.getContext('2d');
+
+    //--
+    ctx.beginPath();
+    var radius = paintSize / 2;
+    ctx.arc(radius + 1, radius + 1, radius, 0, 2 * Math.PI);
+    ctx.closePath();
+    ctx.fill();
+
+    //--
+    var imgData = ctx.getImageData(0, 0, width, height);
+    var pixels  = imgData.data;
+    var paintBuffer = new Uint8Array(width * height);
+    for (var i = 0, n = paintBuffer.length; i < n; ++i) {
+        paintBuffer[i] = pixels[i*4+3];
+    }
+
+    return paintBuffer;
+};
+
+Device.prototype.newProject = function (canvasWidth, canvasHeight, bgColor) {
+    //--
+    app.trace('{"id":"newProject","canvasWidth":' + canvasWidth + ',"canvasHeight":' + canvasHeight + ',"bgColor":'+ bgColor + '}');
+
+    //--
+    this.reset(canvasWidth, canvasHeight, bgColor);
+    this.projectCreated = 0;
+    this.layerPanel.addLayer(false);
+    this.present(0, 0, canvasWidth, canvasHeight);
+    this.isCanvasDirty = false;
+};
+
+// Loads a stored painting into the canvas. Rejects with a user-readable error.
+Device.prototype.openProject = async function (projectID) {
+    //--
+    app.trace('{"id":"openProject","projectID":' + projectID + '}');
+    var blob = await app.storage.load(projectID);
+    if (!blob) {
+        throw new Error('This painting is no longer stored.');
+    }
+    await this.loadStorageData(blob);
+};
+
+Device.prototype.reset = function (canvasWidth, canvasHeight, bgColor) {
+    //--
+    // the blend kernels composite onto an opaque back buffer (destination alpha = 255)
+    console.assert((bgColor >>> 24) === 0xff, 'Device.reset: the background must be opaque');
+    this.canvas.width  = canvasWidth;
+    this.canvas.height = canvasHeight;
+
+    //--
+    var bufferSize     = canvasWidth * canvasHeight;
+    this.backBuffer    = new Uint32Array(bufferSize);
+    this.stencilBuffer = new Uint32Array(((canvasWidth + 31) >> 5) * canvasHeight);
+    this.stagingBuffer = new Uint32Array(bufferSize);
+    this.aaBuffer      = new Uint16Array(bufferSize);
+    this.recorder.bind(canvasWidth, canvasHeight, this.stencilBuffer, this.stagingBuffer);
+    this.frameMarks = new Uint8Array(((canvasWidth + 31) >> 5) * ((canvasHeight + 31) >> 5));
+    this.frameTiles = [];
+    this.displayImage  = this.context.createImageData(canvasWidth, canvasHeight);
+    this.displayBuffer = new Uint32Array(this.displayImage.data.buffer);
+    this.backBufferValid = false;
+
+    //--
+    this.doc.reset(canvasWidth, canvasHeight, bgColor);
+
+    //--
+    this.__applyFit();
+};
+
+// The whole canvas, centred in the window. A canvas within two device pixels of the window's size in
+// device pixels (the default for a new painting) is shown 1:1 with them, and the canvas corner always
+// lands on a device pixel, so strokes stay sharp at any devicePixelRatio.
+Device.prototype.__applyFit = function () {
+    //--
+    var w = this.canvasWidth, h = this.canvasHeight;
+    var W = window.innerWidth, H = window.innerHeight, dpr = window.devicePixelRatio || 1;
+    var s = Math.min(W / w, H / h);
+    if (Math.abs(s * dpr - 1) * Math.max(w, h) <= 2) {
+        s = 1 / dpr;
+    }
+    // the transform scales about the canvas centre
+    var left = Math.round((W - w * s) / 2 * dpr) / dpr;
+    var top  = Math.round((H - h * s) / 2 * dpr) / dpr;
+    this.__fitting = true;
+    this.updateTransform({ tx: left - w * (1 - s) / 2, ty: top - h * (1 - s) / 2, s: s, r: 0 });
+    this.__fitting = false;
+};
+
+// After a window resize or rotation: the automatic fit follows the window; a view the user zoomed
+// or moved keeps its scale and rotation, with the canvas centre pulled back into the window.
+Device.prototype.refit = function () {
+    //--
+    if (!this.cvTransform || !this.canvasWidth) {
+        return;
+    }
+    if (this.viewIsFit) {
+        this.__applyFit();
+        return;
+    }
+    var t = this.cvTransform;
+    var cx = Math.min(Math.max(t.tx + this.canvasWidth / 2, 0), window.innerWidth);
+    var cy = Math.min(Math.max(t.ty + this.canvasHeight / 2, 0), window.innerHeight);
+    this.updateTransform({tx: cx - this.canvasWidth / 2, ty: cy - this.canvasHeight / 2, s: t.s, r: t.r});
+};
+
+// Decodes a project file (v1, or v0 from older versions) and makes it the open document.
+Device.prototype.loadStorageData = async function (data) {
+    //--
+    var project = await decodeProject(data);
+    var meta = project.meta;
+    this.reset(meta.width, meta.height, meta.bgColor);
+    this.projectCreated = meta.created;
+    for (var i = 0; i < project.layers.length; ++i) {
+        var layer = project.layers[i];
+        this.layerPanel.newLayer(layer.opacity, layer.blendMode, layer.visible, layer.locked, layer.pixels, false);
+    }
+    this.present(0, 0, meta.width, meta.height);
+    this.isCanvasDirty = false;
+};
+
+// Encodes the open document as a v1 project file. Returns a Promise<Blob>.
+Device.prototype.createStorageData = function (name) {
+    //--
+    var url = utils.generateThumbNail(this.canvas, Globals.GALLERY_THUMBNAIL_SIZE, 'image/png');
+    return encodeProject({
+        name:    name,
+        width:   this.canvasWidth,
+        height:  this.canvasHeight,
+        bgColor: this.bgColor,
+        created: this.projectCreated,
+        layers:  this.layers
+    }, utils.dataURItoBlob(url));
+};
+
+Device.prototype.setInputCallback = function (callback) {
+    //--
+    var that = this;
+    //--
+    if  (callback) {
+        this.__onTouch = callback;
+    } else {
+        this.__onTouch = function (event) { that.onTouch(event); }
+    }
+};
+
+Device.prototype.getCanvas = function () {
+    return this.canvas;
+};
+
+Device.prototype.getContext = function () {
+    return this.context;
+};
+
+Device.prototype.getPixelColor = function (x, y) {
+    //--
+    var imageData = this.context.getImageData(x, y, 1, 1);
+    var pixels = imageData.data;
+    return (pixels[0] << 16) | (pixels[1] << 8) | pixels[2]; // BRGA format
+};
+
+Device.prototype.getPaintTool = function () {
+    return this.paintTool;
+};
+
+Device.prototype.setPaintTool = function (paintTool) {
+    //--
+    app.trace('{"id":"setPaintTool","paintTool":' + paintTool + '}');
+
+    //--
+    switch (paintTool) {
+    case PaintTool.BRUSH:
+        this.__draw = this.__drawBrush;
+        break;
+    case PaintTool.PENCIL:
+        this.__draw = this.__drawPencil;
+        break;
+    case PaintTool.ERASER:
+        this.__draw = this.__erase;
+        break;
+    }
+    this.paintTool = paintTool;
+};
+
+Device.prototype.getBrushColor = function (color) {
+    // convert from RGBA to BGRA
+    return utils.rgba2bgra(this.brushColor);
+};
+
+Device.prototype.setBrushColor = function (color) {
+    //--
+    app.trace('{"id":"setBrushColor","color":' + color + '}');
+
+    // Convert from BRGA to RGBA
+    this.brushColor = utils.rgba2bgra(color);
+    this.resetBrushColor = true;
+    if (app.preferences) {
+        app.preferences.save('brush.color', color);
+    }
+};
+
+Device.prototype.setMixing = function (mode) {
+    //--
+    this.mixing = (mode == 'light') ? 'light' : 'paint';
+    this.__mix = (this.mixing == 'light') ? mixLight : mixPaint;
+};
+
+Device.prototype.getBrushOpacity = function () {
+    //--
+    return this.opacity;
+};
+
+Device.prototype.setBrushOpacity = function (opacity) {
+    //--
+    app.trace('{"id":"setBrushOpacity","opacity":' + opacity + '}');
+    //--
+    this.opacity = opacity;
+    if (app.preferences) {
+        app.preferences.save('tool.opacity', opacity);
+    }
+};
+
+Device.prototype.getBrushSize = function (paintTool) {
+    //--
+    return this.toolSizes[paintTool];
+};
+
+Device.prototype.setBrushSize = function (paintTool, size) {
+    //--
+    app.trace('{"id":"setBrushSize","paintTool":' + paintTool + ',"size":' + size + '}');
     
-    function coverageMask(pixels, x, y, width) {
-        //--
-        var width1 = width + 1;
-        var index = x + y * width1;
-        return (pixels[index+1+width1] << 24) | (pixels[index+width1] << 16) | (pixels[index+1] << 8) | pixels[index];
+    //--
+    // the brush buffers were made for the DPR at start; a later zoom must not index past them
+    var scaled_size = Math.min(Math.ceil(size * window.devicePixelRatio), this.maxBrushSize);
+    this.toolSizes[paintTool] = size;
+    if (app.preferences) {
+        app.preferences.save('tool.sizes', Array.from(this.toolSizes, function (s) { return s === undefined ? null : s; }));
     }
-
-    function coverageBlend(mask, xfrac, yfrac) {
-        //--
-        var r0 = ((mask & 0xff) * xfrac + ((mask >>> 8) & 0xff) * (0x10000 - xfrac) + 0x8000) >> 16;
-        var r1 = (((mask >>> 16) & 0xff) * xfrac + ((mask >>> 24) & 0xff) * (0x10000 - xfrac) + 0x8000) >> 16;
-        return (r0 * yfrac + r1 * (0x10000 - yfrac) + 0x8000) >> 16;
+    switch (paintTool) {
+    case PaintTool.BRUSH:
+        this.brushWidth = scaled_size;
+        break;
+    case PaintTool.PENCIL:
+        this.pencilWidth = scaled_size;
+        break;
+    case PaintTool.ERASER:
+        this.eraserWidth = scaled_size;
+        break;
     }
+};
 
-    var Device = function () {
-        //--
-        this.colorPicker = null;
-        this.handTool = null;
-        this.eyeDropper = null;
-        this.history = null;
-        this.dirtyRects = null;
-        this.layerPanel = null;
+Device.prototype.drawLine = function (cx, cy, brushSize, opacity) {
+    //--
+    var px = this.prevCoords.x;
+    var py = this.prevCoords.y;
+    this.prevCoords.x = cx;
+    this.prevCoords.y = cy;
 
-        //--
-        this.context = null;
-        this.canvas = null;
-        this.displayBuffer = null;
-        this.displayImage = null;
-        this.colorBuffer = null;
-        this.backBuffer = null;
-        this.stencilBuffer = null;
-        this.stagingBuffer = null;
-        this.aaBuffer = null;
-        this.brushBuffers = null;
-        this.cbrushBuffer = null;
-        this.cbrushBufferP = null;
+    //--
+    var pBrushSize = this.prevBrushSize;
+    var pOpacity   = this.prevOpacity;
+    this.prevBrushSize = brushSize;
+    this.prevOpacity   = opacity;
 
-        //--
-        this.paintTool = 0;
-        this.brushWidth = 0;
-        this.pencilWidth = 0;
-        this.eraserWidth = 0;
-        this.opacity = 0;
-        this.brushColor = 0x0;
-        this.bgColor = 0x0;
-        this.loading = Globals.DEFAULT_BRUSH_LOAD;
-        this.maxBrushSize = utils.ceilE(Globals.MAX_BRUSH_SIZE * window.devicePixelRatio);
-        //--
-        this.canvasWidth = null;
-        this.canvasHeight = null;
-        this.isStrokeStart = false;
-        this.eyeDropperTimeoutID = null;
-        this.prevCoords = {x:0, y:0};
-        this.prevOpacity = 0;
-        this.prevBrushSize = 0;
-        this.last_pos = 0;
-        this.last_frac = 0;
-        this.last_brushSize = 0;
-        this.isCanvasDirty = false;
-        this.isCanvasRotated = false;
-        this.resetBrushColor = false;
-        this.dirtyRectsPos = {x:-1, y:-1};
+    //--
+    var deltaX = cx - px;
+    var deltaY = cy - py;
+    var __deltaX = Math.abs(deltaX);
+    var __deltaY = Math.abs(deltaY);
 
-        //--
-        this.__draw = null;
-        this.__onTouch = null;
-
-        //--
-        this.layers = null;
-        this.activeLayerIndex = 0;
-        this.isLayerWriteEnabled = true;
-
-        //--
-        this.screenToCanvas = null;
-        this.cvTransform = null;
-        this.positionChanged = true;
-
-        //--
-        this.pressureOpacity = true;
-        this.pressureSize = true;
-
-        //--
-        this.autoColorPicker = null;
-    };
-
-    Device.prototype.init = function () {
-        //--
-        var that = this;
-
-        //--
-        this.colorPicker = app.colorPicker;
-        this.handTool    = app.handTool;
-        this.eyeDropper  = app.eyeDropper;
-        this.history     = app.history;
-        this.dirtyRects  = app.dirtyRects;
-        this.layerPanel  = app.layerPanel;
-
-        //--
-        this.canvas  = document.getElementById('canvas');
-        this.context = this.canvas.getContext('2d');
-        this.context.globalCompositeOperation = 'copy';
-
-        //--
-        app.touch.attach(this.canvas, TouchEvent.ALL, function (event) {that.__onTouch(event);});
-
-        //--
-        this.setInputCallback(null);
-
-        //--
-        this.initPaintTools();
-    };
-
-    Device.prototype.initPaintTools = function () {         
-        //--
-        this.brushBuffers = new Array(this.maxBrushSize);
-        for (var i = 0, n = this.maxBrushSize; i < n; ++i) {
-            this.brushBuffers[i] = this.createBrushBuffer(i+1);
-        }
-
-        //--
-        var brushSize = this.maxBrushSize+1;
-        this.cbrushBuffer = new Uint32Array(brushSize * brushSize);
-        this.cbrushBufferP= new Uint32Array(brushSize * brushSize);
-
-        //--
-        this.setBrushColor(Globals.DEFAULT_BRUSH_COLOR);
-        this.setBrushSize(PaintTool.BRUSH, Globals.DEFAULT_BRUSH_SIZE);
-        this.setBrushSize(PaintTool.PENCIL, Globals.DEFAULT_PENCIL_SIZE);
-        this.setBrushSize(PaintTool.ERASER, Globals.DEFAULT_ERASER_SIZE);
-        this.setBrushOpacity(100);
-    };
-
-    Device.prototype.createBrushBuffer = function (paintSize) {
-        //--
-        var width  = paintSize + 2;
-        var height = paintSize + 2;
-
-        //--
-        var canvas = document.createElement('canvas');
-        canvas.width  = width;
-        canvas.height = height;
-        var ctx = canvas.getContext('2d');
-
-        //--
-        ctx.beginPath();
-        var radius = paintSize / 2;
-        ctx.arc(radius + 1, radius + 1, radius, 0, 2 * Math.PI);
-        ctx.closePath();
-        ctx.fill();
-
-        //--
-        var imgData = ctx.getImageData(0, 0, width, height);
-        var pixels  = imgData.data;
-        var paintBuffer = new Uint8Array(width * height);
-        for (var i = 0, n = paintBuffer.length; i < n; ++i) {
-            paintBuffer[i] = pixels[i*4+3];
-        }
-
-        return paintBuffer;
-    };
-
-    Device.prototype.newProject = function (canvasWidth, canvasHeight, bgColor) {
-        //--
-        app.trace('{"id":"newProject","canvasWidth":' + canvasWidth + ',"canvasHeight":' + canvasHeight + ',"bgColor":'+ bgColor + '}');
-
-        //--
-        this.reset(canvasWidth, canvasHeight, bgColor);
-        this.layerPanel.addLayer(false);
-        this.present(0, 0, canvasWidth, canvasHeight);
-    };
-
-    Device.prototype.openProject = function (projectID, callback) {
-        //--
-        app.trace('{"id":"openProject","projectID":' + projectID + '}');
-        //--
-        var that = this;
-
-        //--
-        function __callback(data) {
+    //--
+    var __deltaXY = __deltaX | __deltaY;
+    var spacing = (this.dabSpacing && this.paintTool != PaintTool.BRUSH) ? dabSpacing(Math.min(brushSize, pBrushSize)) : 1;
+    if (spacing > 1) {
+        this.__drawSpaced(px, py, cx, cy, pBrushSize, pOpacity, brushSize, opacity, spacing);
+    } else if (__deltaXY == 0x10000 || __deltaXY == 0) {
+        this.__draw(px, py, pBrushSize, pOpacity);
+    } else {
+        if (__deltaX > __deltaY) {
             //--
-            if (data == null) {
-                callback(false);
-                return;
-            }
+            var s  = pBrushSize * 0x10000;
+            var o  = pOpacity << 15;
+            var G  = 0x10000 / __deltaX;
+            var dS = Math.round((brushSize - pBrushSize) * 0x10000 * G);
+            var dO = Math.round(((opacity - pOpacity) << 15) * G);
+            var dy = Math.round((deltaY * 0x10000) / deltaX);
             //--
-            that.loadStorageData(data, callback);
-        }
-
-        //--
-        app.fileData.load(projectID, __callback);
-    };
-
-    Device.prototype.reset = function (canvasWidth, canvasHeight, bgColor) {
-        //--
-        this.bgColor      = bgColor;
-        this.canvasWidth  = canvasWidth;
-        this.canvasHeight = canvasHeight;
-
-        //--
-        this.canvas.width  = canvasWidth;
-        this.canvas.height = canvasHeight;
-
-        //--
-        var bufferSize     = canvasWidth * canvasHeight;
-        this.backBuffer    = new Uint32Array(bufferSize);
-        this.stencilBuffer = new Uint32Array(((canvasWidth + 31) >> 5) * canvasHeight);
-        this.stagingBuffer = new Uint32Array(bufferSize);
-        this.aaBuffer      = new Uint16Array(bufferSize);
-        this.displayImage  = this.context.createImageData(canvasWidth, canvasHeight);
-        this.displayBuffer = new Uint32Array(this.displayImage.data.buffer);
-
-        //--
-        this.history.reset(canvasWidth, canvasHeight);
-
-        //--
-        this.layerPanel.reset(canvasWidth, canvasHeight);
-        this.layers = this.layerPanel.getLayers();
-
-        //--
-        var cvTransform = {
-            tx: (window.innerWidth - canvasWidth) >> 1,
-            ty: (window.innerHeight - canvasHeight) >> 1,
-            s:  Math.min(window.innerWidth / canvasWidth, window.innerHeight / canvasHeight),
-            r:  0
-        };
-        this.updateTransform(cvTransform);
-    };
-
-    Device.prototype.readStorageInfo = function (data, callback) {
-        //--
-        function errorHandler(e) {
-            console.log('Error', e);
-            callback(null);
-        }
-
-        //--
-        var reader = new FileReader();
-        reader.onerror = errorHandler;
-        data.chunk = data.slice || data.webkitSlice || data.mozSlice || data.mzSlice;
-        var headerBlob = data.chunk(0, 10 * 4, 'application/octet-stream');
-        reader.onload = function (event) {
-            //--
-            var header = new Uint32Array(event.target.result);
-            var nameBlob = data.chunk(10 * 4, header[6], 'text/plain');
-            reader.onload = function (event) {
-                //--
-                var name = event.target.result;
-                var thumbBlob = data.chunk(header[6], header[7], 'image/png');
-                reader.onload = function (event) {
-                    //--
-                    var dateNum = header[5];
-                    var info = {
-                        name:   name,
-                        date:   new Date((dateNum >>> 16) & 0xffff, (dateNum >>> 8) & 0xff, dateNum & 0xff),
-                        width:  header[1],
-                        height: header[2],
-                        url:    event.target.result
-                    };
-                    //--
-                    callback(info);
-                };
-                reader.readAsDataURL(thumbBlob);
-            };
-            reader.readAsText(nameBlob);
-        };
-        reader.readAsArrayBuffer(headerBlob);
-    };
-
-    Device.prototype.loadStorageData = function (data, callback) {
-        //--
-        var that = this;
-
-        //--
-        function errorHandler(e) {
-            console.log('Error', e);
-            callback(false);
-        }
-
-        //--
-        var reader = new FileReader();
-        reader.onerror = errorHandler;
-        data.chunk = data.slice || data.webkitSlice || data.mozSlice || data.mzSlice;
-        var headerBlob = data.chunk(0, 10 * 4, 'application/octet-stream');
-        reader.onload = function (event) {
-            //--
-            var header = new Uint32Array(event.target.result);
-            var layersBlob = data.chunk(header[7], header[8], 'application/octet-stream');
-            reader.onload = function (event) {
-                //--
-                var layersView = new DataView(event.target.result);
-                var canvasWidth  = header[1];
-                var canvasHeight = header[2];
-                var bgColor      = header[3];
-                var numLayers    = header[4];
-
-                //--
-                that.reset(canvasWidth, canvasHeight, bgColor);
-
-                //--
-                var canvasSize = canvasWidth * canvasHeight;
-                for (var i = 0, l = 0; l < numLayers; ++l) {
-                    //--
-                    var visible = layersView.getUint32(i);
-                    i += 4;
-                    var locked = layersView.getUint32(i);
-                    i += 4;
-                    var opacity = layersView.getUint32(i);
-                    i += 4;
-                    var blendMode = layersView.getUint32(i);
-                    i += 4;
-                    //--
-                    var colorBuffer = new Uint32Array(canvasSize);
-                    for (var j = 0; j < canvasSize; ++j, i += 4) {
-                        colorBuffer[j] = layersView.getUint32(i);
-                    }
-                    //--
-                    that.layerPanel.newLayer(opacity, blendMode, visible ? true : false, locked ? true : false, colorBuffer, false);
+            if (deltaX > 0) {
+                for (var x = px, y = py; x < cx; x += 0x10000, y += dy, s += dS, o += dO) {
+                    this.__draw(x, y, (s + 0x8000) >> 16, (o + 0x4000) >> 15);
                 }
-
-                //--
-                that.present(0, 0, canvasWidth, canvasHeight);
-
-                //--
-                callback(true);
-            };
-            reader.readAsArrayBuffer(layersBlob);
-        };
-        reader.readAsArrayBuffer(headerBlob);
-    };
-
-    Device.prototype.createStorageData = function (name) {
-        //--
-        var layer_header_size = 4 * 4;
-        var canvasSize = this.canvasWidth * this.canvasHeight;
-        var layerSize  = layer_header_size + canvasSize * 4;
-        var layersData = new ArrayBuffer(this.layers.length * layerSize);
-
-        //--
-        var layers = this.layers;
-        var layersView = new DataView(layersData);
-        for (var i = 0, l = 0, n = layers.length; l < n; ++l) {
+            } else {
+                for (var x = px, y = py; x > cx; x -= 0x10000, y -= dy, s += dS, o += dO) {
+                    this.__draw(x, y, (s + 0x8000) >> 16, (o + 0x4000) >> 15);
+                }
+            }
+        } else {
             //--
-            var layer = layers[l];
-
+            var s  = pBrushSize * 0x10000;
+            var o  = pOpacity << 15;
+            var G  = 0x10000 / __deltaY;
+            var dS = Math.round((brushSize - pBrushSize) * 0x10000 * G);
+            var dO = Math.round(((opacity - pOpacity) << 15) * G);
+            var dx = Math.round((deltaX * 0x10000) / deltaY);
             //--
-            layersView.setUint32(i, layer.visible ? 1 : 0);
-            i += 4;
-            layersView.setUint32(i, layer.locked ? 1 : 0);
-            i += 4;
-            layersView.setUint32(i, layer.opacity);
-            i += 4;
-            layersView.setUint32(i, layer.blendMode);
-            i += 4;
-
-            //--
-            var colorBuffer = layer.colorBuffer;
-            for (var j = 0; j < canvasSize; ++j, i += 4) {
-                layersView.setUint32(i, colorBuffer[j]);
+            if (deltaY > 0) {
+                for (var y = py, x = px; y < cy; y += 0x10000, x += dx, s += dS, o += dO) {
+                    this.__draw(x, y, (s + 0x8000) >> 16, (o + 0x4000) >> 15);
+                }
+            } else {
+                for (var y = py, x = px; y > cy; y -= 0x10000, x -= dx, s += dS, o += dO) {
+                    this.__draw(x, y, (s + 0x8000) >> 16, (o + 0x4000) >> 15);
+                }
             }
         }
+    }
 
-        //--
-        var url = utils.generateThumbNail(this.canvas, Globals.GALLERY_THUMBNAIL_SIZE, 'image/png');
+    if (spacing == 1) {
+        this.dabCarry = Infinity;                       // a spaced segment after this one starts with a dab
+        this.dabDirection = null;
+    }
 
-        //--
-        var nameBlob   = new Blob([name], {type: 'text/plain'});
-        var thumbBlob  = utils.dataURItoBlob(url);
-        var layersBlob = new Blob([layersData], {type: 'application/octet-stream'});
+    //--
+    if (px > cx) {
+        var t = px; px = cx; cx = t;
+    }
+    if (py > cy) {
+        var t = py; py = cy; cy = t;
+    }
 
-        //--
-        var date  = new Date();
-        var dateNum = date.getDate() | (date.getMonth() << 8) | (date.getFullYear() << 16);
+    //--
+    // same footprint as the dab rasterizers: [floor(c - w/2), floor(c - w/2) + w)
+    var brushWidth  = Math.max(brushSize, pBrushSize)+1;
+    var brushWidthH = brushWidth << (16 - 1);
+    var x0 = Math.max((px - brushWidthH) >> 16, 0);
+    var y0 = Math.max((py - brushWidthH) >> 16, 0);
+    var x1 = Math.min(((cx - brushWidthH) >> 16) + brushWidth, this.canvasWidth);
+    var y1 = Math.min(((cy - brushWidthH) >> 16) + brushWidth, this.canvasHeight);
+    if (x1 <= x0 || y1 <= y0) {
+        return; // entirely outside the canvas
+    }
+    this.__markStroke(x0, y0, x1, y1);
+    this.__dirtyFrame(x0, y0, x1, y1);
+};
 
-        //--
-        var header = new Uint32Array(10);
-        header[0] = 0;                  // version
-        header[1] = this.canvasWidth;   // width
-        header[2] = this.canvasHeight;  // height
-        header[3] = this.bgColor;       // bgColor
-        header[4] = this.layers.length; // num Layers
-        header[5] = dateNum;            // date
-        header[6] = 10 * 4 + nameBlob.size;      // name end
-        header[7] = header[6] + thumbBlob.size;  // thumbNail end
-        header[8] = header[7] + layersBlob.size; // layers end
-        header[9] = header[8] + 10 * 4;          // object end
-
-        //--
-        var headerBlob = new Blob([header], {type: 'application/octet-stream'});
-        var data = new Blob([headerBlob, nameBlob, thumbBlob, layersBlob]);
-
-        //--
-        return data;
-    };
-
-    Device.prototype.setInputCallback = function (callback) {
-        //--
-        var that = this;
-        //--
-        if  (callback) {
-            this.__onTouch = callback;
-        } else {
-            this.__onTouch = function (event) { that.onTouch(event); }
+// Pencil and eraser dabs every `spacing` px along the segment (Q16 ends), continuing the spacing of
+// the previous segment; size and opacity are interpolated per dab.
+Device.prototype.__drawSpaced = function (px, py, cx, cy, pBrushSize, pOpacity, brushSize, opacity, spacing) {
+    //--
+    var dx = cx - px, dy = cy - py;
+    var length = Math.sqrt(dx * dx + dy * dy) / 0x10000;
+    var d = Math.max(0, spacing - this.dabCarry);       // where the next dab falls, from the segment start
+    if (length > 0) {
+        // A turn at the segment start: without a dab on the vertex, its outer side would be cut
+        // by up to the distance to the nearest dab times sin(turn / 2); keep that within 1/8 px.
+        var ux = dx / (length * 0x10000), uy = dy / (length * 0x10000);
+        var dir = this.dabDirection;
+        if (dir && 1 - (ux * dir.x + uy * dir.y) > 1 / (32 * spacing * spacing)) {
+            d = 0;
         }
-    };
-
-    Device.prototype.toggleSaved = function () {
-        var isCanvasDirty = this.isCanvasDirty;
-        this.isCanvasDirty = false;
-        return !isCanvasDirty;
-    };
-
-    Device.prototype.getCanvas = function () {
-        return this.canvas;
-    };
-
-    Device.prototype.getContext = function () {
-        return this.context;
-    };
-
-    Device.prototype.getImageColor = function (x, y) {
-        //--
-        var index = x + y * this.canvasWidth;
-        var color = utils.rgba2bgra(this.autoColorPicker[index]);
-        return color;
-    };
-
-    Device.prototype.getPixelColor = function (x, y) {
-        //--
-        var imageData = this.context.getImageData(x, y, 1, 1);
-        var pixels = imageData.data;
-        return (pixels[0] << 16) | (pixels[1] << 8) | pixels[2]; // BRGA format
-    };
-
-    Device.prototype.setActiveLayer = function (index) {
-        //--
-        var layer = this.layers[index];
-        this.colorBuffer = layer.colorBuffer;
-        this.activeLayerIndex = index;
-        //--
-        this.updateBackBuffer();
-    };
-
-    Device.prototype.setLayerWriteEnabled = function (enabled) {
-        //--
-        this.isLayerWriteEnabled = enabled;
-    };
-
-    Device.prototype.getPaintTool = function () {
-        return this.paintTool;
-    };
-
-    Device.prototype.setPaintTool = function (paintTool) {
-        //--
-        app.trace('{"id":"setPaintTool","paintTool":' + paintTool + '}');
-
-        //--
-        switch (paintTool) {
-        case PaintTool.BRUSH:
-            this.__draw = this.__drawBrush;
-            break;
-        case PaintTool.PENCIL:
-            this.__draw = this.__drawPencil;
-            break;
-        case PaintTool.ERASER:
-            this.__draw = this.__erase;
-            break;
-        }
-        this.paintTool = paintTool;
-    };
-
-    Device.prototype.getBrushColor = function (color) {
-        // convert from RGBA to BGRA
-        return utils.rgba2bgra(this.brushColor);
-    };
-
-    Device.prototype.setBrushColor = function (color) {
-        //--
-        app.trace('{"id":"setBrushColor","color":' + color + '}');
-
-        // Convert from BRGA to RGBA
-        this.brushColor = utils.rgba2bgra(color);
-        this.resetBrushColor = true;
-    };
-
-    Device.prototype.getBrushOpacity = function () {
-        //--
-        return this.opacity;
-    };
-
-    Device.prototype.setBrushOpacity = function (opacity) {
-        //--
-        app.trace('{"id":"setBrushOpacity","opacity":' + opacity + '}');
-        //--
-        this.opacity = opacity;
-    };
-
-    Device.prototype.getBrushSize = function (paintTool) {
-        //--
-        switch (paintTool) {
-        default:
-        case PaintTool.BRUSH:
-            return this.brushWidth;
-        case PaintTool.PENCIL:
-            return this.pencilWidth;
-        case PaintTool.ERASER:
-            return this.eraserWidth;
-        }
-    };
-
-    Device.prototype.setBrushSize = function (paintTool, size) {
-        //--
-        app.trace('{"id":"setBrushSize","paintTool":' + paintTool + ',"size":' + size + '}');
-        
-        //--
-        var scaled_size = Math.ceil(size * window.devicePixelRatio);
-        switch (paintTool) {
-        case PaintTool.BRUSH:
-            this.brushWidth = scaled_size;
-            break;
-        case PaintTool.PENCIL:
-            this.pencilWidth = scaled_size;
-            break;
-        case PaintTool.ERASER:
-            this.eraserWidth = scaled_size;
-            break;
-        }
-    };
-
-    Device.prototype.drawLine = function (cx, cy, brushSize, opacity) {
-        //--
-        var px = this.prevCoords.x;
-        var py = this.prevCoords.y;
-        this.prevCoords.x = cx;
-        this.prevCoords.y = cy;
-
-        //--
-        var pBrushSize = this.prevBrushSize;
-        var pOpacity   = this.prevOpacity;
-        this.prevBrushSize = brushSize;
-        this.prevOpacity   = opacity;
-
-        //--
-        var deltaX = cx - px;
-        var deltaY = cy - py;
-        var __deltaX = Math.abs(deltaX);
-        var __deltaY = Math.abs(deltaY);
-
-        //--
-        var __deltaXY = __deltaX | __deltaY;
-        if (__deltaXY == 0x10000 || __deltaXY == 0) {
+        this.dabDirection = {x: ux, y: uy};
+    }
+    if (length == 0) {
+        if (d == 0) {
             this.__draw(px, py, pBrushSize, pOpacity);
+            this.dabCarry = 0;
+        }
+        return;
+    }
+    var last = -1;
+    for (; d < length; d += spacing) {
+        var t = d / length;
+        this.__draw(Math.round(px + dx * t), Math.round(py + dy * t),
+                    Math.round(pBrushSize + (brushSize - pBrushSize) * t), Math.round(pOpacity + (opacity - pOpacity) * t));
+        last = d;
+    }
+    this.dabCarry = (last >= 0) ? length - last : this.dabCarry + length;
+};
+
+Device.prototype.drawPoint = function (x, y, brushSize, opacity) {
+    //--
+    this.__draw(x, y, brushSize, opacity);
+
+    //--
+    var brushWidth  = brushSize+1;
+    var brushWidthH = brushWidth << (16 - 1);
+    var x0 = (x - brushWidthH) >> 16;
+    var y0 = (y - brushWidthH) >> 16;
+    var x1 = Math.min(x0 + brushWidth, this.canvasWidth);
+    var y1 = Math.min(y0 + brushWidth, this.canvasHeight);
+    x0 = Math.max(x0, 0);
+    y0 = Math.max(y0, 0);
+    if (x1 <= x0 || y1 <= y0) {
+        return; // entirely outside the canvas
+    }
+    this.__markStroke(x0, y0, x1, y1);
+    this.__dirtyFrame(x0, y0, x1, y1);
+};
+
+// The pressure curve's output for a sample: a pen follows its pressure (a sample at 0, such as at
+// lift-off, keeps the previous one); mouse and touch draw at the stated size and opacity.
+Device.prototype.__pressure = function (force) {
+    //--
+    if (!this.strokePen) {
+        return 1;
+    }
+    if (force > 0) {
+        this.penPressure = Math.min(force, 1);
+    }
+    return Math.pow(this.penPressure, this.penCurve);
+};
+
+// Opacity in Q15 for a curve output f in [0, 1].
+Device.prototype.calcOpacity = function (f) {
+    //--
+    var opacity = Math.round((this.opacity << 15) / 100);
+    if (this.pressureOpacity) {
+        opacity = Math.round(opacity * f);
+    }
+    return opacity;
+};
+
+// Dab size in canvas px for a curve output f in [0, 1].
+Device.prototype.calcBrushSize = function (f) {
+    //--
+    var brushSize;
+    switch (this.paintTool) {
+    case PaintTool.BRUSH:
+        brushSize = this.brushWidth;
+        break;
+    case PaintTool.PENCIL:
+        brushSize = this.pencilWidth;
+        break;
+    case PaintTool.ERASER:
+        brushSize = this.eraserWidth;
+        break;
+    }
+    if (this.pressureSize) {
+        brushSize = Math.round(brushSize * f);
+    }
+    brushSize = Math.max(1, Math.min(brushSize, this.maxBrushSize));
+    if (this.paintTool == PaintTool.BRUSH && this.resetBrushColor) {
+        this.__cleanBrush(brushSize);
+    }
+    return brushSize;
+};
+
+Device.prototype.cleanBrush = function () {
+    //--
+    app.trace('{"id":"cleanBrush"}');
+    //--
+    this.resetBrushColor = true;
+};
+
+Device.prototype.__cleanBrush = function (brushSize) {
+    //--
+    var brushColor   = 0xff000000 | this.brushColor;
+    var cbrushBuffer = this.cbrushBufferP;
+    for (var i = 0, n = cbrushBuffer.length; i < n; ++i) {
+        cbrushBuffer[i] = brushColor;
+    }
+    this.last_brushSize = brushSize;
+    app.cleanBrushTool.isDirty(false);
+    this.resetBrushColor = false;
+};
+
+// Reloads the brush at stroke start: its colours move half-way back to the brush colour. Only the
+// brushWidth² corner in use is reloaded; the rest is never read before it is written again.
+Device.prototype.__onBrushStrokeStart = function (cbrushBuffer, brushWidth, stride) {
+    //--
+    var brushColor = this.brushColor & 0xffffff;
+    var mix = this.__mix;
+    //--
+    for (var r = 0, rowEnd = brushWidth; r < brushWidth; ++r, rowEnd += stride) {
+        for (var i = rowEnd - brushWidth; i < rowEnd; ++i) {
+            cbrushBuffer[i] = 0xff000000 | mix(cbrushBuffer[i] & 0xffffff, brushColor, 0.5);
+        }
+    }
+    //--
+    this.isStrokeStart = false;
+};
+
+Device.prototype.__drawBrush = function (cx, cy, brushSize, opacity) {
+    //--
+    //console.log('cx='+cx.toString(16)+',cy='+cy.toString(16));
+    var colorBuffer   = this.colorBuffer;
+    var stencilBuffer = this.stencilBuffer;
+    var stagingBuffer = this.stagingBuffer;
+    var brushBuffer   = this.brushBuffers[brushSize-1];
+    var aaBuffer      = this.aaBuffer;
+    var loading       = this.loading;
+    var mix           = this.__mix;
+
+    //--
+    var cbrushBuffer  = this.cbrushBuffer;
+    var cbrushBufferP = this.cbrushBufferP;
+    this.cbrushBufferP= cbrushBuffer;
+    this.cbrushBuffer = cbrushBufferP;
+
+    //--
+    var canvasWidth = this.canvasWidth;
+    var canvasHeight= this.canvasHeight;
+    var brushWidth  = brushSize+1;
+    var maxBrushSize= this.maxBrushSize+1;
+    var srcWidth    = brushWidth;
+    var srcHeight   = brushWidth;
+
+    //--
+    var brushWidthH = brushWidth << (16-1);
+    var dstX  = cx - brushWidthH;
+    var dstY  = cy - brushWidthH;
+    var xfrac = dstX & 0xffff;
+    var yfrac = dstY & 0xffff;
+    dstX >>= 16;
+    dstY >>= 16;
+
+    //--
+    var deltaX = dstX - this.last_x;
+    var deltaY = dstY - this.last_y;
+    this.last_x = dstX;
+    this.last_y = dstY;
+    var last_frac = this.last_frac;
+    this.last_frac = (yfrac << 16) | xfrac;
+    var pbrushWidth = this.last_brushSize+1;
+    this.last_brushSize = brushSize;
+    var pbrushBuffer = this.brushBuffers[pbrushWidth-2];
+
+    //--
+    if (brushWidth != pbrushWidth) {
+        if (brushWidth > pbrushWidth) {
+            utils.bitBlt32_nearest(
+                cbrushBuffer, maxBrushSize, maxBrushSize, 0, 0, brushWidth, brushWidth,
+                cbrushBufferP, maxBrushSize, maxBrushSize, 0, 0, pbrushWidth, pbrushWidth
+            );
         } else {
-            if (__deltaX > __deltaY) {
-                //--
-                var s  = pBrushSize << 24;
-                var o  = pOpacity << 15;
-                var G  = 0x10000 / __deltaX;
-                var dS = Math.round(((brushSize - pBrushSize) << 24) * G);
-                var dO = Math.round(((opacity - pOpacity) << 15) * G);
-                var dy = Math.round((deltaY * 0x10000) / deltaX);
-                //--
-                if (deltaX > 0) {
-                    for (var x = px, y = py; x < cx; x += 0x10000, y += dy, s += dS, o += dO) {
-                        this.__draw(x, y, (s + 0x800000) >> 24, (o + 0x4000) >> 15);
-                    }
-                } else {
-                    for (var x = px, y = py; x > cx; x -= 0x10000, y -= dy, s += dS, o += dO) {
-                        this.__draw(x, y, (s + 0x800000) >> 24, (o + 0x4000) >> 15);
-                    }
-                }
-            } else {
-                //--
-                var s  = pBrushSize << 24;
-                var o  = pOpacity << 15;
-                var G  = 0x10000 / __deltaY;
-                var dS = Math.round(((brushSize - pBrushSize) << 24) * G);
-                var dO = Math.round(((opacity - pOpacity) << 15) * G);
-                var dx = Math.round((deltaX * 0x10000) / deltaY);
-                //--
-                if (deltaY > 0) {
-                    for (var y = py, x = px; y < cy; y += 0x10000, x += dx, s += dS, o += dO) {
-                        this.__draw(x, y, (s + 0x800000) >> 24, (o + 0x4000) >> 15);
-                    }
-                } else {
-                    for (var y = py, x = px; y > cy; y -= 0x10000, x -= dx, s += dS, o += dO) {
-                        this.__draw(x, y, (s + 0x800000) >> 24, (o + 0x4000) >> 15);
-                    }
-                }
+            utils.resize32_abuffer(
+                cbrushBuffer, maxBrushSize, maxBrushSize, 0, 0, brushWidth, brushWidth,
+                cbrushBufferP, maxBrushSize, maxBrushSize, 0, 0, pbrushWidth, pbrushWidth,
+                brushBuffer, brushWidth+1
+            );
+        }
+    } else if (brushWidth * 2 > maxBrushSize) {
+        cbrushBuffer.set(cbrushBufferP);
+    } else {
+        // only the brushWidth² corner is read before it is written again
+        for (var r = 0, rowEnd = brushWidth; r < brushWidth; ++r, rowEnd += maxBrushSize) {
+            for (var i = rowEnd - brushWidth; i < rowEnd; ++i) {
+                cbrushBuffer[i] = cbrushBufferP[i];
             }
         }
+    }
 
+    //--
+    if (this.isStrokeStart) {
+        this.__onBrushStrokeStart(cbrushBuffer, brushWidth, maxBrushSize);
+        deltaX = -2147483647;  //-MAX_INT32
+        loading = 0x8000;
+    }
+
+    // clamp x coordinate
+    var srcX = 0;
+    if (dstX < 0) {
+        srcX = -dstX;
+        srcWidth += dstX;
+        dstX = 0;
+    }
+    var overflowX = (dstX + srcWidth) - canvasWidth;
+    if (overflowX > 0) {
+        srcWidth -= overflowX;
+    }
+
+    // clamp y coordinate
+    var srcY = 0;
+    if (dstY < 0) {
+        srcY = -dstY;
+        srcHeight += dstY;
+        dstY = 0;
+    }
+    var overflowY = (dstY + srcHeight) - canvasHeight;
+    if (overflowY > 0) {
+        srcHeight -= overflowY;
+    }
+
+    //--
+    var offsetX = dstX - srcX;
+    var offsetY = dstY - srcY;
+
+    //--
+    var xmax = srcX + srcWidth;
+    var ymax = srcY + srcHeight;
+
+    //--
+    var spans  = this.brushSpans[brushSize];
+    var pspans = this.brushSpans[pbrushWidth - 1];      // undefined before the first dab ever
+
+    //--
+    for (var y = srcY; y < ymax; ++y) {
         //--
-        if (px > cx) {
-            var t = px; px = cx; cx = t;
+        var srcRow = y * maxBrushSize;
+        var dstRow = offsetX + (y + offsetY) * canvasWidth;
+        var stcRow = offsetX + (y + offsetY) * ((canvasWidth + 31) & ~31);
+        //--
+        var xs = Math.max(srcX, spans[y * 4]);
+        var xe = Math.min(xmax, spans[y * 4 + 1]);
+        // Interior: this dab's mask is full here and so was the previous dab's at the same canvas
+        // pixel, so both blended coverages are 255 whatever the fractions.
+        var is = xe, ie = xe, pRow = 0;
+        var py = (y + deltaY) >>> 0; // Unsigned conversion!
+        if (pspans && py < pbrushWidth) {
+            is = Math.max(xs, spans[y * 4 + 2], pspans[py * 4 + 2] - deltaX);
+            ie = Math.min(xe, spans[y * 4 + 3], pspans[py * 4 + 3] - deltaX);
+            pRow = py * maxBrushSize + deltaX;
         }
-        if (py > cy) {
-            var t = py; py = cy; cy = t;
-        }
-
         //--
-        var brushWidth  = Math.max(brushSize, pBrushSize)+1;
-        var brushWidthH = brushWidth >> 1;
-        var x0 = Math.max((px >> 16) - brushWidthH, 0);
-        var y0 = Math.max((py >> 16) - brushWidthH, 0);
-        var x1 = Math.min((cx >> 16) - brushWidthH + brushWidth, this.canvasWidth);
-        var y1 = Math.min((cy >> 16) - brushWidthH + brushWidth, this.canvasHeight);
-        this.present(x0, y0, x1, y1);
-
-        //--
-        var _x0 = x0 >> 5;
-        var _y0 = y0 >> 5;
-        if (_x0 != this.dirtyRectsPos.x || _y0 != this.dirtyRectsPos.y) {
-            this.dirtyRectsPos.x = _x0;
-            this.dirtyRectsPos.y = _y0;
-            this.dirtyRects.add(_x0, _y0, (x1 + 31) >> 5, (y1 + 31) >> 5);
-        }
-   };
-
-   Device.prototype.drawPoint = function (x, y, brushSize, opacity) {
-        //--
-        this.__draw(x, y, brushSize, opacity);
-
-        //--
-        var brushWidth  = brushSize+1;
-        var brushWidthH = brushWidth >> 1;
-        var x0 = (x >> 16) - brushWidthH;
-        var y0 = (y >> 16) - brushWidthH;
-        var x1 = Math.min(x0 + brushWidth, this.canvasWidth);
-        var y1 = Math.min(y0 + brushWidth, this.canvasHeight);
-        x0 = Math.max(x0, 0);
-        y0 = Math.max(y0, 0);
-        this.present(x0, y0, x1, y1);
-
-        //--
-        this.dirtyRects.add(x0 >> 5, y0 >> 5, (x1 + 31) >> 5, (y1 + 31) >> 5);
-    };
-
-    Device.prototype.calcOpacity = function (pressure) {
-        //--
-        var opacity = Math.round((this.opacity << 15) / 100);
-        if (this.pressureOpacity) {
-            opacity = Math.min((opacity * pressure) >>> (16-1), 0x8000);
-        }
-        //console.log("opacity="+opacity);
-        return opacity;
-    };
-
-    Device.prototype.calcBrushSize = function (pressure) {
-        //--
-        var brushSize;
-        switch (this.paintTool) {
-        case PaintTool.BRUSH:
-            brushSize = this.brushWidth;
-            break;
-        case PaintTool.PENCIL:
-            brushSize = this.pencilWidth;
-            break;
-        case PaintTool.ERASER:
-            brushSize = this.eraserWidth;
-            break;
-        }
-        if (this.pressureSize) {
-            brushSize = Math.max(1, Math.min((brushSize * pressure) >>> 15, this.maxBrushSize));
-        }
-        if (this.paintTool == PaintTool.BRUSH && this.resetBrushColor) {
-            this.__cleanBrush(brushSize);
-        }
-        //console.log("brushSize="+brushSize);
-        return brushSize;
-    };
-
-    Device.prototype.cleanBrush = function () {
-        //--
-        app.trace('{"id":"cleanBrush"}');
-        //--
-        this.resetBrushColor = true;
-    };
-
-    Device.prototype.__cleanBrush = function (brushSize) {
-        //--
-        var brushColor   = 0xff000000 | this.brushColor;
-        var cbrushBuffer = this.cbrushBufferP;
-        for (var i = 0, n = cbrushBuffer.length; i < n; ++i) {
-            cbrushBuffer[i] = brushColor;
-        }
-        this.last_brushSize = brushSize;
-        app.cleanBrushTool.isDirty(false);
-        this.resetBrushColor = false;
-    };
-
-    Device.prototype.__onBrushStrokeStart = function (cbrushBuffer) {
-        //--
-        var brushColor  = this.brushColor;
-        var brushColorB = (brushColor >> 16) & 0xff;
-        var brushColorG = (brushColor >> 8) & 0xff;
-        var brushColorR = brushColor & 0xff;
-        //--
-        for (var i = 0, n = cbrushBuffer.length; i < n; ++i) {
+        for (var x = xs; x < xe; ++x) {
             //--
-            var color  = cbrushBuffer[i];
-            var colorB = (color >> 16) & 0xff;
-            var colorG = (color >> 8) & 0xff;
-            var colorR = color & 0xff;
-            //--
-            colorB = (brushColorB + colorB + 1) >> 1;
-            colorG = (brushColorG + colorG + 1) >> 1;
-            colorR = (brushColorR + colorR + 1) >> 1;
-            var color = 0xff000000 | (colorB << 16) | (colorG << 8) | colorR;
-            //--
-            cbrushBuffer[i] = color;
-        }
-        //--
-        this.isStrokeStart = false;
-    };
+            var srcIndex = x + srcRow;
+            var dstIndex = x + dstRow;
+            var stcIndex = x + stcRow;
+            var oo = aaBuffer[dstIndex];
+            var aa, bb;
 
-    Device.prototype.__drawBrush = function (cx, cy, brushSize, opacity) {
-        //--
-        //console.log('cx='+cx.toString(16)+',cy='+cy.toString(16));
-        var colorBuffer   = this.colorBuffer;
-        var stencilBuffer = this.stencilBuffer;
-        var stagingBuffer = this.stagingBuffer;
-        var brushBuffer   = this.brushBuffers[brushSize-1];
-        var aaBuffer      = this.aaBuffer;
-        var loading       = this.loading;
-
-        //--
-        var cbrushBuffer  = this.cbrushBuffer;
-        var cbrushBufferP = this.cbrushBufferP;
-        this.cbrushBufferP= cbrushBuffer;
-        this.cbrushBuffer = cbrushBufferP;
-
-        //--
-        var canvasWidth = this.canvasWidth;
-        var canvasHeight= this.canvasHeight;
-        var brushWidth  = brushSize+1;
-        var maxBrushSize= this.maxBrushSize+1;
-        var srcWidth    = brushWidth;
-        var srcHeight   = brushWidth;
-
-        //--
-        var brushWidthH = brushWidth << (16-1);
-        var dstX  = cx - brushWidthH;
-        var dstY  = cy - brushWidthH;
-        var xfrac = dstX & 0xffff;
-        var yfrac = dstY & 0xffff;
-        dstX >>= 16;
-        dstY >>= 16;
-
-        //--
-        var deltaX = dstX - (this.last_pos & 0xffff);
-        var deltaY = dstY - (this.last_pos >>> 16);
-        this.last_pos = (dstY << 16) | dstX;
-        var last_frac = this.last_frac;
-        this.last_frac = (yfrac << 16) | xfrac;
-        var pbrushWidth = this.last_brushSize+1;
-        this.last_brushSize = brushSize;
-        var pbrushBuffer = this.brushBuffers[pbrushWidth-2];
-
-        //--
-        if (brushWidth != pbrushWidth) {
-            if (brushWidth > pbrushWidth) {
-                utils.bitBlt32_nearest(
-                    cbrushBuffer, maxBrushSize, maxBrushSize, 0, 0, brushWidth, brushWidth,
-                    cbrushBufferP, maxBrushSize, maxBrushSize, 0, 0, pbrushWidth, pbrushWidth
-                );
+            if (x >= is && x < ie) {
+                cbrushBuffer[srcIndex] = cbrushBufferP[x + pRow];
+                if (opacity <= oo) {
+                    continue;
+                }
+                aa = AA_FULL;
+                bb = 255;
             } else {
-                utils.resize32_abuffer(
-                    cbrushBuffer, maxBrushSize, maxBrushSize, 0, 0, brushWidth, brushWidth,
-                    cbrushBufferP, maxBrushSize, maxBrushSize, 0, 0, pbrushWidth, pbrushWidth,
-                    brushBuffer, brushWidth+1
-                );
-            }
-        } else {
-            cbrushBuffer.set(cbrushBufferP);
-        }
-
-        //--
-        if (this.isStrokeStart) {
-            this.__onBrushStrokeStart(cbrushBuffer);
-            deltaX = -2147483647;  //-MAX_INT32
-            loading = 0x8000;
-        }
-
-        // clamp x coordinate
-        var srcX = 0;
-        if (dstX < 0) {
-            srcX = -dstX;
-            srcWidth += dstX;
-            dstX = 0;
-        }
-        var overflowX = (dstX + srcWidth) - canvasWidth;
-        if (overflowX > 0) {
-            srcWidth -= overflowX;
-        }
-
-        // clamp y coordinate
-        var srcY = 0;
-        if (dstY < 0) {
-            srcY = -dstY;
-            srcHeight += dstY;
-            dstY = 0;
-        }
-        var overflowY = (dstY + srcHeight) - canvasHeight;
-        if (overflowY > 0) {
-            srcHeight -= overflowY;
-        }
-
-        //--
-        var offsetX = dstX - srcX;
-        var offsetY = dstY - srcY;
-
-        //--
-        var xmax = srcX + srcWidth;
-        var ymax = srcY + srcHeight;
-
-        //--
-        for (var y = srcY; y < ymax; ++y) {
-            //--
-            var srcRow = y * maxBrushSize;
-            var dstRow = offsetX + (y + offsetY) * canvasWidth;
-            var stcRow = offsetX + (y + offsetY) * ((canvasWidth + 31) & ~31);
-            //--
-            for (var x = srcX; x < xmax; ++x) {
                 // Brush shape test
-                var aa = coverageMask(brushBuffer, x, y, brushWidth);
+                aa = coverageMask(brushBuffer, x, y, brushWidth);
                 if (aa == 0) {
                     continue;
                 }
                 aa = coverageBlend(aa, xfrac, yfrac);
-
-                //--
-                var srcIndex = x + srcRow;
-                var dstIndex = x + dstRow;
-                var stcIndex = x + stcRow;
-
-                //--
-                var bb = 0;
-                var oo = aaBuffer[dstIndex];
+                bb = 0;
 
                 // Brush overdraw test
                 var px = (x + deltaX) >>> 0; // Unsigned conversion!
-                var py = (y + deltaY) >>> 0; // Unsigned conversion!
                 if ((px < pbrushWidth) && (py < pbrushWidth)) {
                     bb = coverageMask(pbrushBuffer, px, py, pbrushWidth);
                     if (bb != 0) {
@@ -870,625 +920,801 @@ var paletta = paletta || {};
                         }
                     }
                 }
+            }
 
-                oo = Math.max(oo, opacity);
+            oo = Math.max(oo, opacity);
 
-                // Get the brush color
-                var brushColor  = cbrushBuffer[srcIndex];
-                var brushColorB = (brushColor >> 16) & 0xff;
-                var brushColorG = (brushColor >> 8) & 0xff;
-                var brushColorR = brushColor & 0xff;
+            // Get the brush color
+            var brushColor  = cbrushBuffer[srcIndex];
+            var brushColorB = (brushColor >> 16) & 0xff;
+            var brushColorG = (brushColor >> 8) & 0xff;
+            var brushColorR = brushColor & 0xff;
 
-                if (bb == 0) {
-                    //--
-                    var dstColor = brushColor;
+            if (bb == 0) {
+                //--
+                var dstColor = brushColor;
 
-                    // Stencil test
-                    var stencilIndex = stcIndex >> 5;
-                    var stencilBit  = 1 << (stcIndex & 0x1f);
-                    var stencilMask = stencilBuffer[stencilIndex];
-                    if ((stencilMask & stencilBit) == 0) {
-                        stencilBuffer[stencilIndex] = stencilMask | stencilBit;
-                        dstColor = colorBuffer[dstIndex];
-                        stagingBuffer[dstIndex] = dstColor; // stroke starting destination color
-                        oo = opacity;
-                    }
+                // Stencil test
+                var stencilIndex = stcIndex >> 5;
+                var stencilBit  = 1 << (stcIndex & 0x1f);
+                var stencilMask = stencilBuffer[stencilIndex];
+                if ((stencilMask & stencilBit) == 0) {
+                    stencilBuffer[stencilIndex] = stencilMask | stencilBit;
+                    dstColor = colorBuffer[dstIndex];
+                    stagingBuffer[dstIndex] = dstColor; // stroke starting destination color
+                    oo = opacity;
+                }
 
-                    // Expand destination brush color
+                // Pick up the colour under the brush, weighted by its alpha (the canvas is
+                // premultiplied); a pixel already painted by this stroke holds the brush colour
+                if (dstColor !== brushColor) {
                     var dstColorA = dstColor >>> 24; // Unsigned shift!
-                    var dstColorB = (dstColor >> 16) & 0xff;
-                    var dstColorG = (dstColor >> 8) & 0xff;
-                    var dstColorR = dstColor & 0xff;
-
-                    // Apply color mixing
-                    var invAlpha = 0x10000 - ((dstColorA * loading * 257 + 257) >>> 16);
-                    brushColorB = (dstColorB * loading + brushColorB * invAlpha + 0x8000) >> 16;
-                    brushColorG = (dstColorG * loading + brushColorG * invAlpha + 0x8000) >> 16;
-                    brushColorR = (dstColorR * loading + brushColorR * invAlpha + 0x8000) >> 16;
-                    brushColor  = 0xff000000 | (brushColorB << 16) | (brushColorG << 8) | brushColorR;
-
-                    // Update buffers
-                    cbrushBuffer[srcIndex] = brushColor;
-
-                    // To fixed16
-                    aa = (aa * 0x1010000 + 257) >>> 16;
+                    if (dstColorA != 0) {
+                        var under = (dstColorA == 255) ? (dstColor & 0xffffff) : unpremultiply(dstColor, dstColorA);
+                        var mixed = mix(brushColor & 0xffffff, under, dstColorA * loading / 16711680);
+                        brushColor  = (0xff000000 | mixed) >>> 0;
+                        brushColorB = (mixed >> 16) & 0xff;
+                        brushColorG = (mixed >> 8) & 0xff;
+                        brushColorR = mixed & 0xff;
+                    }
                 }
 
-                aaBuffer[dstIndex] = oo;
+                // Update buffers
+                cbrushBuffer[srcIndex] = brushColor;
 
-                // Get stroke starting destination color
-                var _dstColor  = stagingBuffer[dstIndex];
-                var _dstColorA = _dstColor >>> 24; // Unsigned shift!
-                var _dstColorB = (_dstColor >> 16) & 0xff;
-                var _dstColorG = (_dstColor >> 8) & 0xff;
-                var _dstColorR = _dstColor & 0xff;
-
-                // Apply brush opacity
-                var _invAlpha  = 0x8000 - oo;
-                var _outColorA = (        255 * oo + _dstColorA * _invAlpha + 0x4000) >> 15;
-                var _outColorB = (brushColorB * oo + _dstColorB * _invAlpha + 0x4000) >> 15;
-                var _outColorG = (brushColorG * oo + _dstColorG * _invAlpha + 0x4000) >> 15;
-                var _outColorR = (brushColorR * oo + _dstColorR * _invAlpha + 0x4000) >> 15;
-
-                // Get destination color
-                var dstColor  = colorBuffer[dstIndex];
-                var dstColorA = dstColor >>> 24; // Unsigned shift!
-                var dstColorB = (dstColor >> 16) & 0xff;
-                var dstColorG = (dstColor >> 8) & 0xff;
-                var dstColorR = dstColor & 0xff;
-
-                // Apply coverage alpha
-                var invAlpha  = 0x10000 - aa;
-                var outColorA = (_outColorA * aa + dstColorA * invAlpha + 0x8000) >> 16;
-                var outColorB = (_outColorB * aa + dstColorB * invAlpha + 0x8000) >> 16;
-                var outColorG = (_outColorG * aa + dstColorG * invAlpha + 0x8000) >> 16;
-                var outColorR = (_outColorR * aa + dstColorR * invAlpha + 0x8000) >> 16;
-                
-                // Write output
-                var outColor = (outColorA << 24) | (outColorB << 16) | (outColorG << 8) | outColorR;
-                colorBuffer[dstIndex] = outColor;
+                // To fixed16
+                aa = (aa * 0x1010000 + 257) >>> 16;
             }
+
+            aaBuffer[dstIndex] = oo;
+
+            // Get stroke starting destination color
+            var _dstColor  = stagingBuffer[dstIndex];
+            var _dstColorA = _dstColor >>> 24; // Unsigned shift!
+            var _dstColorB = (_dstColor >> 16) & 0xff;
+            var _dstColorG = (_dstColor >> 8) & 0xff;
+            var _dstColorR = _dstColor & 0xff;
+
+            // Apply brush opacity
+            var _invAlpha  = 0x8000 - oo;
+            var _outColorA = (        255 * oo + _dstColorA * _invAlpha + 0x4000) >> 15;
+            var _outColorB = (brushColorB * oo + _dstColorB * _invAlpha + 0x4000) >> 15;
+            var _outColorG = (brushColorG * oo + _dstColorG * _invAlpha + 0x4000) >> 15;
+            var _outColorR = (brushColorR * oo + _dstColorR * _invAlpha + 0x4000) >> 15;
+
+            // Get destination color
+            var dstColor  = colorBuffer[dstIndex];
+            var dstColorA = dstColor >>> 24; // Unsigned shift!
+            var dstColorB = (dstColor >> 16) & 0xff;
+            var dstColorG = (dstColor >> 8) & 0xff;
+            var dstColorR = dstColor & 0xff;
+
+            // Apply coverage alpha
+            var invAlpha  = 0x10000 - aa;
+            var outColorA = (_outColorA * aa + dstColorA * invAlpha + 0x8000) >> 16;
+            var outColorB = (_outColorB * aa + dstColorB * invAlpha + 0x8000) >> 16;
+            var outColorG = (_outColorG * aa + dstColorG * invAlpha + 0x8000) >> 16;
+            var outColorR = (_outColorR * aa + dstColorR * invAlpha + 0x8000) >> 16;
+            
+            // Write output
+            var outColor = (outColorA << 24) | (outColorB << 16) | (outColorG << 8) | outColorR;
+            colorBuffer[dstIndex] = outColor;
         }
-    };
+    }
+};
 
-    Device.prototype.__drawPencil = function (cx, cy, brushSize, opacity) {
+Device.prototype.__drawPencil = function (cx, cy, brushSize, opacity) {
+    //--
+    //console.log('cx='+cx.toString(16)+',cy='+cy.toString(16));
+    var colorBuffer   = this.colorBuffer;
+    var stencilBuffer = this.stencilBuffer;
+    var stagingBuffer = this.stagingBuffer;
+    var brushBuffer   = this.brushBuffers[brushSize-1];
+    var aaBuffer      = this.aaBuffer;
+
+    //--
+    var brushColor  = this.brushColor;
+    var brushColorB = (brushColor >> 16) & 0xff;
+    var brushColorG = (brushColor >> 8) & 0xff;
+    var brushColorR = brushColor & 0xff;
+
+    //--
+    var canvasWidth  = this.canvasWidth;
+    var canvasHeight = this.canvasHeight;
+    var brushWidth   = brushSize+1;
+    var srcWidth     = brushWidth;
+    var srcHeight    = brushWidth;
+
+    //--
+    var brushWidthH = brushWidth << (16 - 1);
+    var dstX = cx - brushWidthH;
+    var dstY = cy - brushWidthH;
+    var xfrac = dstX & 0xffff;
+    var yfrac = dstY & 0xffff;
+    dstX >>= 16;
+    dstY >>= 16;
+
+    // clamp x coordinate
+    var srcX = 0;
+    if (dstX < 0) {
+        srcX = -dstX;
+        srcWidth += dstX;
+        dstX = 0;
+    }
+    var overflowX = (dstX + srcWidth) - canvasWidth;
+    if (overflowX > 0) {
+        srcWidth -= overflowX;
+    }
+
+    // clamp y coordinate
+    var srcY = 0;
+    if (dstY < 0) {
+        srcY = -dstY;
+        srcHeight += dstY;
+        dstY = 0;
+    }
+    var overflowY = (dstY + srcHeight) - canvasHeight;
+    if (overflowY > 0) {
+        srcHeight -= overflowY;
+    }
+
+    //--
+    var offsetX = dstX - srcX;
+    var offsetY = dstY - srcY;
+
+    //--
+    var xmax = srcX + srcWidth;
+    var ymax = srcY + srcHeight;
+
+    //--
+    var spans = this.brushSpans[brushSize];
+    var alphaFull = (opacity * 255 * 257 + 257) >>> 16;     // where the mask is full, coverage is 255
+    for (var y = srcY; y < ymax; ++y) {
         //--
-        //console.log('cx='+cx.toString(16)+',cy='+cy.toString(16));
-        var colorBuffer   = this.colorBuffer;
-        var stencilBuffer = this.stencilBuffer;
-        var stagingBuffer = this.stagingBuffer;
-        var brushBuffer   = this.brushBuffers[brushSize-1];
-        var aaBuffer      = this.aaBuffer;
-
+        var dstRow = offsetX + (y + offsetY) * canvasWidth;
+        var stcRow = offsetX + (y + offsetY) * ((canvasWidth + 31) & ~31);
+        var f0 = spans[y * 4 + 2], f1 = spans[y * 4 + 3];
         //--
-        var brushColor  = this.brushColor;
-        var brushColorB = (brushColor >> 16) & 0xff;
-        var brushColorG = (brushColor >> 8) & 0xff;
-        var brushColorR = brushColor & 0xff;
-
-        //--
-        var canvasWidth  = this.canvasWidth;
-        var canvasHeight = this.canvasHeight;
-        var brushWidth   = brushSize+1;
-        var srcWidth     = brushWidth;
-        var srcHeight    = brushWidth;
-
-        //--
-        var brushWidthH = brushWidth << (16 - 1);
-        var dstX = cx - brushWidthH;
-        var dstY = cy - brushWidthH;
-        var xfrac = dstX & 0xffff;
-        var yfrac = dstY & 0xffff;
-        dstX >>= 16;
-        dstY >>= 16;
-
-        // clamp x coordinate
-        var srcX = 0;
-        if (dstX < 0) {
-            srcX = -dstX;
-            srcWidth += dstX;
-            dstX = 0;
-        }
-        var overflowX = (dstX + srcWidth) - canvasWidth;
-        if (overflowX > 0) {
-            srcWidth -= overflowX;
-        }
-
-        // clamp y coordinate
-        var srcY = 0;
-        if (dstY < 0) {
-            srcY = -dstY;
-            srcHeight += dstY;
-            dstY = 0;
-        }
-        var overflowY = (dstY + srcHeight) - canvasHeight;
-        if (overflowY > 0) {
-            srcHeight -= overflowY;
-        }
-
-        //--
-        var offsetX = dstX - srcX;
-        var offsetY = dstY - srcY;
-
-        //--
-        var xmax = srcX + srcWidth;
-        var ymax = srcY + srcHeight;
-
-        //--
-        for (var y = srcY; y < ymax; ++y) {
-            //--
-            var dstRow = offsetX + (y + offsetY) * canvasWidth;
-            var stcRow = offsetX + (y + offsetY) * ((canvasWidth + 31) & ~31);
-            //--
-            for (var x = srcX; x < xmax; ++x) {
-                // Brush shape test
+        for (var x = Math.max(srcX, spans[y * 4]), xe = Math.min(xmax, spans[y * 4 + 1]); x < xe; ++x) {
+            // Brush shape test
+            var alpha = alphaFull;
+            if (x < f0 || x >= f1) {
                 var aa = coverageMask(brushBuffer, x, y, brushWidth);
                 if (aa == 0) {
                     continue;
                 }
-                //--
                 aa = coverageBlend(aa, xfrac, yfrac);
-                var alpha = (opacity * aa * 257 + 257) >>> 16;
-
-                // Stencil test
-                var dstIndex = x + dstRow;
-                var stcIndex = x + stcRow;
-                var stencilIndex = stcIndex >> 5;
-                var stencilBit  = 1 << (stcIndex & 0x1f);
-                var stencilMask = stencilBuffer[stencilIndex];
-                if (stencilMask & stencilBit) {
-                    if (alpha <= aaBuffer[dstIndex]) {
-                        continue;
-                    }
-                } else {
-                    stencilBuffer[stencilIndex] = stencilMask | stencilBit;
-                    stagingBuffer[dstIndex] = colorBuffer[dstIndex];
-                }
-                aaBuffer[dstIndex] = alpha;
-
-                // Get destination color
-                var dstColor  = stagingBuffer[dstIndex];
-                var dstColorA = dstColor >>> 24;    // Unsigned shift!
-                var dstColorB = (dstColor >> 16) & 0xff;
-                var dstColorG = (dstColor >> 8) & 0xff;
-                var dstColorR = dstColor & 0xff;
-
-                // Calculate output color
-                var invAlpha  = 0x8000 - alpha;
-                var outColorA = (        255 * alpha + dstColorA * invAlpha + 0x4000) >> 15;
-                var outColorB = (brushColorB * alpha + dstColorB * invAlpha + 0x4000) >> 15;
-                var outColorG = (brushColorG * alpha + dstColorG * invAlpha + 0x4000) >> 15;
-                var outColorR = (brushColorR * alpha + dstColorR * invAlpha + 0x4000) >> 15;
-
-                // Write output
-                var outColor = (outColorA << 24) | (outColorB << 16) | (outColorG << 8) | outColorR;
-                colorBuffer[dstIndex] = outColor;
+                alpha = (opacity * aa * 257 + 257) >>> 16;
             }
+
+            // Stencil test
+            var dstIndex = x + dstRow;
+            var stcIndex = x + stcRow;
+            var stencilIndex = stcIndex >> 5;
+            var stencilBit  = 1 << (stcIndex & 0x1f);
+            var stencilMask = stencilBuffer[stencilIndex];
+            if (stencilMask & stencilBit) {
+                if (alpha <= aaBuffer[dstIndex]) {
+                    continue;
+                }
+            } else {
+                stencilBuffer[stencilIndex] = stencilMask | stencilBit;
+                stagingBuffer[dstIndex] = colorBuffer[dstIndex];
+            }
+            aaBuffer[dstIndex] = alpha;
+
+            // Get destination color
+            var dstColor  = stagingBuffer[dstIndex];
+            var dstColorA = dstColor >>> 24;    // Unsigned shift!
+            var dstColorB = (dstColor >> 16) & 0xff;
+            var dstColorG = (dstColor >> 8) & 0xff;
+            var dstColorR = dstColor & 0xff;
+
+            // Calculate output color
+            var invAlpha  = 0x8000 - alpha;
+            var outColorA = (        255 * alpha + dstColorA * invAlpha + 0x4000) >> 15;
+            var outColorB = (brushColorB * alpha + dstColorB * invAlpha + 0x4000) >> 15;
+            var outColorG = (brushColorG * alpha + dstColorG * invAlpha + 0x4000) >> 15;
+            var outColorR = (brushColorR * alpha + dstColorR * invAlpha + 0x4000) >> 15;
+
+            // Write output
+            var outColor = (outColorA << 24) | (outColorB << 16) | (outColorG << 8) | outColorR;
+            colorBuffer[dstIndex] = outColor;
         }
-    };
+    }
+};
 
-    Device.prototype.__erase = function (cx, cy, brushSize, opacity) {
+Device.prototype.__erase = function (cx, cy, brushSize, opacity) {
+    //--
+    //console.log('cx='+cx.toString(16)+',cy='+cy.toString(16));
+    var colorBuffer   = this.colorBuffer;
+    var stencilBuffer = this.stencilBuffer;
+    var stagingBuffer = this.stagingBuffer;
+    var brushBuffer   = this.brushBuffers[brushSize-1];
+    var aaBuffer      = this.aaBuffer;
+
+    //--
+    var canvasWidth  = this.canvasWidth;
+    var canvasHeight = this.canvasHeight;
+    var brushWidth   = brushSize+1;
+    var srcWidth     = brushWidth;
+    var srcHeight    = brushWidth;
+
+    //--
+    var brushWidthH = brushWidth << (16 - 1);
+    var dstX = cx - brushWidthH;
+    var dstY = cy - brushWidthH;
+    var xfrac = dstX & 0xffff;
+    var yfrac = dstY & 0xffff;
+    dstX >>= 16;
+    dstY >>= 16;
+
+    // clamp x coordinate
+    var srcX = 0;
+    if (dstX < 0) {
+        srcX = -dstX;
+        srcWidth += dstX;
+        dstX = 0;
+    }
+    var overflowX = (dstX + srcWidth) - canvasWidth;
+    if (overflowX > 0) {
+        srcWidth -= overflowX;
+    }
+
+    // clamp y coordinate
+    var srcY = 0;
+    if (dstY < 0) {
+        srcY = -dstY;
+        srcHeight += dstY;
+        dstY = 0;
+    }
+    var overflowY = (dstY + srcHeight) - canvasHeight;
+    if (overflowY > 0) {
+        srcHeight -= overflowY;
+    }
+
+    //--
+    var offsetX = dstX - srcX;
+    var offsetY = dstY - srcY;
+
+    //--
+    var xmax = srcX + srcWidth;
+    var ymax = srcY + srcHeight;
+
+    //--
+    var spans = this.brushSpans[brushSize];
+    var alphaFull = (opacity * 255 * 257 + 257) >>> 16;     // where the mask is full, coverage is 255
+    for (var y = srcY; y < ymax; ++y) {
         //--
-        //console.log('cx='+cx.toString(16)+',cy='+cy.toString(16));
-        var colorBuffer   = this.colorBuffer;
-        var stencilBuffer = this.stencilBuffer;
-        var stagingBuffer = this.stagingBuffer;
-        var brushBuffer   = this.brushBuffers[brushSize-1];
-        var aaBuffer      = this.aaBuffer;
-
+        var dstRow = offsetX + (y + offsetY) * canvasWidth;
+        var stcRow = offsetX + (y + offsetY) * ((canvasWidth + 31) & ~31);
+        var f0 = spans[y * 4 + 2], f1 = spans[y * 4 + 3];
         //--
-        var canvasWidth  = this.canvasWidth;
-        var canvasHeight = this.canvasHeight;
-        var brushWidth   = brushSize+1;
-        var srcWidth     = brushWidth;
-        var srcHeight    = brushWidth;
-
-        //--
-        var brushWidthH = brushWidth << (16 - 1);
-        var dstX = cx - brushWidthH;
-        var dstY = cy - brushWidthH;
-        var xfrac = dstX & 0xffff;
-        var yfrac = dstY & 0xffff;
-        dstX >>= 16;
-        dstY >>= 16;
-
-        // clamp x coordinate
-        var srcX = 0;
-        if (dstX < 0) {
-            srcX = -dstX;
-            srcWidth += dstX;
-            dstX = 0;
-        }
-        var overflowX = (dstX + srcWidth) - canvasWidth;
-        if (overflowX > 0) {
-            srcWidth -= overflowX;
-        }
-
-        // clamp y coordinate
-        var srcY = 0;
-        if (dstY < 0) {
-            srcY = -dstY;
-            srcHeight += dstY;
-            dstY = 0;
-        }
-        var overflowY = (dstY + srcHeight) - canvasHeight;
-        if (overflowY > 0) {
-            srcHeight -= overflowY;
-        }
-
-        //--
-        var offsetX = dstX - srcX;
-        var offsetY = dstY - srcY;
-
-        //--
-        var xmax = srcX + srcWidth;
-        var ymax = srcY + srcHeight;
-
-        //--
-        for (var y = srcY; y < ymax; ++y) {
-            //--
-            var dstRow = offsetX + (y + offsetY) * canvasWidth;
-            var stcRow = offsetX + (y + offsetY) * ((canvasWidth + 31) & ~31);
-            //--
-            for (var x = srcX; x < xmax; ++x) {
-                // Brush shape test
+        for (var x = Math.max(srcX, spans[y * 4]), xe = Math.min(xmax, spans[y * 4 + 1]); x < xe; ++x) {
+            // Brush shape test
+            var alpha = alphaFull;
+            if (x < f0 || x >= f1) {
                 var aa = coverageMask(brushBuffer, x, y, brushWidth);
                 if (aa == 0) {
                     continue;
                 }
-
-                //--
                 aa = coverageBlend(aa, xfrac, yfrac);
-                var alpha = (opacity * aa * 257 + 257) >>> 16;
+                alpha = (opacity * aa * 257 + 257) >>> 16;
+            }
 
-                // Stencil test
-                var dstIndex = x + dstRow;
-                var stcIndex = x + stcRow;
-                var stencilIndex = stcIndex >> 5;
-                var stencilBit  = 1 << (stcIndex & 0x1f);
-                var stencilMask = stencilBuffer[stencilIndex];
-                if (stencilMask & stencilBit) {
-                    if (alpha <= aaBuffer[dstIndex]) {
-                        continue;
-                    }
-                } else {
-                    stencilBuffer[stencilIndex] = stencilMask | stencilBit;
-                    stagingBuffer[dstIndex] = colorBuffer[dstIndex];
+            // Stencil test
+            var dstIndex = x + dstRow;
+            var stcIndex = x + stcRow;
+            var stencilIndex = stcIndex >> 5;
+            var stencilBit  = 1 << (stcIndex & 0x1f);
+            var stencilMask = stencilBuffer[stencilIndex];
+            if (stencilMask & stencilBit) {
+                if (alpha <= aaBuffer[dstIndex]) {
+                    continue;
                 }
-                aaBuffer[dstIndex] = alpha;
+            } else {
+                stencilBuffer[stencilIndex] = stencilMask | stencilBit;
+                stagingBuffer[dstIndex] = colorBuffer[dstIndex];
+            }
+            aaBuffer[dstIndex] = alpha;
 
-                // Get destination alpha
-                var dstColor  = stagingBuffer[dstIndex];
-                var dstColorA = dstColor >>> 24;    // Unsigned shift!
-                var dstColorB = (dstColor >> 16) & 0xff;
-                var dstColorG = (dstColor >> 8) & 0xff;
-                var dstColorR = dstColor & 0xff;
+            // Get destination alpha
+            var dstColor  = stagingBuffer[dstIndex];
+            var dstColorA = dstColor >>> 24;    // Unsigned shift!
+            var dstColorB = (dstColor >> 16) & 0xff;
+            var dstColorG = (dstColor >> 8) & 0xff;
+            var dstColorR = dstColor & 0xff;
 
-                // Calculate output color
-                var invAlpha  = 0x8000 - alpha;
-                var outColorA = (dstColorA * invAlpha + 0x4000) >> 15;
-                var outColorB = (dstColorB * invAlpha + 0x4000) >> 15;
-                var outColorG = (dstColorG * invAlpha + 0x4000) >> 15;
-                var outColorR = (dstColorR * invAlpha + 0x4000) >> 15;
+            // Calculate output color
+            var invAlpha  = 0x8000 - alpha;
+            var outColorA = (dstColorA * invAlpha + 0x4000) >> 15;
+            var outColorB = (dstColorB * invAlpha + 0x4000) >> 15;
+            var outColorG = (dstColorG * invAlpha + 0x4000) >> 15;
+            var outColorR = (dstColorR * invAlpha + 0x4000) >> 15;
 
-                // Write output
-                var outColor = (outColorA << 24) | (outColorB << 16) | (outColorG << 8) | outColorR;
-                colorBuffer[dstIndex] = outColor;
+            // Write output
+            var outColor = (outColorA << 24) | (outColorB << 16) | (outColorG << 8) | outColorR;
+            colorBuffer[dstIndex] = outColor;
+        }
+    }
+};
+
+Device.prototype.updateBackBuffer = function () {
+    //--
+    this.backBufferValid = true;
+    this.backBuffer.fill(this.bgColor);
+    composite(this.layers, 0, this.activeLayerIndex, this.backBuffer, this.backBuffer,
+              this.canvasWidth, 0, 0, this.canvasWidth, this.canvasHeight);
+};
+
+Device.prototype.clear = function () {
+    //--
+    if (!this.backBufferValid) {
+        this.updateBackBuffer();
+    }
+    this.displayBuffer.set(this.backBuffer);
+};
+
+Device.prototype.__composite = function (x0, y0, x1, y1) {
+    //--
+    if (!this.backBufferValid) {
+        this.updateBackBuffer();
+    }
+    composite(this.layers, this.activeLayerIndex, this.layers.length, this.displayBuffer, this.backBuffer,
+              this.canvasWidth, x0, y0, x1, y1);
+};
+
+Device.prototype.present = function (x0, y0, x1, y1) {
+    //--
+    this.__composite(x0, y0, x1, y1);
+
+    //--
+    this.context.putImageData(this.displayImage, 0, 0, x0, y0, x1 - x0, y1 - y0);
+};
+
+Device.prototype.beginStroke = function (pageX, pageY, pressure, pointerType) {
+    //--
+    app.trace('{"id":"beginStroke","pageX":' + pageX + ',"pageY":' + pageY + ',"pressure":'+ pressure +
+              ',"pointerType":"' + pointerType + '"}');
+
+    //--
+    var coords = this.toCanvasCoords(pageX, pageY);
+    this.prevCoords.x = Math.round(coords.x * 0x10000);
+    this.prevCoords.y = Math.round(coords.y * 0x10000);
+
+    //--
+    this.strokePen = (pointerType == 'pen');
+    this.penPressure = (pressure > 0) ? Math.min(pressure, 1) : 0.5;   // some pens report 0 at touch-down
+    var f = this.__pressure(pressure);
+    this.prevBrushSize = this.calcBrushSize(f);
+    this.prevOpacity = this.calcOpacity(f);
+
+    //--
+    // a stroke whose END never arrived (the long-press eyedropper takes the input) is committed
+    if (this.recorder.active) {
+        this.__commitStroke();
+    }
+    this.recorder.begin(this.doc.activeLayer);
+    var pickup = this.pickup;
+    pickup.cbrushBuffer.set(this.cbrushBuffer);
+    pickup.cbrushBufferP.set(this.cbrushBufferP);
+    pickup.last_x = this.last_x;
+    pickup.last_y = this.last_y;
+    pickup.last_frac = this.last_frac;
+    pickup.last_brushSize = this.last_brushSize;
+    pickup.resetBrushColor = this.resetBrushColor;
+
+    //--
+    this.isStrokeStart = true;
+    this.dabCarry = Infinity;                           // the first segment starts with a dab
+    this.dabDirection = null;
+};
+
+Device.prototype.moveStroke = function (pageX, pageY, pressure) {
+    //--
+    app.trace('{"id":"moveStroke","pageX":' + pageX + ',"pageY":' + pageY + ',"pressure":'+ pressure + '}');
+
+    //--
+    var coords = this.toCanvasCoords(pageX, pageY);
+    this.__moveTo(coords.x, coords.y, pressure);
+    this.__flushFrame();
+};
+
+Device.prototype.__moveTo = function (canvasX, canvasY, pressure) {
+    //--
+    var f = this.__pressure(pressure);
+    this.drawLine(Math.round(canvasX * 0x10000), Math.round(canvasY * 0x10000), this.calcBrushSize(f), this.calcOpacity(f));
+};
+
+// Marks the 32×32 tiles of a drawn rect for the next flush.
+Device.prototype.__dirtyFrame = function (x0, y0, x1, y1) {
+    //--
+    var tilesX = (this.canvasWidth + 31) >> 5;
+    var marks = this.frameMarks;
+    for (var ty = y0 >> 5, ty1 = (y1 + 31) >> 5; ty < ty1; ++ty) {
+        for (var tx = x0 >> 5, tx1 = (x1 + 31) >> 5; tx < tx1; ++tx) {
+            var t = tx + ty * tilesX;
+            if (!marks[t]) {
+                marks[t] = 1;
+                this.frameTiles.push(t);
             }
         }
+    }
+};
+
+// Composites the tiles drawn since the last flush and uploads their bounding box once.
+Device.prototype.__flushFrame = function () {
+    //--
+    var tiles = this.frameTiles;
+    if (tiles.length == 0) {
+        return;
+    }
+    var tilesX = (this.canvasWidth + 31) >> 5;
+    var x0 = this.canvasWidth, y0 = this.canvasHeight, x1 = 0, y1 = 0;
+    for (var i = 0; i < tiles.length; ++i) {
+        var t = tiles[i];
+        this.frameMarks[t] = 0;
+        var tx = (t % tilesX) << 5, ty = ((t / tilesX) | 0) << 5;
+        var tx1 = Math.min(tx + 32, this.canvasWidth), ty1 = Math.min(ty + 32, this.canvasHeight);
+        this.__composite(tx, ty, tx1, ty1);
+        x0 = Math.min(x0, tx); y0 = Math.min(y0, ty); x1 = Math.max(x1, tx1); y1 = Math.max(y1, ty1);
+    }
+    this.frameTiles = [];
+    this.context.putImageData(this.displayImage, 0, 0, x0, y0, x1 - x0, y1 - y0);
+};
+
+// Pointer samples are queued in canvas coordinates (a zoom before the next frame must not bend them)
+// and drawn once per animation frame.
+Device.prototype.__queueSamples = function (samples) {
+    //--
+    var that = this;
+    for (var i = 0; i < samples.length; ++i) {
+        var s = samples[i];
+        var coords = this.toCanvasCoords(s.pageX, s.pageY);
+        this.sampleQueue.push({pageX: s.pageX, pageY: s.pageY, x: coords.x, y: coords.y,
+                               pressure: s.force});
+    }
+    if (!this.frameRequest && this.sampleQueue.length) {
+        var raf = window.requestAnimationFrame || function (cb) { return setTimeout(cb, 16); };
+        this.frameRequest = raf(function () { that.frameRequest = 0; that.__drainSamples(); });
+    }
+};
+
+Device.prototype.__drainSamples = function () {
+    //--
+    this.__drawQueued();
+    this.__flushFrame();
+};
+
+Device.prototype.__drawQueued = function () {
+    //--
+    if (this.frameRequest) {
+        (window.cancelAnimationFrame || clearTimeout)(this.frameRequest);
+        this.frameRequest = 0;
+    }
+    var queue = this.sampleQueue;
+    this.sampleQueue = [];
+    for (var i = 0; i < queue.length; ++i) {
+        var s = queue[i];
+        app.trace('{"id":"moveStroke","pageX":' + s.pageX + ',"pageY":' + s.pageY + ',"pressure":'+ s.pressure + '}');
+        this.__moveTo(s.x, s.y, s.pressure);
+    }
+};
+
+Device.prototype.endStroke = function () {
+    //--
+    app.trace('{"id":"endStroke"}');
+
+    //--
+    if (!this.recorder.active) {
+        return;
+    }
+    this.__drawQueued();                                // the last frame and the end dab upload together
+    this.drawPoint(this.prevCoords.x, this.prevCoords.y, this.prevBrushSize, this.prevOpacity);
+    this.__flushFrame();
+
+    //--
+    this.__commitStroke();
+
+    //--
+    if (this.paintTool == PaintTool.BRUSH) {
+        app.cleanBrushTool.isDirty(true);
+    }
+};
+
+Device.prototype.drawImage = function (url, onDone) {
+    //--
+    app.trace('{"id":"drawImage","url":"' + url + '"}');
+    //--
+    var that = this;
+
+    var img = new Image();
+    img.onerror = function () {
+        if (onDone) onDone(false);
     };
-
-    Device.prototype.updateBackBuffer = function () {
+    img.onload = function () {
         //--
-        var bgColor = this.bgColor;
-        var backBuffer = this.backBuffer;
-        for (var i = 0, n = backBuffer.length; i < n; ++i) {
-            backBuffer[i] = bgColor;
-        }
+        var dstWidth  = that.canvasWidth;
+        var dstHeight = that.canvasHeight;
 
         //--
-        var canvasWidth  = this.canvasWidth;
-        var canvasHeight = this.canvasHeight;
-        var layers = this.layers;
-        var activeLayerIndex = this.activeLayerIndex;
-        var canvasRect = this.canvasRect;
+        var scaleX = dstWidth / img.width;
+        var scaleY = dstHeight / img.height;
+        var scale  = Math.min(scaleX, scaleY);
+        var width  = Math.round(img.width * scale);
+        var height = Math.round(img.height * scale);
+        var x0 = (dstWidth - width) >> 1;
+        var y0 = (dstHeight - height) >> 1;
 
         //--
-        for (var i = 0; i < activeLayerIndex; ++i) {
+        var canvas  = document.createElement('canvas');
+        var context = canvas.getContext('2d');
+        canvas.width  = width;
+        canvas.height = height;
+        context.drawImage(img, 0, 0, width, height);
+        var srcImgData = context.getImageData(0, 0, width, height);
+        if (onDone) onDone(true);
+
+        //--
+        // ImageData is straight alpha; layer buffers are premultiplied
+        var srcPixels = srcImgData.data;
+        var colorBuffer = new Uint32Array(dstWidth * dstHeight);
+        for (var y = 0; y < height; ++y) {
             //--
-            var layer = layers[i];
-            if (layer.visible) {
-                layer.blend(backBuffer, backBuffer, layer.colorBuffer, layer.opacity, 
-                            canvasWidth, 0, 0, canvasWidth, canvasHeight);
-            }
-        }
-    };
-
-    Device.prototype.clear = function () {
-        //--
-        this.displayBuffer.set(this.backBuffer);
-    };
-
-    Device.prototype.present = function (x0, y0, x1, y1) {
-        //--
-        var canvasWidth = this.canvasWidth;
-        var backBuffer = this.backBuffer;
-        var displayBuffer = this.displayBuffer;
-        var layers = this.layers;
-
-        //--
-        for (var i = this.activeLayerIndex, n = layers.length; i < n; ++i) {
+            var srcRow = y * width;
+            var dstRow = x0 + (y + y0) * dstWidth;
             //--
-            var layer = layers[i];
-            if (layer.visible) {
-                layer.blend(displayBuffer, backBuffer, layer.colorBuffer, layer.opacity, 
-                            canvasWidth, x0, y0, x1, y1);
-                backBuffer = displayBuffer;
-            }
-        }
-
-        //--
-        this.context.putImageData(this.displayImage, 0, 0, x0, y0, x1 - x0, y1 - y0);
-    };
-
-    Device.prototype.beginStroke = function (pageX, pageY, pressure) {
-        //--
-        app.trace('{"id":"beginStroke","pageX":' + pageX + ',"pageY":' + pageY + ',"pressure":'+ pressure + '}');
-
-        //--
-        if (this.autoColorPicker) {
-            var color = this.getImageColor(pageX, pageY);
-            app.colorPicker.setColor(color);
-        }
-
-        //--
-        var coords = this.toCanvasCoords(pageX, pageY);
-        this.prevCoords.x = Math.round(coords.x * 0x10000);
-        this.prevCoords.y = Math.round(coords.y * 0x10000);
-
-        //--
-        var pressure = Math.round(pressure * 0x10000);
-        this.prevBrushSize = this.calcBrushSize(pressure);
-        this.prevOpacity = this.calcOpacity(pressure);
-
-        //--
-        this.isStrokeStart = true;
-    };
-
-    Device.prototype.moveStroke = function (pageX, pageY, pressure) {
-        //--
-        app.trace('{"id":"moveStroke","pageX":' + pageX + ',"pageY":' + pageY + ',"pressure":'+ pressure + '}');
-
-        //--
-        var coords = this.toCanvasCoords(pageX, pageY);
-        var x = Math.round(coords.x * 0x10000);
-        var y = Math.round(coords.y * 0x10000);
-
-        //--
-        var pressure = Math.round(pressure * 0x10000);
-        var brushSize = this.calcBrushSize(pressure);
-        var opacity = this.calcOpacity(pressure);
-
-        //--
-        this.drawLine(x, y, brushSize, opacity);
-    };
-
-    Device.prototype.endStroke = function () {
-        //--
-        app.trace('{"id":"endStroke"}');
-
-        //--
-        this.drawPoint(this.prevCoords.x, this.prevCoords.y, this.prevBrushSize, this.prevOpacity);
-
-        //--
-        this.dirtyCanvas();
-
-        //--
-        if (this.paintTool == PaintTool.BRUSH) {
-            app.cleanBrushTool.isDirty(true);
-        }
-    };
-
-    Device.prototype.drawImage = function (url) {
-        //--
-        app.trace('{"id":"drawImage","url":' + url + '}');
-        //--
-        var that = this;
-
-        var img = new Image();
-        img.onload = function () {
-            //--
-            var dstWidth  = that.canvasWidth;
-            var dstHeight = that.canvasHeight;
-
-            //--
-            var scaleX = dstWidth / img.width;
-            var scaleY = dstHeight / img.height;
-            var scale  = Math.min(scaleX, scaleY);
-            var width  = Math.round(img.width * scale);
-            var height = Math.round(img.height * scale);
-            var x0 = (dstWidth - width) >> 1;
-            var y0 = (dstHeight - height) >> 1;
-
-            //--
-            var canvas  = document.createElement('canvas');
-            var context = canvas.getContext('2d');
-            canvas.width  = width;
-            canvas.height = height;
-            context.drawImage(img, 0, 0, width, height);
-            var srcImgData = context.getImageData(0, 0, width, height);
-
-            //--
-            var srcPixels = srcImgData.data;
-            var colorBuffer = that.colorBuffer;
-            for (var y = 0; y < height; ++y) {
+            for (var x = 0; x < width; ++x) {
                 //--
-                var srcRow = y * width;
-                var dstRow = x0 + (y + y0) * dstWidth;
-                //--
-                for (var x = 0; x < width; ++x) {
-                    //--
-                    var dstIndex = x + dstRow;
-                    var srcIndex = (x + srcRow) * 4;
-                    var colorR = srcPixels[srcIndex + 0];
-                    var colorG = srcPixels[srcIndex + 1];
-                    var colorB = srcPixels[srcIndex + 2];
-                    var colorA = srcPixels[srcIndex + 3];
-                    var color = (colorA << 24) | (colorB << 16) | (colorG << 8) | colorR;
-                    //--
-                    colorBuffer[dstIndex] = color;
+                var srcIndex = (x + srcRow) * 4;
+                var colorR = srcPixels[srcIndex + 0];
+                var colorG = srcPixels[srcIndex + 1];
+                var colorB = srcPixels[srcIndex + 2];
+                var colorA = srcPixels[srcIndex + 3];
+                if (colorA != 255) {
+                    colorR = (colorR * colorA * 257 + 0x8080) >>> 16;
+                    colorG = (colorG * colorA * 257 + 0x8080) >>> 16;
+                    colorB = (colorB * colorA * 257 + 0x8080) >>> 16;
                 }
+                colorBuffer[x + dstRow] = (colorA << 24) | (colorB << 16) | (colorG << 8) | colorR;
             }
-
-            //--
-            that.present(x0, y0, x0 + width, x0 + height);
-            app.dirtyRects.add(x0 >> 5, y0 >> 5, (x0 + width + 31) >> 5, (y0 + height + 31) >> 5);
-            that.dirtyCanvas();
-        };
-
-        img.src = url;
-    };
-
-    Device.prototype.dirtyCanvas = function () {
-        //--
-        var dirtyRects = this.dirtyRects.clear();
-        do {
-            //--
-            this.clearStencil(dirtyRects.buffer, dirtyRects.size);
-            this.history.addLayerDraw(dirtyRects.buffer, dirtyRects.size);
-            dirtyRects = dirtyRects.next;
-        } while (dirtyRects);
-
-        //--
-        var layer = this.layers[this.activeLayerIndex];
-        layer.previewUpdate = true;
-        if (this.layerPanel.visible) {
-            this.layerPanel.updatePreviews();
         }
 
         //--
-        this.dirtyRectsPos.x = -1;
-        this.dirtyRectsPos.y = -1;
-
-        //--
-        this.isCanvasDirty = true;
-    };
-
-    Device.prototype.clearStencil = function (dirtyRects, numRects) {
-        //--
-        var canvasWidth   = this.canvasWidth;
-        var canvasHeight  = this.canvasHeight;
-        var stencilPitch  = (canvasWidth + 31) >> 5;
-        var stencilBuffer = this.stencilBuffer;
-
-        //--
-        for (var r = 0; r < numRects; ++r) {
-            //--
-            var rect = dirtyRects[r];
-            if (rect == 0) {
-                continue;
-            }
-            //--
-            var x0 = rect & 0xff;
-            var y0 = Math.min(((rect >> 8) & 0xff) << 5, canvasHeight);
-            var x1 = (rect >> 16) & 0xff;
-            var y1 = Math.min((rect >>> 24) << 5, canvasHeight);
-            //--
-            for (var y = y0; y < y1; ++y) {
-                for (var i = x0 + y * stencilPitch, i1 = i + x1; i < i1; ++i) {
-                    stencilBuffer[i] = 0x0;
-                }
-            }
+        // a new layer: never overwrites (or bypasses the lock of) existing work; undo removes it
+        if (!that.layerPanel.canAddLayer()) {
+            return;
         }
+        that.layerPanel.newLayer(0x10000, BlendMode.NORMAL, true, false, colorBuffer, true);
+        that.present(0, 0, dstWidth, dstHeight);
+        that.isCanvasDirty = true;
     };
 
-    Device.prototype.openEyeDropper = function (touchPos) {
-        //--
+    img.src = url;
+};
+
+// A stroke segment may write [x0, x1) × [y0, y1) of the active layer: its tiles become candidates for
+// the undo record and occupied for the compositor (before present() composites them).
+Device.prototype.__markStroke = function (x0, y0, x1, y1) {
+    //--
+    this.recorder.mark(x0, y0, x1, y1);
+    var layer = this.recorder.layer;
+    if (layer && layer.tiles) {
+        markOccupancy(layer.tiles, this.canvasWidth, x0, y0, x1, y1);
+    }
+};
+
+Device.prototype.__commitStroke = function () {
+    //--
+    var record = this.recorder.end();
+    if (record) {
+        this.history.addLayerDraw(record);
+        this.doc.layerChanged(record.layer, 'pixels');
+    }
+
+    //--
+    this.isCanvasDirty = true;
+};
+
+// Aborts the current stroke: its pixels and the brush pickup state return to how they were at
+// beginStroke, and nothing is recorded (a touch stroke that turns into a pinch).
+Device.prototype.cancelStroke = function () {
+    //--
+    if (!this.recorder.active) {
+        return;
+    }
+    if (this.frameRequest) {
+        (window.cancelAnimationFrame || clearTimeout)(this.frameRequest);
+        this.frameRequest = 0;
+    }
+    this.sampleQueue = [];
+    for (var f = 0; f < this.frameTiles.length; ++f) {
+        this.frameMarks[this.frameTiles[f]] = 0;
+    }
+    this.frameTiles = [];
+    var layer = this.recorder.layer;
+    var tiles = this.recorder.cancel();
+
+    //--
+    var pickup = this.pickup;
+    this.cbrushBuffer.set(pickup.cbrushBuffer);
+    this.cbrushBufferP.set(pickup.cbrushBufferP);
+    this.last_x = pickup.last_x;
+    this.last_y = pickup.last_y;
+    this.last_frac = pickup.last_frac;
+    this.last_brushSize = pickup.last_brushSize;
+    this.resetBrushColor = pickup.resetBrushColor;
+    this.isStrokeStart = false;
+
+    //--
+    for (var i = 0; i < tiles.length; ++i) {
+        var t = tiles[i];
+        this.present(t.x, t.y, t.x + t.w, t.y + t.h);
+    }
+    if (tiles.length) {
+        this.doc.layerChanged(layer, 'pixels');
+    }
+};
+
+Device.prototype.openEyeDropper = function (touchPos) {
+    //--
+    this.eyeDropperTimeoutID = null;
+    this.eyeDropper.open(true);
+    this.eyeDropper.bind(this, touchPos);
+};
+
+Device.prototype.toCanvasCoords = function (pageX, pageY) {
+    //--
+    if (this.positionChanged) {
+        this.screenToCanvas = utils.matrix.fromElement(this.canvas).inverse();
+        this.screenToCanvas = this.screenToCanvas.multiply(utils.matrix.translation(0.5, 0.5));
+        //console.log("transform="+this.screenToCanvas.toStr());
+        this.positionChanged = false;
+    }
+    return this.screenToCanvas.transformPoint(pageX, pageY);
+};
+
+// A second finger within this time of a one-finger touch turns the gesture into a pinch.
+var PINCH_HANDOFF_MS = 250;
+
+Device.prototype.onTouch = function (event) {
+    //--
+    var that = this;
+
+    //--
+    if (this.eyeDropperTimeoutID) {
+        clearTimeout(this.eyeDropperTimeoutID);
         this.eyeDropperTimeoutID = null;
-        this.eyeDropper.open(true);
-        this.eyeDropper.bind(this, touchPos);
-    };
+    }
 
-    Device.prototype.toCanvasCoords = function (pageX, pageY) {
-        //--
-        if (this.positionChanged) {
-            this.screenToCanvas = utils.matrix.fromElement(this.canvas).inverse();
-            this.screenToCanvas = this.screenToCanvas.multiply(utils.matrix.translation(0.5, 0.5));
-            //console.log("transform="+this.screenToCanvas.toStr());
-            this.positionChanged = false;
+    //--
+    switch (event.etype) {
+    case TouchEvent.START:
+        if (event.rebaseline) {
+            this.__onRebaseline(event);
+            return;
         }
-        return this.screenToCanvas.transformPoint(pageX, pageY);
-    };
-
-    Device.prototype.onTouch = function (event) {
         //--
-        var that = this;
-        //console.log("etype="+event.etype+",pageX="+event.touches[0].pageX+",pageY="+event.touches[0].pageY);
-                
+        var touchPos = event.touches[0];
+        this.gestureTouch = (event.pointerType == 'touch');
+        this.gestureTime = event.timeStamp;
+        this.gestureEnded = false;
         //--
-        if (this.eyeDropperTimeoutID) {
-            clearTimeout(this.eyeDropperTimeoutID);
-            this.eyeDropperTimeoutID = null;
+        if (this.handTool.enabled) {
+            this.handTool.bind(this);
+            this.handTool.onTouch(event);
+            return;
         }
-
         //--
-        switch (event.etype) {
-        case TouchEvent.START:
-            //--
-            var touchPos = event.touches[0];
-            //--
-            if (this.handTool.enabled) {
-                this.handTool.bind(this);
-                return;
-            }
-            //--
-            if (this.eyeDropper.enabled) {
-                this.eyeDropper.bind(this, touchPos);
-                return;
-            }
-            //--
-            if (this.isLayerWriteEnabled) {
-                var pressure = touchPos.force ? touchPos.force : 0.5;
-                this.beginStroke(touchPos.pageX, touchPos.pageY, pressure);
-            }
-            //--
-            this.eyeDropperTimeoutID = setTimeout(function () { that.openEyeDropper(touchPos); }, 
-                                                  Globals.EYEDROPPER_TIMEOUT);
-            break;
-        case TouchEvent.MOVE:
-            //--
-            if (this.isLayerWriteEnabled) {
-                var touchPos = event.touches[0];
-                var pressure = touchPos.force ? touchPos.force : 0.5;
-                setTimeout(function () { that.moveStroke(touchPos.pageX, touchPos.pageY, pressure); }, 0);
-            }
-            break;
-        case TouchEvent.END:
-        case TouchEvent.CANCEL:
-            //--
-            if (this.isLayerWriteEnabled) {
-                setTimeout(function () { that.endStroke(); }, 0);
-            }
-            break;
+        if (this.eyeDropper.enabled) {
+            this.eyeDropper.bind(this, touchPos);
+            return;
         }
-    };
-
-    Device.prototype.updateTransform = function (cvTransform) {
         //--
-        app.trace('{"id":"updateTransform","tx":' + cvTransform.tx + ',"ty":' + cvTransform.ty + 
-                                          ',"s":' + cvTransform.s + ',"r":' + cvTransform.r + '}');
-
+        if (this.isLayerWriteEnabled) {
+            this.beginStroke(touchPos.pageX, touchPos.pageY, touchPos.force, event.pointerType);
+        }
         //--
-        var rot_deg = cvTransform.r * (180 / Math.PI);
-        var transform = "translate(" + cvTransform.tx + "px," + cvTransform.ty + "px) " +
-                        "scale(" + cvTransform.s + "," + cvTransform.s + ") " +
-                        "rotate(" + rot_deg + "deg)";
-        //console.log(transform);
-        this.canvas.style.webkitTransform = transform;
+        this.eyeDropperTimeoutID = setTimeout(function () { that.openEyeDropper(touchPos); },
+                                              Globals.EYEDROPPER_TIMEOUT);
+        break;
+    case TouchEvent.MOVE:
         //--
-        this.cvTransform = cvTransform;
-        this.positionChanged = true;
-    };
+        if (!this.gestureEnded && this.recorder.active) {
+            this.__queueSamples(event.samples);
+        }
+        break;
+    case TouchEvent.END:
+        //--
+        this.endStroke();
+        break;
+    case TouchEvent.CANCEL:
+        //--
+        if (this.recorder.active) {
+            if (event.discard) {
+                this.cancelStroke();        // a palm, superseded by the pen
+            } else {
+                this.endStroke();
+            }
+        }
+        break;
+    }
+};
 
-    paletta.Device = Device;
-}());
+// A pointer joined or left the gesture.
+Device.prototype.__onRebaseline = function (event) {
+    //--
+    if (this.gestureEnded) {
+        return;
+    }
+    if (event.touches.length >= 2 && this.gestureTouch
+     && (event.timeStamp - this.gestureTime) < PINCH_HANDOFF_MS) {
+        this.cancelStroke();
+        this.handTool.bind(this, {transient: true});
+        this.handTool.onTouch(event);
+        return;
+    }
+    if (event.primaryChanged && this.recorder.active) {
+        // the painting finger lifted while another stays down: the stroke ends here
+        this.endStroke();
+        this.gestureEnded = true;
+    }
+};
+
+Device.prototype.__onWheel = function (event) {
+    //--
+    var onCanvas = (event.target === this.canvas) || (event.target && event.target.id == 'mainframe');
+    var zoom = event.ctrlKey || event.metaKey;          // Chrome/Firefox send trackpad pinch as ctrl+wheel
+    if (zoom) {
+        event.preventDefault();                         // never zoom the page
+    }
+    if (!onCanvas || !(zoom || this.handTool.enabled)) {
+        return;
+    }
+    event.preventDefault();
+    var deltaY = event.deltaY * ((event.deltaMode == 1) ? 16 : (event.deltaMode == 2) ? window.innerHeight : 1);
+    if (zoom) {
+        this.handTool.transformAt(this, event.clientX, event.clientY, Math.exp(-Math.max(-50, Math.min(50, deltaY)) / 100), 0);
+    } else if (this.handTool.rotateKey) {
+        this.handTool.transformAt(this, event.clientX, event.clientY, 1, ((deltaY > 0) ? -1 : 1) * (Math.PI / 36));
+    } else {
+        this.handTool.transformAt(this, event.clientX, event.clientY, Math.pow(1.05, -deltaY / 100), 0);
+    }
+};
+
+// Safari trackpad pinch/rotate.
+Device.prototype.__onGesture = function (event) {
+    //--
+    event.preventDefault();
+    if (event.type == 'gesturestart') {
+        this.gestureScale = 1;
+        this.gestureRotation = 0;
+        return;
+    }
+    var k = event.scale / this.gestureScale;
+    var a = (event.rotation - this.gestureRotation) * (Math.PI / 180);
+    this.gestureScale = event.scale;
+    this.gestureRotation = event.rotation;
+    this.handTool.transformAt(this, event.clientX, event.clientY, k, a);
+};
+
+Device.prototype.updateTransform = function (cvTransform) {
+    //--
+    app.trace('{"id":"updateTransform","tx":' + cvTransform.tx + ',"ty":' + cvTransform.ty + 
+                                      ',"s":' + cvTransform.s + ',"r":' + cvTransform.r + '}');
+
+    //--
+    var rot_deg = cvTransform.r * (180 / Math.PI);
+    var transform = "translate(" + cvTransform.tx + "px," + cvTransform.ty + "px) " +
+                    "scale(" + cvTransform.s + "," + cvTransform.s + ") " +
+                    "rotate(" + rot_deg + "deg)";
+    //console.log(transform);
+    this.canvas.style.webkitTransform = transform;
+    //--
+    this.cvTransform = cvTransform;
+    this.positionChanged = true;
+    // any transform but the automatic fit is the user's view (hand tool, wheel, gestures, palm restore)
+    this.viewIsFit = !!this.__fitting;
+};
+
+export { Device };

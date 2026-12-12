@@ -1,490 +1,594 @@
 /* Copyright 2014, Blaise Tine. */
 
-var paletta = paletta || {};
+import * as utils from './utils.js';
+import { Globals } from './settings.js';
+import { decodeProject } from './projectFile.js';
+import { toast, describeError } from './toast.js';
 
-(function () {
-    'use strict';
+//--
+var TouchEvent = utils.TouchEvent;
+
+//--
+var SELECT_TIMEOUT = 500;  // 0.5 sec
+
+//--
+var Gallery = function () {
+    //--
+    this.gallery = null;
+    this.title = null;
+    this.save = null;
+    this.overlay = null;
+    this.mainframe = null;
+    this.files = null;
+    this.menuNew = null;
+    this.menuEdit = null;
+    this.menuExport = null;
+    this.shareButton = null;
+    this.shareFile = null;          // the PNG of the painting the export menu is open for
+    this.active_menu = null;
+    this.newProjBgColor = null;
+    this.newProjWidth = null;
+    this.newProjHeight = null;
+    this.selected_project = null;
+    this.active_project = null;
+    this.current = null;            // the stored project on the canvas, or null for an unsaved one
+    this.afterSave = null;          // what to do once the save dialog is answered
+    this.busy = false;
+    this.touchHoldTimeoutID = null;
+    this.menuVisible = false;
+};
+
+Gallery.prototype.init = function () {
+    //--
+    var that = this;
 
     //--
-    var Globals = paletta.Globals;
-    var TouchEvent = utils.TouchEvent;
+    this.gallery = document.getElementById('gallery');
+    this.title = document.getElementById('gallery-title');
+    this.save = document.getElementById('save');
+    this.mainframe = document.getElementById('mainframe');
+    this.overlay = document.getElementById('dialog-overlay');
+
+    //--
+    var saveYesButton = document.getElementById('save-yes-btn');
+    saveYesButton.addEventListener('click', function (event) { that.__saveYes(); }, false);
+
+    //--
+    var saveNoButton = document.getElementById('save-no-btn');
+    saveNoButton.addEventListener('click', function (event) { that.__saveNo(); }, false);
+
+    //--
+    var saveCloseButton = document.getElementById('save-close');
+    saveCloseButton.addEventListener('click', function (event) { that.__saveClose(); }, false);
+
+    //--
+    var importFile = document.getElementById('gallery-import-file');
+    importFile.addEventListener('change', function (event) {
+        var file = importFile.files[0];
+        importFile.value = '';
+        if (file) {
+            that.__importProject(file);
+        }
+    }, false);
+
+    //--
+    var projectButton = document.getElementById('gallery-export-project-btn');
+    projectButton.addEventListener('click', function () { that.__downloadProject(); }, false);
+
+    //--
+    var createButton = document.getElementById('gallery-create-btn');
+    createButton.addEventListener('click', function (event) { that.__newProject(); }, false);
+
+    //--
+    var openButton = document.getElementById('gallery-open-btn');
+    openButton.addEventListener('click', function (event) { that.__openProject(); }, false);
+
+    //--
+    var deleteButton = document.getElementById('gallery-delete-btn');
+    deleteButton.addEventListener('click', function (event) { that.__delete(); }, false);
+
+    //--
+    var openButton = document.getElementById('gallery-export-btn');
+    openButton.addEventListener('click', function (event) { that.__export(); }, false);
+
+    //--
+    this.shareButton = document.getElementById('gallery-export-share-btn');
+    this.shareButton.addEventListener('click', function () { that.__share(); }, false);
+
+    //--
+    var imageButton = document.getElementById('gallery-export-gallery-btn');
+    imageButton.addEventListener('click', function () { that.__downloadImage(); }, false);
+
+    //--
+    this.menuNew  = document.getElementById('gallery-new');
+    this.menuEdit = document.getElementById('gallery-edit');
+    this.menuExport = document.getElementById('gallery-export');
+    this.newProjBgColor = document.getElementById('gallery-color');
+    this.newProjWidth   = document.getElementById('gallery-width');
+    this.newProjHeight  = document.getElementById('gallery-height');
+
+    //--
+    this.newProjBgColor.value = utils.rgb2hex(Globals.DEFAULT_CANVAS_COLOR);
+    this.sizeTyped = false;
+    this.onResize();
+    var typed = function () { that.sizeTyped = true; };
+    this.newProjWidth.addEventListener('input', typed, false);
+    this.newProjHeight.addEventListener('input', typed, false);
+
+    //--
+    this.files = document.getElementById('gallery-files');
+    app.touch.attach(this.files, TouchEvent.ALL, function (event) { that.__onThumbNailTouch(event); });
+
+    //--
+    this.__makeProjectFile(null, null);
+
+    //--
+    if (app.storage.available) {
+        app.storage.list().then(function (records) {
+            records.forEach(function (record) { that.files.appendChild(that.__makeProjectFile(null, record).thumb); });
+        }, function (e) {
+            toast(describeError(e), {kind: 'error'});
+        });
+    }
+};
+
+// Shows the gallery, asking to save unsaved work first; `after` runs once that is settled.
+Gallery.prototype.open = function (after) {
+    //--
+    this.mainframe.style.display = 'none';
+    this.gallery.style.display = 'block';
+    //--
+    if (app.device.isCanvasDirty) {
+        this.__save(typeof after === 'function' ? after : null);
+    } else if (typeof after === 'function') {
+        after();
+    }
+    return false;
+};
+
+// The new-painting size follows the window (after a rotation too), unless the user typed one.
+Gallery.prototype.onResize = function () {
+    //--
+    if (!this.newProjWidth || this.sizeTyped) {
+        return;
+    }
+    var size = defaultCanvasSize();
+    this.newProjWidth.value  = size.width;
+    this.newProjHeight.value = size.height;
+};
+
+// The window in device pixels, scaled down uniformly to the largest canvas: a new painting is then
+// drawn 1:1 with the screen's pixels (the fit shows it at 1/devicePixelRatio).
+function defaultCanvasSize() {
+    //--
+    var dpr = window.devicePixelRatio || 1;
+    var w = window.innerWidth * dpr, h = window.innerHeight * dpr;
+    var k = Math.min(1, Globals.MAX_CANVAS_WIDTH / w, Globals.MAX_CANVAS_HEIGHT / h);
+    return { width:  Math.max(Globals.MIN_CANVAS_WIDTH, Math.round(w * k)),
+             height: Math.max(Globals.MIN_CANVAS_HEIGHT, Math.round(h * k)) };
+}
+
+Gallery.prototype.close = function () {
+    //--
+    this.__onSelectProject(null);
+
+    //--
+    this.gallery.style.display = 'none';
+    this.mainframe.style.display = 'block';
+
+    //--
+    app.toolbar.firstUse();
+};
+
+// A gallery tile for a stored project record, or the "new project" tile when record is null.
+// Reuses `project` (and its tile's place) when given.
+Gallery.prototype.__makeProjectFile = function (project, record) {
+    //--
+    var thumb;
+    var img;
+    var url = '';
+
+    //--
+    if (record) {
+        url = record.thumb ? URL.createObjectURL(record.thumb) : '';
+        thumb = document.createElement('div');
+        thumb.className = 'fileItem';
+
+        img = document.createElement('div');
+        if (url) {
+            img.style.backgroundImage = 'url(' + url + ')';
+        }
+        img.className = 'img';
+        thumb.appendChild(img);
+
+        var desc = document.createElement('p');
+        [record.name, new Date(record.modified).toLocaleDateString(), record.width + 'x' + record.height].forEach(function (line, i) {
+            if (i) desc.appendChild(document.createElement('br'));
+            desc.appendChild(document.createTextNode(line));
+        });
+        thumb.appendChild(desc);
+    } else {
+        thumb = document.getElementById('gallery-files-newProject');
+        img = thumb.getElementsByClassName('img')[0];
+    }
+
+    //--
+    if (project && project.url) {
+        URL.revokeObjectURL(project.url);
+    }
+    var fields = record ? {id: record.id, name: record.name, width: record.width, height: record.height}
+                        : {id: null, name: null, width: 0, height: 0};
+    project = project || {};
+    project.id     = fields.id;
+    project.name   = fields.name;
+    project.width  = fields.width;
+    project.height = fields.height;
+    project.url    = url;
+    project.thumb  = thumb;
+    project.img    = img;
+
+    img.__project = project;
+
+    return project;
+};
+
+Gallery.prototype.__onTouchHold = function (event) {
+    //--
+    var that = this;
+
+    //--
+    this.touchHoldTimeoutID = null;
+
+    //--
+    function __webkitTransitionEndHandler(event) {
+        event.target.removeEventListener("webkitTransitionEnd", __webkitTransitionEndHandler, false);
+    }
+    this.files.addEventListener("webkitTransitionEnd", __webkitTransitionEndHandler, false);
+    window.setTimeout(function () {that.files.classList.add('files-slidedown');}, 0);
+    this.menuVisible = true;
+};
+
+Gallery.prototype.__onSelectProject = function (project) {
+    //--
+    if (this.selected_project) {
+        this.selected_project.img.style.border = null;
+    }
+    if (this.active_menu) {
+        this.active_menu.style.display = 'none';
+    }
+    if (project) {
+        project.img.style.border = '1px solid yellow';
+        if (project.id) {
+            this.active_project = project;
+            this.active_menu = this.menuEdit;
+        } else {
+            this.active_project = null;
+            this.active_menu = this.menuNew;
+        }
+        this.active_menu.style.display = 'block';
+    } else {
+        //--
+        this.files.classList.remove('files-slidedown');
+        this.menuVisible = false;
+        //--
+        this.menuNew.style.display = 'none';
+        this.menuEdit.style.display = 'none';
+    }
+    this.selected_project = project;
+};
+
+Gallery.prototype.__onThumbNailTouch = function (event) {
+    //--
+    var that = this;
+
+    //--
+    var project = event.target.__project;
+    if (project == null) {
+        return;
+    }
     
     //--
-    var SELECT_TIMEOUT = 500;  // 0.5 sec
+    if (this.touchHoldTimeoutID) {
+        window.clearTimeout(this.touchHoldTimeoutID);
+        this.touchHoldTimeoutID = null;
+    }
 
     //--
-    var Gallery = function () {
+    switch (event.etype) {
+    case TouchEvent.START:
         //--
-        this.gallery = null;
-        this.title = null;
-        this.save = null;
-        this.overlay = null;
-        this.mainframe = null;
-        this.files = null;
-        this.menuNew = null;
-        this.menuEdit = null;
-        this.menuExport = null;
-        this.active_menu = null;
-        this.newProjBgColor = null;
-        this.newProjWidth = null;
-        this.newProjHeight = null;
-        this.selected_project = null;
-        this.projectLoaded = false;
-        this.active_project = null;
-        this.touchHoldTimeoutID = null;
-        this.menuVisible = false;
-    };
-
-    Gallery.prototype.init = function () {
-        //--
-        var that = this;
-
-        //--
-        this.gallery = document.getElementById('gallery');
-        this.title = document.getElementById('gallery-title');
-        this.save = document.getElementById('save');
-        this.mainframe = document.getElementById('mainframe');
-        this.overlay = document.getElementById('dialog-overlay');
-
-        //--
-        var saveYesButton = document.getElementById('save-yes-btn');
-        saveYesButton.addEventListener('click', function (event) { that.__saveYes(); }, false);
-
-        //--
-        var saveNoButton = document.getElementById('save-no-btn');
-        saveNoButton.addEventListener('click', function (event) { that.__saveClose(); }, false);
-
-        //--
-        var saveCloseButton = document.getElementById('save-close');
-        saveCloseButton.addEventListener('click', function (event) { that.__saveClose(); }, false);
-
-        //--
-        var createButton = document.getElementById('gallery-create-btn');
-        createButton.addEventListener('click', function (event) { that.__newProject(); }, false);
-
-        //--
-        var openButton = document.getElementById('gallery-open-btn');
-        openButton.addEventListener('click', function (event) { that.__openProject(); }, false);
-
-        //--
-        var deleteButton = document.getElementById('gallery-delete-btn');
-        deleteButton.addEventListener('click', function (event) { that.__delete(); }, false);
-
-        //--
-        var openButton = document.getElementById('gallery-export-btn');
-        openButton.addEventListener('click', function (event) { that.__export(); }, false);
-
-        //--
-        var devianartButton = document.getElementById('gallery-export-devianart-btn');
-        devianartButton.addEventListener('click', function () { that.__saveToDevianArt(); }, false);
-
-        //--
-        var facebookButton = document.getElementById('gallery-export-facebook-btn');
-        facebookButton.addEventListener('click', function () { that.__saveToFacebook(); }, false);
-
-        //--
-        var dropboxButton = document.getElementById('gallery-export-dropbox-btn');
-        dropboxButton.addEventListener('click', function () { that.__saveToDropbox(); }, false);
-
-        //--
-        var galleryButton = document.getElementById('gallery-export-gallery-btn');
-        galleryButton.addEventListener('click', function () { that.__saveToGallery(); }, false);
-
-        //--
-        this.menuNew  = document.getElementById('gallery-new');
-        this.menuEdit = document.getElementById('gallery-edit');
-        this.menuExport = document.getElementById('gallery-export');
-        this.newProjBgColor = document.getElementById('gallery-color');
-        this.newProjWidth   = document.getElementById('gallery-width');
-        this.newProjHeight  = document.getElementById('gallery-height');
-
-        //--
-        this.newProjBgColor.value = utils.rgb2hex(Globals.DEFAULT_CANVAS_COLOR);
-        this.newProjWidth.value   = Math.min(window.innerWidth, Globals.MAX_CANVAS_WIDTH);
-        this.newProjHeight.value  = Math.min(window.innerHeight, Globals.MAX_CANVAS_HEIGHT);
-
-        //--
-        this.files = document.getElementById('gallery-files');
-        app.touch.attach(this.files, TouchEvent.ALL, function (event) { that.__onThumbNailTouch(event); });
-
-        //--
-        this.__makeProjectFile(null, null, null, null, null, 0, 0);
-
-        //--
-        app.fileData.getFiles(function (id, data) { that.__displayFile(id, data); });
-    };
-
-    Gallery.prototype.open = function () {
-        //--
-        this.mainframe.style.display = 'none';
-        this.gallery.style.display = 'block';
-        //--
-        if (!app.device.toggleSaved()) {
-            this.__save();
-        }
-        return false;
-    };
-
-    Gallery.prototype.close = function () {
-        //--
-        this.__onSelectProject(null);
-
-        //--
-        this.gallery.style.display = 'none';
-        this.mainframe.style.display = 'block';
-
-        //--
-        app.toolbar.firstUse();
-    };
-
-    Gallery.prototype.__makeProjectFile = function (project, id, name, imgURL, date, width, height) {
-        //--
-        var thumb;
-        var img;
-
-        //--
-        if (id) {
-            thumb = document.createElement('div');
-            thumb.className = 'fileItem';
-
-            img = document.createElement('div');
-            img.style.backgroundImage = 'url(' + imgURL + ')';
-            img.className = 'img';
-            thumb.appendChild(img);
-
-            var desc = document.createElement('p');
-            desc.innerHTML = name + '<br> ' + date + '<br>' + width + 'x'+ height;
-            thumb.appendChild(desc);
-        } else {
-            thumb = document.getElementById('gallery-files-newProject');
-            img = thumb.getElementsByClassName('img')[0];
-        }
-
-        //--
-        if (project) {
-            project.id     = id;
-            project.name   = name;
-            project.date   = date;
-            project.width  = width;
-            project.height = height;
-            project.thumb  = thumb;
-            project.img    = img;
-        } else {
-            project = { id:id, name:name, date:date, width:width, height:height, thumb:thumb, img:img};
-        }
-
-        img.__project = project;
-
-        return project;
-    };
-
-    Gallery.prototype.__displayFile = function (id, data) {
-        //--
-        var that = this;
-
-        //--
-        if (id == null) {
-            return;
-        }
-
-        function getFileInfo(info) {
-            //--
-            if (info == null) {
-                return;
-            }
-            //--
-            var project = that.__makeProjectFile(null, id, info.name, info.url, info.date.toLocaleDateString(), info.width, info.height);
-            that.files.appendChild(project.thumb);
-        }
-
-        //--
-        app.device.readStorageInfo(data, getFileInfo);
-    };
-
-    Gallery.prototype.__onTouchHold = function (event) {
-        //--
-        var that = this;
-
-        //--
-        this.touchHoldTimeoutID = null;
-
-        //--
-        function __webkitTransitionEndHandler(event) {
-            event.target.removeEventListener("webkitTransitionEnd", __webkitTransitionEndHandler, false);
-        }
-        this.files.addEventListener("webkitTransitionEnd", __webkitTransitionEndHandler, false);
-        window.setTimeout(function () {that.files.classList.add('files-slidedown');}, 0);
-        this.menuVisible = true;
-    };
-
-    Gallery.prototype.__onSelectProject = function (project) {
-        //--
-        if (this.selected_project) {
-            this.selected_project.img.style.border = null;
-        }
-        if (this.active_menu) {
-            this.active_menu.style.display = 'none';
-        }
-        if (project) {
-            project.img.style.border = '1px solid yellow';
-            if (project.id) {
-                if ((this.selected_project == null) ||
-                    (this.selected_project.id != project.id)) {
-                    this.projectLoaded = false;
-                }
-                this.active_project = project;
-                this.active_menu = this.menuEdit;
-            } else {
-                this.active_project = null;
-                this.active_menu = this.menuNew;
-            }
-            this.active_menu.style.display = 'block';
-        } else {
-            //--
-            this.files.classList.remove('files-slidedown');
-            this.menuVisible = false;
-            //--
-            this.menuNew.style.display = 'none';
-            this.menuEdit.style.display = 'none';
-        }
-        this.selected_project = project;
-    };
-
-    Gallery.prototype.__onThumbNailTouch = function (event) {
-        //--
-        var that = this;
-
-        //--
-        var project = event.target.__project;
-        if (project == null) {
-            return;
-        }
+        this.__onSelectProject(project);
         
         //--
-        if (this.touchHoldTimeoutID) {
-            window.clearTimeout(this.touchHoldTimeoutID);
-            this.touchHoldTimeoutID = null;
+        if (!this.menuVisible) {
+            this.touchHoldTimeoutID = window.setTimeout(function () { that.__onTouchHold(); }, SELECT_TIMEOUT);
         }
-
+        break;
+    case TouchEvent.END:
         //--
-        switch (event.etype) {
-        case TouchEvent.START:
-            //--
-            this.__onSelectProject(project);
-            
-            //--
-            if (!this.menuVisible) {
-                this.touchHoldTimeoutID = window.setTimeout(function () { that.__onTouchHold(); }, SELECT_TIMEOUT);
-            }
-            break;
-        case TouchEvent.END:
-            //--
-            if (!this.menuVisible) {
-                if (project.id) {
-                    this.__openProject();
-                } else {
-                    this.__newProject();
-                }
-            }
-            break;
+        if (event.endTarget && event.endTarget.__project !== project) {
+            break;                      // released over something else: no click
         }
-    };
-
-    Gallery.prototype.__openProject = function () {
-        //--
-        var that = this;
-
-        //--
-        this.__loadProject(function () { that.close(); });
-    };
-
-    Gallery.prototype.__newProject = function () {
-        //--
-        var width  = Math.min(Math.max(this.newProjWidth.value, Globals.MIN_CANVAS_WIDTH), Globals.MAX_CANVAS_WIDTH);
-        var height = Math.min(Math.max(this.newProjHeight.value, Globals.MIN_CANVAS_HEIGHT), Globals.MAX_CANVAS_HEIGHT);
-        var color  = 0xff000000 | utils.hex2rgb(this.newProjBgColor.value);
-        app.device.newProject(width, height, color);
-
-        //--
-        this.close();
-    };
-
-    Gallery.prototype.__save = function () {
-        //--
-        var saveName = document.getElementById('save-name');
-        saveName.value = this.active_project ? this.active_project.name : 'untitled';
-        this.overlay.style.display = 'block';
-        this.save.style.display = 'block';
-    };
-
-    Gallery.prototype.__saveYes = function () {
-        //--
-        var that = this;
-
-        //--
-        var saveName = document.getElementById('save-name');
-        var projectName = saveName.value;
-        if (projectName == "") {
-            projectName = 'untitled';
-        }
-
-        //--
-        var data = app.device.createStorageData(projectName);
-
-        //--
-        function saveCallback(id) {
-            //--
-            function getFileInfo(info) {
-                //--
-                if (info) {
-                    //--
-                    var activeThumb = that.active_project ? that.active_project.thumb : null;
-                    var project = that.__makeProjectFile(
-                        that.active_project,
-                        id,
-                        projectName,
-                        info.url,
-                        info.date.toLocaleDateString(),
-                        info.width,
-                        info.height);
-                    //--
-                    if (activeThumb) {
-                        that.files.replaceChild(project.thumb, activeThumb);
-                    } else {
-                        that.files.insertBefore(project.thumb, that.files.firstChild.nextSibling);
-                    }
-                    //--
-                    that.active_project = project;
-                }
-                that.__saveClose();
-            }
-
-            if (id) {
-                app.device.readStorageInfo(data, getFileInfo);
+        if (!this.menuVisible) {
+            if (project.id) {
+                this.__openProject();
             } else {
-                that.__saveClose();
+                this.__newProject();
             }
         }
+        break;
+    }
+};
+
+Gallery.prototype.__openProject = function () {
+    //--
+    var that = this;
+
+    //--
+    this.__loadProject(function () { that.close(); });
+};
+
+// Runs `action` now, or after the save dialog when the canvas has unsaved work it would replace.
+Gallery.prototype.__unlessUnsaved = function (action) {
+    //--
+    if (app.device.isCanvasDirty) {
+        this.__save(action);
+    } else {
+        action();
+    }
+};
+
+Gallery.prototype.__newProject = function () {
+    //--
+    var that = this;
+
+    //--
+    this.__unlessUnsaved(function () {
+        var width  = Math.min(Math.max(that.newProjWidth.value, Globals.MIN_CANVAS_WIDTH), Globals.MAX_CANVAS_WIDTH);
+        var height = Math.min(Math.max(that.newProjHeight.value, Globals.MIN_CANVAS_HEIGHT), Globals.MAX_CANVAS_HEIGHT);
+        var color  = 0xff000000 | utils.rgba2bgra(utils.hex2rgb(that.newProjBgColor.value));
+        app.device.newProject(width, height, color);
+        that.current = null;
 
         //--
-        var projectId = (this.active_project) ? this.active_project.id : null;
-        app.fileData.save(data, projectId, saveCallback);
-    };
+        that.close();
+    });
+};
 
-    Gallery.prototype.__saveClose = function () {
+Gallery.prototype.__setBusy = function (busy) {
+    //--
+    this.busy = busy;
+    ['save-yes-btn', 'save-no-btn'].forEach(function (id) { document.getElementById(id).disabled = busy; });
+};
+
+// Shows the save dialog; `after` runs once the painting is saved or the user declines.
+Gallery.prototype.__save = function (after) {
+    //--
+    var saveName = document.getElementById('save-name');
+    saveName.value = this.current ? this.current.name : 'untitled';
+    this.afterSave = after;
+    this.overlay.style.display = 'block';
+    this.save.style.display = 'block';
+};
+
+Gallery.prototype.__saveYes = function () {
+    //--
+    var that = this;
+
+    //--
+    if (this.busy) {
+        return;
+    }
+
+    //--
+    var saveName = document.getElementById('save-name');
+    var projectName = saveName.value;
+    if (projectName == "") {
+        projectName = 'untitled';
+    }
+
+    //--
+    this.__setBusy(true);
+    var progress = toast('Saving\u2026', {timeout: 0});
+    var target = this.current;
+    app.device.createStorageData(projectName).then(function (blob) {
+        return app.storage.save(target ? target.id : null, blob);
+    }).then(function (record) {
         //--
-        this.save.style.display = 'none';
-        this.overlay.style.display = 'none';
-    };
-
-    Gallery.prototype.__delete = function () {
-        //--
-        var that = this;
-
-        //--
-        function deleteCallback(result) {
-            if (result) {
-                that.files.removeChild(that.selected_project.thumb);
-                that.__onSelectProject(null);
-            }
-        }
-
-        //--
-        app.fileData.destroy(this.selected_project.id, deleteCallback);
-    };
-
-    Gallery.prototype.__loadProject = function (callback) {
-        //--
-        var that = this;
-
-        //--
-        function onLoadComplete(result) {
-            //--
-            if (result) {
-                that.projectLoaded = true;
-                callback();
-            }
-        }
-
-        if (!this.projectLoaded) {
-            //--
-            app.device.openProject(this.active_project.id, onLoadComplete);
+        var oldThumb = target ? target.thumb : null;
+        var project = that.__makeProjectFile(target, record);
+        if (oldThumb && oldThumb.parentNode === that.files) {
+            that.files.replaceChild(project.thumb, oldThumb);
         } else {
+            that.files.insertBefore(project.thumb, that.files.firstChild.nextSibling);
+        }
+        that.current = project;
+        app.device.isCanvasDirty = false;
+        progress.close();
+        toast('Saved \u201c' + record.name + '\u201d.');
+        that.__setBusy(false);
+        that.__saveDone();
+    }, function (e) {
+        // the dialog stays open and the work stays marked unsaved
+        progress.close();
+        toast(describeError(e), {kind: 'error'});
+        that.__setBusy(false);
+    });
+};
+
+Gallery.prototype.__saveNo = function () {
+    //--
+    if (this.busy) {
+        return;
+    }
+    app.device.isCanvasDirty = false;
+    this.__saveDone();
+};
+
+// The dialog's close box: nothing is saved, the work stays marked unsaved, the pending action is dropped.
+Gallery.prototype.__saveClose = function () {
+    //--
+    if (this.busy) {
+        return;
+    }
+    this.afterSave = null;
+    this.save.style.display = 'none';
+    this.overlay.style.display = 'none';
+};
+
+Gallery.prototype.__saveDone = function () {
+    //--
+    var after = this.afterSave;
+    this.afterSave = null;
+    this.save.style.display = 'none';
+    this.overlay.style.display = 'none';
+    if (after) {
+        after();
+    }
+};
+
+Gallery.prototype.__delete = function () {
+    //--
+    var that = this;
+    var project = this.selected_project;
+
+    //--
+    app.storage.remove(project.id).then(function () {
+        if (that.current && that.current.id === project.id) {
+            // the open painting's record is gone: the next save creates a new one
+            that.current = null;
+        }
+        if (project.url) {
+            URL.revokeObjectURL(project.url);
+        }
+        that.files.removeChild(project.thumb);
+        that.__onSelectProject(null);
+    }, function (e) {
+        toast(describeError(e), {kind: 'error'});
+    });
+};
+
+// Makes the selected project the one on the canvas, then calls back.
+Gallery.prototype.__loadProject = function (callback) {
+    //--
+    var that = this;
+    var project = this.active_project;
+
+    //--
+    if (this.current && this.current.id === project.id) {
+        callback();                 // already on the canvas, with whatever unsaved work it has
+        return;
+    }
+    if (this.busy) {
+        return;
+    }
+    this.__unlessUnsaved(function () {
+        that.__setBusy(true);
+        var progress = toast('Opening\u2026', {timeout: 0});
+        app.device.openProject(project.id).then(function () {
+            that.current = project;
+            progress.close();
+            that.__setBusy(false);
             callback();
+        }, function (e) {
+            progress.close();
+            that.__setBusy(false);
+            toast(describeError(e), {kind: 'error'});
+        });
+    });
+};
+
+// Stores a project file picked by the user, after checking it decodes.
+Gallery.prototype.__importProject = function (file) {
+    //--
+    var that = this;
+
+    //--
+    if (!app.storage.available) {
+        toast("Paintings can't be saved in this browser mode.", {kind: 'error'});
+        return;
+    }
+    decodeProject(file).then(function () {
+        return app.storage.save(null, file, {modified: Date.now()});
+    }).then(function (record) {
+        var project = that.__makeProjectFile(null, record);
+        that.files.insertBefore(project.thumb, that.files.firstChild.nextSibling);
+        toast('Imported \u201c' + record.name + '\u201d.');
+    }, function (e) {
+        toast(describeError(e), {kind: 'error'});
+    });
+};
+
+// Downloads the selected project's file, as stored, for backup or another device.
+Gallery.prototype.__downloadProject = function () {
+    //--
+    var that = this;
+    var project = this.active_project;
+
+    //--
+    app.storage.load(project.id).then(function (blob) {
+        if (!blob) {
+            throw new Error('This painting is no longer stored.');
         }
-    };
+        utils.saveAs(blob, that.__fileName(project) + '.paletta');
+    }).catch(function (e) {
+        toast(describeError(e), {kind: 'error'});
+    });
+};
 
-    Gallery.prototype.__export = function () {
-        //--
-        if (this.active_menu) {
-            this.active_menu.style.display = 'none';
+// The export menu works on the selected painting, loaded into the canvas first. The PNG is made
+// while the menu opens: Safari only lets share() run inside the tap that asks for it.
+Gallery.prototype.__export = function () {
+    //--
+    var that = this;
+    var project = this.active_project;
+
+    //--
+    this.shareFile = null;
+    this.__loadProject(function () {
+        app.device.getCanvas().toBlob(function (blob) {
+            if (!blob) {
+                toast('The image could not be made.', {kind: 'error'});
+                return;
+            }
+            var file = new File([blob], that.__fileName(project) + '.png', {type: 'image/png'});
+            var canShare = !!(navigator.canShare && navigator.canShare({files: [file]}));
+            that.shareFile = file;
+            that.shareButton.style.display = canShare ? '' : 'none';
+            if (that.active_menu) {
+                that.active_menu.style.display = 'none';
+            }
+            that.active_menu = that.menuExport;
+            that.active_menu.style.display = 'block';
+        }, 'image/png');
+    });
+};
+
+/** A file name from a painting's name. */
+Gallery.prototype.__fileName = function (project) {
+    //--
+    return ((project && project.name) || 'untitled').replace(/[\\/:*?"<>|]+/g, '_');
+};
+
+Gallery.prototype.__share = function () {
+    //--
+    var file = this.shareFile;
+    if (!file) {
+        return;
+    }
+    // no await before share(): it must run inside the tap
+    navigator.share({files: [file], title: file.name.replace(/\.png$/, '')}).catch(function (e) {
+        if (e && e.name !== 'AbortError') {
+            toast(describeError(e), {kind: 'error'});
         }
-        this.active_menu = this.menuExport;
-        this.active_menu.style.display = 'block';
-    };
+    });
+};
 
-    Gallery.prototype.__saveToDevianArt = function () {
-        //--
-        var that = this;
+Gallery.prototype.__downloadImage = function () {
+    //--
+    if (this.shareFile) {
+        utils.saveAs(this.shareFile, this.shareFile.name);
+    }
+};
 
-        //--
-        this.__loadProject(function () {
-            //--
-            var deviantArt = app.deviantArt;
-            var canvas = app.device.getCanvas();
-
-            //--
-            var url = canvas.toDataURL('image/png');
-            var filename = new Date().valueOf() + '.png';
-            deviantArt.save(filename, that.active_project.name, url);
-        });
-    };
-
-    Gallery.prototype.__saveToFacebook = function () {
-        //--
-        var that = this;
-
-        //--
-        this.__loadProject(function () {
-            //--
-            var facebook = app.facebook;
-            var canvas = app.device.getCanvas();
-
-            //--
-            var url = canvas.toDataURL('image/png');
-            var filename = new Date().valueOf() + '.png';
-            facebook.save(filename, that.active_project.name, url);
-        });
-    };
-
-    Gallery.prototype.__saveToDropbox = function () {
-        //--
-        this.__loadProject(function () {
-            //--
-            var dropbox = app.dropbox;
-            var canvas = app.device.getCanvas();
-
-            //--
-            var url = canvas.toDataURL('image/png');
-            var filename = new Date().valueOf() + '.png';
-            dropbox.save(filename, url);
-        });
-    };
-
-    Gallery.prototype.__saveToGallery = function () {
-        //--
-        this.__loadProject(function () {
-            //--
-            var dropbox = app.dropbox;
-            var canvas = app.device.getCanvas();
-
-            //--
-            var url  = canvas.toDataURL('image/png');
-            var blob = utils.dataURItoBlob(url);
-            var filename = new Date().valueOf() + '.png';
-            utils.saveAs(blob, filename);
-        });
-    };
-
-    paletta.Gallery = Gallery;
-}());
+export { Gallery };
