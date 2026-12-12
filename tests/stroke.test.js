@@ -8,7 +8,7 @@ describe('brush stroke start', () => {
       const { device, layer } = makeDevice(1, 64, 64);
       device.brushColor = 0x0000ff; device.opacity = 100;
       stroke(device, PaintTool.BRUSH, 12, [[30, 30], [30, 30]]);
-      if (forget) { device.last_pos = (60 << 16) | 0; device.last_frac = 0; }   // as if it ended far away
+      if (forget) { device.last_x = 0; device.last_y = 60; device.last_frac = 0; }   // as if it ended far away
       stroke(device, PaintTool.BRUSH, 12, [[30, 30], [30, 30]]);
       return { pixels: new Uint32Array(layer.colorBuffer), bits: stencilBits(device) };
     };
@@ -102,4 +102,35 @@ describe('tile-diff undo (1.3)', () => {
     expect(c.size).toBe(3 * 8 + 8 + c.data.tiles.reduce((a, t) => a + t.w * t.h * 4 + 32, 0));   // change header + record
     expect(history.storageSize).toBe(c.size);
   });
+});
+
+describe('brush transport at the top and left edges (3.1b)', () => {
+  // Moving straight down (or right), each brush column (row) only exchanges colour with itself. On a
+  // ground that varies only along the motion, the visible part of a stroke that overhangs the left
+  // (top) edge must then equal the same stroke 100 px away from the edge, pixel for pixel.
+  for (const [name, pts, shift] of [['left edge, moving down', [[6, 20], [6, 30], [6, 45], [6, 70]], [100, 0]],
+                                    ['top edge, moving right', [[20, 6], [30, 6], [45, 6], [70, 6]], [0, 100]]]) {
+    it(name, () => {
+      const W = 200, H = 200, alongY = shift[0] !== 0;
+      const run = (dx, dy) => {
+        const { device, layer } = makeDevice(1, W, H);
+        for (let i = 0; i < W * H; i++) {
+          const t = alongY ? (i / W) | 0 : i % W;
+          layer.colorBuffer[i] = 0xff000000 | (t * 2) << 16 | (255 - t) << 8 | (t * 7) & 0xff;
+        }
+        device.setBrushColor(0x2050f0); device.opacity = 100;
+        for (let pass = 0; pass < 2; pass++) stroke(device, PaintTool.BRUSH, 24, pts.map(([x, y]) => [x + dx, y + dy]));
+        return layer.colorBuffer;
+      };
+      const edge = run(0, 0), away = run(...shift);
+      let painted = 0, mismatched = 0;
+      for (let y = 0; y < 100; y++) for (let x = 0; x < 100; x++) {
+        const i = x + y * W, j = (x + shift[0]) + (y + shift[1]) * W;
+        if (edge[i] !== away[i]) painted++;               // the far stroke left this pixel alone
+        if (edge[i] !== away[j]) mismatched++;
+      }
+      expect(painted).toBeGreaterThan(500);
+      expect(mismatched).toBe(0);
+    });
+  }
 });

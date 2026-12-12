@@ -118,7 +118,8 @@ var Device = function () {
     this.prevCoords = {x:0, y:0};
     this.prevOpacity = 0;
     this.prevBrushSize = 0;
-    this.last_pos = 0;
+    this.last_x = 0;            // top-left of the last brush dab, in canvas px (may be negative)
+    this.last_y = 0;
     this.last_frac = 0;
     this.last_brushSize = 0;
     this.isCanvasDirty = false;
@@ -226,7 +227,7 @@ Device.prototype.initPaintTools = function () {
     this.pickup = {
         cbrushBuffer:  new Uint32Array(brushSize * brushSize),
         cbrushBufferP: new Uint32Array(brushSize * brushSize),
-        last_pos: 0, last_frac: 0, last_brushSize: 0, resetBrushColor: false
+        last_x: 0, last_y: 0, last_frac: 0, last_brushSize: 0, resetBrushColor: false
     };
 
     //--
@@ -747,9 +748,10 @@ Device.prototype.__drawBrush = function (cx, cy, brushSize, opacity) {
     dstY >>= 16;
 
     //--
-    var deltaX = dstX - (this.last_pos & 0xffff);
-    var deltaY = dstY - (this.last_pos >>> 16);
-    this.last_pos = (dstY << 16) | dstX;
+    var deltaX = dstX - this.last_x;
+    var deltaY = dstY - this.last_y;
+    this.last_x = dstX;
+    this.last_y = dstY;
     var last_frac = this.last_frac;
     this.last_frac = (yfrac << 16) | xfrac;
     var pbrushWidth = this.last_brushSize+1;
@@ -1261,7 +1263,8 @@ Device.prototype.beginStroke = function (pageX, pageY, pressure) {
     var pickup = this.pickup;
     pickup.cbrushBuffer.set(this.cbrushBuffer);
     pickup.cbrushBufferP.set(this.cbrushBufferP);
-    pickup.last_pos = this.last_pos;
+    pickup.last_x = this.last_x;
+    pickup.last_y = this.last_y;
     pickup.last_frac = this.last_frac;
     pickup.last_brushSize = this.last_brushSize;
     pickup.resetBrushColor = this.resetBrushColor;
@@ -1501,7 +1504,8 @@ Device.prototype.cancelStroke = function () {
     var pickup = this.pickup;
     this.cbrushBuffer.set(pickup.cbrushBuffer);
     this.cbrushBufferP.set(pickup.cbrushBufferP);
-    this.last_pos = pickup.last_pos;
+    this.last_x = pickup.last_x;
+    this.last_y = pickup.last_y;
     this.last_frac = pickup.last_frac;
     this.last_brushSize = pickup.last_brushSize;
     this.resetBrushColor = pickup.resetBrushColor;
