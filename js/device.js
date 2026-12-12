@@ -1,6 +1,7 @@
 /* Copyright 2014, Blaise Tine. */
 
-import { StrokeRecorder } from './tileUndo.js';
+import { composite } from './composite.js';
+import { StrokeRecorder, markOccupancy } from './tileUndo.js';
 import * as utils from './utils.js';
 import { BlendMode } from './blendOps.js';
 import { PaintTool } from './paintTools.js';
@@ -226,6 +227,8 @@ Device.prototype.openProject = function (projectID, callback) {
 
 Device.prototype.reset = function (canvasWidth, canvasHeight, bgColor) {
     //--
+    // the blend kernels composite onto an opaque back buffer (destination alpha = 255)
+    console.assert((bgColor >>> 24) === 0xff, 'Device.reset: the background must be opaque');
     this.canvas.width  = canvasWidth;
     this.canvas.height = canvasHeight;
 
@@ -607,8 +610,8 @@ Device.prototype.drawLine = function (cx, cy, brushSize, opacity) {
     if (x1 <= x0 || y1 <= y0) {
         return; // entirely outside the canvas
     }
+    this.__markStroke(x0, y0, x1, y1);
     this.present(x0, y0, x1, y1);
-    this.recorder.mark(x0, y0, x1, y1);
 };
 
 Device.prototype.drawPoint = function (x, y, brushSize, opacity) {
@@ -627,8 +630,8 @@ Device.prototype.drawPoint = function (x, y, brushSize, opacity) {
     if (x1 <= x0 || y1 <= y0) {
         return; // entirely outside the canvas
     }
+    this.__markStroke(x0, y0, x1, y1);
     this.present(x0, y0, x1, y1);
-    this.recorder.mark(x0, y0, x1, y1);
 };
 
 Device.prototype.calcOpacity = function (pressure) {
@@ -1165,28 +1168,9 @@ Device.prototype.__erase = function (cx, cy, brushSize, opacity) {
 Device.prototype.updateBackBuffer = function () {
     //--
     this.backBufferValid = true;
-    var bgColor = this.bgColor;
-    var backBuffer = this.backBuffer;
-    for (var i = 0, n = backBuffer.length; i < n; ++i) {
-        backBuffer[i] = bgColor;
-    }
-
-    //--
-    var canvasWidth  = this.canvasWidth;
-    var canvasHeight = this.canvasHeight;
-    var layers = this.layers;
-    var activeLayerIndex = this.activeLayerIndex;
-    var canvasRect = this.canvasRect;
-
-    //--
-    for (var i = 0; i < activeLayerIndex; ++i) {
-        //--
-        var layer = layers[i];
-        if (layer.visible) {
-            layer.blend(backBuffer, backBuffer, layer.colorBuffer, layer.opacity, 
-                        canvasWidth, 0, 0, canvasWidth, canvasHeight);
-        }
-    }
+    this.backBuffer.fill(this.bgColor);
+    composite(this.layers, 0, this.activeLayerIndex, this.backBuffer, this.backBuffer,
+              this.canvasWidth, 0, 0, this.canvasWidth, this.canvasHeight);
 };
 
 Device.prototype.clear = function () {
@@ -1202,27 +1186,8 @@ Device.prototype.present = function (x0, y0, x1, y1) {
     if (!this.backBufferValid) {
         this.updateBackBuffer();
     }
-    var canvasWidth = this.canvasWidth;
-    var backBuffer = this.backBuffer;
-    var displayBuffer = this.displayBuffer;
-    var layers = this.layers;
-
-    //--
-    for (var i = this.activeLayerIndex, n = layers.length; i < n; ++i) {
-        //--
-        var layer = layers[i];
-        if (layer.visible) {
-            layer.blend(displayBuffer, backBuffer, layer.colorBuffer, layer.opacity, 
-                        canvasWidth, x0, y0, x1, y1);
-            backBuffer = displayBuffer;
-        }
-    }
-    if (backBuffer !== displayBuffer) {
-        for (var y = y0; y < y1; ++y) {
-            var row = y * canvasWidth;
-            displayBuffer.set(backBuffer.subarray(row + x0, row + x1), row + x0);
-        }
-    }
+    composite(this.layers, this.activeLayerIndex, this.layers.length, this.displayBuffer, this.backBuffer,
+              this.canvasWidth, x0, y0, x1, y1);
 
     //--
     this.context.putImageData(this.displayImage, 0, 0, x0, y0, x1 - x0, y1 - y0);
@@ -1360,6 +1325,17 @@ Device.prototype.drawImage = function (url, onDone) {
     };
 
     img.src = url;
+};
+
+// A stroke segment may write [x0, x1) × [y0, y1) of the active layer: its tiles become candidates for
+// the undo record and occupied for the compositor (before present() composites them).
+Device.prototype.__markStroke = function (x0, y0, x1, y1) {
+    //--
+    this.recorder.mark(x0, y0, x1, y1);
+    var layer = this.recorder.layer;
+    if (layer && layer.tiles) {
+        markOccupancy(layer.tiles, this.canvasWidth, x0, y0, x1, y1);
+    }
 };
 
 Device.prototype.__commitStroke = function () {

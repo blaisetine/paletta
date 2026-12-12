@@ -53,3 +53,31 @@ describe('blend and merge kernels (C1-C6)', () => {
     expect(run(ops.getMergeFunction(BlendMode.NORMAL), [128, 128, 128, 128], [0, 0, 0, 0], 0x10000)).toEqual([128, 128, 128, 128]);
   });
 });
+
+describe('kernel rewrite (1.5) against the Phase 0 kernels', async () => {
+  const { BlendOps: Phase0 } = await import('./fixtures/blendOps.phase0.js');
+  const old = new Phase0(); old.init();
+  const N = 50000;
+  let seed = 4242; const rnd = (k) => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed % k; };
+  const premul = (a) => ((a << 24) | (rnd(a + 1) << 16) | (rnd(a + 1) << 8) | rnd(a + 1)) >>> 0;
+  const src = new Uint32Array(N), opaque = new Uint32Array(N), any = new Uint32Array(N);
+  for (let i = 0; i < N; i++) { src[i] = premul([0, 255, rnd(256)][rnd(3)]); opaque[i] = premul(255); any[i] = premul([0, 255, rnd(256)][rnd(3)]); }
+  const runAll = (fn, dst, O) => { const out = new Uint32Array(N); fn(out, dst, src, O, N, 0, 0, N, 1); return out; };
+  const exact = [['blend', 'NORMAL'], ['blend', 'MULTIPLY'], ['blend', 'SCREEN'], ['blend', 'DARKEN'], ['blend', 'LIGHTEN'], ['blend', 'EXCLUDE'],
+                 ['merge', 'NORMAL'], ['merge', 'MULTIPLY'], ['merge', 'DARKEN'], ['merge', 'LIGHTEN'], ['merge', 'EXCLUDE']];
+  it.each(exact)('%s %s is bit-exact', (kind, mode) => {
+    const get = (o) => (kind === 'blend' ? o.getBlendFunction(BlendMode[mode]) : o.getMergeFunction(BlendMode[mode]));
+    const dst = kind === 'blend' ? opaque : any;
+    for (const O of [0x10000, 0x8000, 0x199a, 0xe666]) {
+      const a = runAll(get(old), dst, O), b = runAll(get(ops), dst, O);
+      expect(a.every((v, i) => v === b[i]), `opacity ${O}`).toBe(true);
+    }
+  });
+  it('transparent source pixels give exactly the destination in every mode (blend: opaque destination)', () => {
+    const zero = new Uint32Array(N);
+    for (const mode of names) for (const [get, dst] of [[(o) => o.getBlendFunction(BlendMode[mode]), opaque], [(o) => o.getMergeFunction(BlendMode[mode]), any]]) {
+      const out = new Uint32Array(N); get(ops)(out, dst, zero, 0x10000, N, 0, 0, N, 1);
+      expect(out.every((v, i) => v === dst[i]), mode).toBe(true);
+    }
+  });
+});

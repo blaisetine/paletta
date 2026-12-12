@@ -1,5 +1,6 @@
 /* Copyright 2014, Blaise Tine. */
 
+import { computeOccupancy } from './tileUndo.js';
 import * as utils from './utils.js';
 import { BlendMode, BlendOps } from './blendOps.js';
 import { BubbleCtrl } from './bubbleCtrl.js';
@@ -313,6 +314,7 @@ LayerPanel.prototype.__createLayer = function (opacity, blendMode, visible, lock
         blend: null,
         merge: null,
         previewUpdate: false,
+        tiles: null,            // tile occupancy, see tileUndo.js
         __div: null,
     };
 
@@ -322,6 +324,8 @@ LayerPanel.prototype.__createLayer = function (opacity, blendMode, visible, lock
         newColorBuffer.set(colorBuffer);
     }
     layer.colorBuffer = newColorBuffer;
+    layer.tiles = colorBuffer ? computeOccupancy(newColorBuffer, this.canvasWidth, this.canvasHeight)
+                              : new Uint8Array(((this.canvasWidth + 31) >> 5) * ((this.canvasHeight + 31) >> 5));
 
     //--
     layer.blend = this.blendOps.getBlendFunction(blendMode);
@@ -579,6 +583,9 @@ LayerPanel.prototype.mergeLayer = function (index) {
     );
 
     //--
+    for (var t = 0, n = dstLayer.tiles.length; t < n; ++t) {
+        dstLayer.tiles[t] |= srcLayer.tiles[t];
+    }
     this.pageSlider.removeItem(this.layers.length - 1 - index);
     this.doc.layerChanged(dstLayer, 'pixels');
     this.doc.removeLayer(index);
@@ -604,6 +611,7 @@ LayerPanel.prototype.unmergeLayer = function (indexFrom, layerFrom, layerTo) {
     //--
     var dstLayer = this.layers[indexFrom - 1];
     dstLayer.colorBuffer.set(layerTo.colorBuffer);
+    dstLayer.tiles.set(layerTo.tiles);
     this.doc.layerChanged(dstLayer, 'pixels');
 
     //--

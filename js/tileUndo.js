@@ -169,8 +169,9 @@ class StrokeRecorder {
  * @param {number} width  canvas width
  */
 function swapTiles(record, width) {
-    const color = record.layer.colorBuffer;
+    const color = record.layer.colorBuffer, occupancy = record.layer.tiles;
     for (const { x, y, w, h, pixels } of record.tiles) {
+        if (occupancy) markOccupancy(occupancy, width, x, y, x + w, y + h);
         for (let r = 0; r < h; ++r) {
             const row = x + (y + r) * width;
             for (let c = 0, i = r * w; c < w; ++c, ++i) {
@@ -189,4 +190,47 @@ function recordBytes(record) {
     return bytes;
 }
 
-export { StrokeRecorder, swapTiles, recordBytes, TILE_SIZE };
+/**
+ * Tile occupancy of a layer: 1 where a 32×32 tile may hold non-transparent pixels, 0 where it is
+ * known to be fully transparent. Conservative: writers mark tiles they touch and never clear them,
+ * so compositing may skip tiles marked 0.
+ * @param {Uint32Array} colorBuffer
+ * @param {number} width
+ * @param {number} height
+ * @returns {Uint8Array}
+ */
+function computeOccupancy(colorBuffer, width, height) {
+    const tilesX = (width + TILE_SIZE - 1) >> TILE_SHIFT;
+    const occupancy = new Uint8Array(tilesX * ((height + TILE_SIZE - 1) >> TILE_SHIFT));
+    for (let y = 0; y < height; ++y) {
+        const row = (y >> TILE_SHIFT) * tilesX;
+        for (let x = 0, i = y * width; x < width; ++x, ++i) {
+            if (colorBuffer[i] !== 0) {
+                occupancy[row + (x >> TILE_SHIFT)] = 1;
+                x |= TILE_SIZE - 1;                 // the rest of this tile row cannot change it
+                i = y * width + x;
+            }
+        }
+    }
+    return occupancy;
+}
+
+/**
+ * Marks the tiles a pixel rect overlaps as occupied.
+ * @param {Uint8Array} occupancy
+ * @param {number} width  canvas width
+ * @param {number} x0
+ * @param {number} y0
+ * @param {number} x1  exclusive
+ * @param {number} y1  exclusive
+ */
+function markOccupancy(occupancy, width, x0, y0, x1, y1) {
+    const tilesX = (width + TILE_SIZE - 1) >> TILE_SHIFT;
+    for (let ty = y0 >> TILE_SHIFT, ty1 = (y1 + TILE_SIZE - 1) >> TILE_SHIFT; ty < ty1; ++ty) {
+        for (let tx = x0 >> TILE_SHIFT, tx1 = (x1 + TILE_SIZE - 1) >> TILE_SHIFT; tx < tx1; ++tx) {
+            occupancy[tx + ty * tilesX] = 1;
+        }
+    }
+}
+
+export { StrokeRecorder, swapTiles, recordBytes, computeOccupancy, markOccupancy, TILE_SIZE, TILE_SHIFT };

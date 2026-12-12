@@ -72,6 +72,18 @@ describe('brush size (B5, B14)', () => {
 });
 
 describe('compositor (B11)', () => {
+  it('layers at opacity 0 are skipped and the display still shows the layers below', () => {
+    const { device } = makeDevice(1, 64, 64);
+    const ops = new BlendOps(); ops.init();
+    const mk = (fill, opacity) => ({ colorBuffer: new Uint32Array(64 * 64).fill(fill), opacity, visible: true, locked: false, blend: ops.getBlendFunction(0) });
+    const { doc } = device;
+    doc.reset(64, 64, 0xffffffff);
+    [mk(0xff0000ff, 0x10000), mk(0xff00ff00, 0), mk(0xffff0000, 0)].forEach((l, i) => doc.insertLayer(i, l));
+    doc.setActiveLayer(doc.layers[1]);
+    device.displayBuffer.fill(0xdeadbeef);
+    device.present(0, 0, 64, 64);
+    expect(device.displayBuffer.every((v) => (v >>> 0) === 0xff0000ff)).toBe(true);
+  });
   it('shows the layers below when the active layer and all above are hidden', () => {
     const { device } = makeDevice(1, 64, 64);
     const ops = new BlendOps(); ops.init();

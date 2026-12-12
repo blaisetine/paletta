@@ -104,7 +104,7 @@ describe('document model views (1.2)', () => {
     let seed = 7; const rnd = (n) => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed % n; };
     const s = setupPanel(3, 16, 16);
     const { lp, history, device, doc } = s;
-    const paint = () => { const l = doc.activeLayer; const c = (0xff << 24) | rnd(0xffffff); for (let i = 0; i < 64; i++) l.colorBuffer[rnd(l.colorBuffer.length)] = c; };
+    const paint = () => { const l = doc.activeLayer; const c = (0xff << 24) | rnd(0xffffff); for (let i = 0; i < 64; i++) l.colorBuffer[rnd(l.colorBuffer.length)] = c; l.tiles.fill(1); };
     const ops = [
       ['add', () => lp.addLayer(true)],
       ['duplicate', () => lp.duplicateLayer(lp.activeLayerIndex)],
@@ -116,7 +116,7 @@ describe('document model views (1.2)', () => {
       ['locked', () => lp.toggleLayerLocked(rnd(lp.layers.length))],
       ['opacity', () => lp.setLayerOpacity(rnd(lp.layers.length), rnd(0x10001))],
       ['blend', () => lp.setLayerBlendMode(rnd(lp.layers.length), rnd(12))],
-      ['paint below', () => { if (doc.activeIndex === 0) return; const i = rnd(doc.activeIndex); const l = doc.layers[i]; l.colorBuffer.fill(0xff000000 | rnd(0xffffff)); doc.layerChanged(l, 'pixels'); }],
+      ['paint below', () => { if (doc.activeIndex === 0) return; const i = rnd(doc.activeIndex); const l = doc.layers[i]; l.colorBuffer.fill(0xff000000 | rnd(0xffffff)); l.tiles.fill(1); doc.layerChanged(l, 'pixels'); }],
       ['undo', () => history.prev()],
       ['redo', () => history.next()],
       ['newProject', () => device.newProject(16, 16, 0xff000000 | rnd(0xffffff))],
