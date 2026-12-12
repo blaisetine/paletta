@@ -279,6 +279,9 @@ Gallery.prototype.__onThumbNailTouch = function (event) {
         break;
     case TouchEvent.END:
         //--
+        if (event.endTarget && event.endTarget.__project !== project) {
+            break;                      // released over something else: no click
+        }
         if (!this.menuVisible) {
             if (project.id) {
                 this.__openProject();

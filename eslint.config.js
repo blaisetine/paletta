@@ -22,8 +22,8 @@ export default [
     languageOptions: { ecmaVersion: 2022, sourceType: 'module', globals: { ...globals.node, ...globals.browser } },
   },
   {
-    // page.evaluate() bodies run in the page, where the app is a global
+    // page.evaluate() bodies run in the page, where the app and the input.spec helpers are globals
     files: ['e2e/**/*.js'],
-    languageOptions: { globals: { app: 'readonly' } },
+    languageOptions: { globals: { app: 'readonly', __ptr: 'readonly', __sum: 'readonly' } },
   },
 ];

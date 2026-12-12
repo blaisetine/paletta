@@ -9,7 +9,6 @@ var TouchEvent = utils.TouchEvent;
 //--
 var SCALE_MAX   = 4.0;
 var SCALE_MIN   = 0.25;
-var SCALE_DELTA = 0.05;
 
 var HandTool = function () {
     //--
@@ -25,24 +24,13 @@ var HandTool = function () {
     this.distance = 0.0;
     this.transformMode = null;
     this.enabled = false;
-    this.mousewheel = null;
+    this.transient = false;     // bound for one pinch only, see Device.__onRebaseline
+    this.savedTransform = null;
+    this.centroid = {x:0, y:0};
     this.keydown = null;
     this.keyup = null;
     this.rotateKey = false;
     this.keydownRotate = false;
-
-    //--
-    this.mousewheel = function (event) {
-        var dir = (event.wheelDelta > 0) ? 1.0 : -1.0;
-        if (that.rotateKey) {
-            //--
-            that.gesture(1.0, dir * (Math.PI / 36));
-        } else {
-            //--
-            var scale = 1.0 + dir * SCALE_DELTA;
-            that.gesture(scale, 0.0);
-        }
-    };
 
     //--
     this.keydown = function (event) {
@@ -64,9 +52,12 @@ HandTool.prototype.constructor = HandTool;
 
 HandTool.prototype.init = function () {
     //--
+    // the R key turns the wheel into rotation whether or not the tool is bound
+    window.addEventListener("keydown", this.keydown, false);
+    window.addEventListener("keyup", this.keyup, false);
 };
 
-HandTool.prototype.bind = function (target) {
+HandTool.prototype.bind = function (target, options) {
     //--
     var that = this;
 
@@ -78,6 +69,8 @@ HandTool.prototype.bind = function (target) {
     //--
     this.target = target;
     this.cvTransform = target.cvTransform;
+    this.transient = !!(options && options.transient);
+    this.savedTransform = {tx: target.cvTransform.tx, ty: target.cvTransform.ty, s: target.cvTransform.s, r: target.cvTransform.r};
 
     //--
     target.setInputCallback(function (event) {that.onTouch(event);});
@@ -85,18 +78,9 @@ HandTool.prototype.bind = function (target) {
     //--
     target.canvas.className = "canvas_move";
 
-    //--
-    target.canvas.addEventListener("mousewheel", this.mousewheel, false);
-    window.addEventListener("keydown", this.keydown, false);
-    window.addEventListener("keyup", this.keyup, false);
 };
 
 HandTool.prototype.unbind = function () {
-    //--
-    this.target.canvas.removeEventListener("mousewheel", this.mousewheel, false);
-    window.removeEventListener("keydown", this.keydown, false);
-    window.removeEventListener("keyup", this.keyup, false);
-
     //--
     this.target.canvas.className = "canvas_draw";
     this.target.setInputCallback(null);
@@ -130,34 +114,48 @@ HandTool.prototype.drag = function (deltaX, deltaY) {
     this.target.updateTransform(this.cvTransform);
    };
 
-HandTool.prototype.gesture = function (scale, rotation) {
+// Scales by k and rotates by a (radians) about screen point (pageX, pageY): the canvas point under it
+// stays under it. The CSS transform is translate(T) scale(s) rotate(r) about the canvas centre C0,
+// so a canvas point p shows at C0 + T + s·R(r)·(p - c).
+HandTool.prototype.transformAt = function (target, pageX, pageY, k, a) {
     //--
-    this.cvTransform.s = Math.min(Math.max(this.cvTransform.s * scale, SCALE_MIN), SCALE_MAX);
-    this.cvTransform.r += rotation;
+    this.transformAround(target, pageX, pageY, pageX, pageY, k, a);
+};
+
+// The canvas point under (x0, y0) moves under (x1, y1), scaled by k and rotated by a:
+//   s' = clamp(k·s), r' = r + a, T' = m1 - C0 + k'·R(a)·(C0 + T - m0), k' = s'/s.
+HandTool.prototype.transformAround = function (target, x0, y0, x1, y1, k, a) {
     //--
-    this.target.updateTransform(this.cvTransform);
+    var cv = target.cvTransform;
+    var canvas = target.canvas;
+    var c0x = canvas.offsetLeft + canvas.width / 2;
+    var c0y = canvas.offsetTop + canvas.height / 2;
+    var s = Math.min(Math.max(cv.s * k, SCALE_MIN), SCALE_MAX);
+    var kk = s / cv.s;
+    var vx = c0x + cv.tx - x0, vy = c0y + cv.ty - y0;
+    var cos = Math.cos(a), sin = Math.sin(a);
+    cv.tx = x1 - c0x + kk * (cos * vx - sin * vy);
+    cv.ty = y1 - c0y + kk * (sin * vx + cos * vy);
+    cv.s = s;
+    cv.r += a;
+    target.updateTransform(cv);
 };
 
 HandTool.prototype.onTouch = function (event) {
     //--
+    var touches = event.touches;
     switch (event.etype) {
     case TouchEvent.START:
         //--
-        if (event.touches.length == 1) {
-            //--
-            this.prevPosition.x = event.touches[0].pageX;
-            this.prevPosition.y = event.touches[0].pageY;
+        if (touches.length == 1) {
+            this.prevPosition.x = touches[0].pageX;
+            this.prevPosition.y = touches[0].pageY;
             this.transformMode = 'drag';
-        } else if (event.touches.length == 2) {
-            //--
-            this.distance = utils.distance(
-                event.touches[0].pageX, event.touches[0].pageY,
-                event.touches[1].pageX, event.touches[1].pageY
-            );
-            this.angle = utils.angle(
-                event.touches[0].pageX, event.touches[0].pageY,
-                event.touches[1].pageX, event.touches[1].pageY
-            );
+        } else if (touches.length == 2) {
+            this.distance = utils.distance(touches[0].pageX, touches[0].pageY, touches[1].pageX, touches[1].pageY);
+            this.angle = utils.angle(touches[0].pageX, touches[0].pageY, touches[1].pageX, touches[1].pageY);
+            this.centroid.x = (touches[0].pageX + touches[1].pageX) / 2;
+            this.centroid.y = (touches[0].pageY + touches[1].pageY) / 2;
             this.transformMode = 'gesture';
         } else {
             this.transformMode = null;
@@ -166,34 +164,38 @@ HandTool.prototype.onTouch = function (event) {
     case TouchEvent.MOVE:
         //--
         if (this.transformMode == 'drag') {
-            //--
-            var deltaX = event.touches[0].pageX - this.prevPosition.x;
-            var deltaY = event.touches[0].pageY - this.prevPosition.y;
-            this.prevPosition.x = event.touches[0].pageX;
-            this.prevPosition.y = event.touches[0].pageY;
-            //--
+            var deltaX = touches[0].pageX - this.prevPosition.x;
+            var deltaY = touches[0].pageY - this.prevPosition.y;
+            this.prevPosition.x = touches[0].pageX;
+            this.prevPosition.y = touches[0].pageY;
             this.drag(deltaX, deltaY);
-        } else if (this.transformMode == 'gesture') {
-            //--
-            var distance = utils.distance(
-                event.touches[0].pageX, event.touches[0].pageY,
-                event.touches[1].pageX, event.touches[1].pageY
-            );
-            var angle = utils.angle(
-                event.touches[0].pageX, event.touches[0].pageY,
-                event.touches[1].pageX, event.touches[1].pageY
-            );
-            //--
-            this.gesture(distance / this.distance, angle - this.angle);
+        } else if (this.transformMode == 'gesture' && touches.length >= 2) {
+            var distance = utils.distance(touches[0].pageX, touches[0].pageY, touches[1].pageX, touches[1].pageY);
+            var angle = utils.angle(touches[0].pageX, touches[0].pageY, touches[1].pageX, touches[1].pageY);
+            var cx = (touches[0].pageX + touches[1].pageX) / 2;
+            var cy = (touches[0].pageY + touches[1].pageY) / 2;
+            this.transformAround(this.target, this.centroid.x, this.centroid.y, cx, cy,
+                                 (this.distance > 0) ? distance / this.distance : 1, angle - this.angle);
             this.distance = distance;
             this.angle = angle;
-        } else {
-            return;
+            this.centroid.x = cx;
+            this.centroid.y = cy;
         }
         break;
     case TouchEvent.END:
     case TouchEvent.CANCEL:
+        //--
         this.transformMode = null;
+        if (event.discard && this.savedTransform) {
+            // the gesture was a palm: put the view back
+            var cv = this.cvTransform;
+            cv.tx = this.savedTransform.tx; cv.ty = this.savedTransform.ty;
+            cv.s = this.savedTransform.s; cv.r = this.savedTransform.r;
+            this.target.updateTransform(cv);
+        }
+        if (this.transient) {
+            this.unbind();
+        }
         break;
     }
     event.stopPropagation();

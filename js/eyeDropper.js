@@ -108,7 +108,9 @@ EyeDropper.prototype.onTouch = function (event) {
     case TouchEvent.END:
     case TouchEvent.CANCEL:
         this.eyeDropper.style.display = 'none';
-        app.colorPicker.setColor(this.color);
+        if (!event.discard) {           // a palm superseded by the pen picks nothing
+            app.colorPicker.setColor(this.color);
+        }
         if (this.autoClose) {
             this.close();
         }

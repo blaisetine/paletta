@@ -49,6 +49,13 @@ var Device = function () {
     this.cbrushBuffer = null;
     this.cbrushBufferP = null;
     this.pickup = null;     // brush pickup state at beginStroke, restored by cancelStroke
+    this.sampleQueue = [];  // pointer samples waiting for the next animation frame
+    this.frameRequest = 0;
+    this.frameTiles = [];   // 32×32 tiles drawn since the last flush, as tile indices
+    this.frameMarks = null;
+    this.gestureTouch = false;
+    this.gestureTime = 0;
+    this.gestureEnded = false;
 
     //--
     this.paintTool = 0;
@@ -106,7 +113,14 @@ Device.prototype.init = function () {
     this.context.globalCompositeOperation = 'copy';
 
     //--
-    app.touch.attach(this.canvas, TouchEvent.ALL, function (event) {that.__onTouch(event);});
+    app.touch.attach(this.canvas, TouchEvent.ALL | TouchEvent.MULTI | TouchEvent.CAPTURE,
+                     function (event) {that.__onTouch(event);});
+
+    //--
+    var viewport = document.getElementById('viewport');
+    viewport.addEventListener('wheel', function (event) {that.__onWheel(event);}, {passive: false});
+    viewport.addEventListener('gesturestart', function (event) {that.__onGesture(event);}, false);
+    viewport.addEventListener('gesturechange', function (event) {that.__onGesture(event);}, false);
 
     //--
     this.setInputCallback(null);
@@ -239,6 +253,8 @@ Device.prototype.reset = function (canvasWidth, canvasHeight, bgColor) {
     this.stagingBuffer = new Uint32Array(bufferSize);
     this.aaBuffer      = new Uint16Array(bufferSize);
     this.recorder.bind(canvasWidth, canvasHeight, this.stencilBuffer, this.stagingBuffer);
+    this.frameMarks = new Uint8Array(((canvasWidth + 31) >> 5) * ((canvasHeight + 31) >> 5));
+    this.frameTiles = [];
     this.displayImage  = this.context.createImageData(canvasWidth, canvasHeight);
     this.displayBuffer = new Uint32Array(this.displayImage.data.buffer);
     this.backBufferValid = false;
@@ -611,7 +627,7 @@ Device.prototype.drawLine = function (cx, cy, brushSize, opacity) {
         return; // entirely outside the canvas
     }
     this.__markStroke(x0, y0, x1, y1);
-    this.present(x0, y0, x1, y1);
+    this.__dirtyFrame(x0, y0, x1, y1);
 };
 
 Device.prototype.drawPoint = function (x, y, brushSize, opacity) {
@@ -631,7 +647,7 @@ Device.prototype.drawPoint = function (x, y, brushSize, opacity) {
         return; // entirely outside the canvas
     }
     this.__markStroke(x0, y0, x1, y1);
-    this.present(x0, y0, x1, y1);
+    this.__dirtyFrame(x0, y0, x1, y1);
 };
 
 Device.prototype.calcOpacity = function (pressure) {
@@ -1181,13 +1197,18 @@ Device.prototype.clear = function () {
     this.displayBuffer.set(this.backBuffer);
 };
 
-Device.prototype.present = function (x0, y0, x1, y1) {
+Device.prototype.__composite = function (x0, y0, x1, y1) {
     //--
     if (!this.backBufferValid) {
         this.updateBackBuffer();
     }
     composite(this.layers, this.activeLayerIndex, this.layers.length, this.displayBuffer, this.backBuffer,
               this.canvasWidth, x0, y0, x1, y1);
+};
+
+Device.prototype.present = function (x0, y0, x1, y1) {
+    //--
+    this.__composite(x0, y0, x1, y1);
 
     //--
     this.context.putImageData(this.displayImage, 0, 0, x0, y0, x1 - x0, y1 - y0);
@@ -1231,16 +1252,89 @@ Device.prototype.moveStroke = function (pageX, pageY, pressure) {
 
     //--
     var coords = this.toCanvasCoords(pageX, pageY);
-    var x = Math.round(coords.x * 0x10000);
-    var y = Math.round(coords.y * 0x10000);
+    this.__moveTo(coords.x, coords.y, pressure);
+    this.__flushFrame();
+};
 
+Device.prototype.__moveTo = function (canvasX, canvasY, pressure) {
     //--
-    var pressure = Math.round(pressure * 0x10000);
-    var brushSize = this.calcBrushSize(pressure);
-    var opacity = this.calcOpacity(pressure);
+    var p = Math.round(pressure * 0x10000);
+    this.drawLine(Math.round(canvasX * 0x10000), Math.round(canvasY * 0x10000), this.calcBrushSize(p), this.calcOpacity(p));
+};
 
+// Marks the 32×32 tiles of a drawn rect for the next flush.
+Device.prototype.__dirtyFrame = function (x0, y0, x1, y1) {
     //--
-    this.drawLine(x, y, brushSize, opacity);
+    var tilesX = (this.canvasWidth + 31) >> 5;
+    var marks = this.frameMarks;
+    for (var ty = y0 >> 5, ty1 = (y1 + 31) >> 5; ty < ty1; ++ty) {
+        for (var tx = x0 >> 5, tx1 = (x1 + 31) >> 5; tx < tx1; ++tx) {
+            var t = tx + ty * tilesX;
+            if (!marks[t]) {
+                marks[t] = 1;
+                this.frameTiles.push(t);
+            }
+        }
+    }
+};
+
+// Composites the tiles drawn since the last flush and uploads their bounding box once.
+Device.prototype.__flushFrame = function () {
+    //--
+    var tiles = this.frameTiles;
+    if (tiles.length == 0) {
+        return;
+    }
+    var tilesX = (this.canvasWidth + 31) >> 5;
+    var x0 = this.canvasWidth, y0 = this.canvasHeight, x1 = 0, y1 = 0;
+    for (var i = 0; i < tiles.length; ++i) {
+        var t = tiles[i];
+        this.frameMarks[t] = 0;
+        var tx = (t % tilesX) << 5, ty = ((t / tilesX) | 0) << 5;
+        var tx1 = Math.min(tx + 32, this.canvasWidth), ty1 = Math.min(ty + 32, this.canvasHeight);
+        this.__composite(tx, ty, tx1, ty1);
+        x0 = Math.min(x0, tx); y0 = Math.min(y0, ty); x1 = Math.max(x1, tx1); y1 = Math.max(y1, ty1);
+    }
+    this.frameTiles = [];
+    this.context.putImageData(this.displayImage, 0, 0, x0, y0, x1 - x0, y1 - y0);
+};
+
+// Pointer samples are queued in canvas coordinates (a zoom before the next frame must not bend them)
+// and drawn once per animation frame.
+Device.prototype.__queueSamples = function (samples) {
+    //--
+    var that = this;
+    for (var i = 0; i < samples.length; ++i) {
+        var s = samples[i];
+        var coords = this.toCanvasCoords(s.pageX, s.pageY);
+        this.sampleQueue.push({pageX: s.pageX, pageY: s.pageY, x: coords.x, y: coords.y,
+                               pressure: s.force ? s.force : 0.5});
+    }
+    if (!this.frameRequest && this.sampleQueue.length) {
+        var raf = window.requestAnimationFrame || function (cb) { return setTimeout(cb, 16); };
+        this.frameRequest = raf(function () { that.frameRequest = 0; that.__drainSamples(); });
+    }
+};
+
+Device.prototype.__drainSamples = function () {
+    //--
+    this.__drawQueued();
+    this.__flushFrame();
+};
+
+Device.prototype.__drawQueued = function () {
+    //--
+    if (this.frameRequest) {
+        (window.cancelAnimationFrame || clearTimeout)(this.frameRequest);
+        this.frameRequest = 0;
+    }
+    var queue = this.sampleQueue;
+    this.sampleQueue = [];
+    for (var i = 0; i < queue.length; ++i) {
+        var s = queue[i];
+        app.trace('{"id":"moveStroke","pageX":' + s.pageX + ',"pageY":' + s.pageY + ',"pressure":'+ s.pressure + '}');
+        this.__moveTo(s.x, s.y, s.pressure);
+    }
 };
 
 Device.prototype.endStroke = function () {
@@ -1248,7 +1342,12 @@ Device.prototype.endStroke = function () {
     app.trace('{"id":"endStroke"}');
 
     //--
+    if (!this.recorder.active) {
+        return;
+    }
+    this.__drawQueued();                                // the last frame and the end dab upload together
     this.drawPoint(this.prevCoords.x, this.prevCoords.y, this.prevBrushSize, this.prevOpacity);
+    this.__flushFrame();
 
     //--
     this.__commitStroke();
@@ -1357,6 +1456,15 @@ Device.prototype.cancelStroke = function () {
     if (!this.recorder.active) {
         return;
     }
+    if (this.frameRequest) {
+        (window.cancelAnimationFrame || clearTimeout)(this.frameRequest);
+        this.frameRequest = 0;
+    }
+    this.sampleQueue = [];
+    for (var f = 0; f < this.frameTiles.length; ++f) {
+        this.frameMarks[this.frameTiles[f]] = 0;
+    }
+    this.frameTiles = [];
     var layer = this.recorder.layer;
     var tiles = this.recorder.cancel();
 
@@ -1398,11 +1506,13 @@ Device.prototype.toCanvasCoords = function (pageX, pageY) {
     return this.screenToCanvas.transformPoint(pageX, pageY);
 };
 
+// A second finger within this time of a one-finger touch turns the gesture into a pinch.
+var PINCH_HANDOFF_MS = 250;
+
 Device.prototype.onTouch = function (event) {
     //--
     var that = this;
-    //console.log("etype="+event.etype+",pageX="+event.touches[0].pageX+",pageY="+event.touches[0].pageY);
-            
+
     //--
     if (this.eyeDropperTimeoutID) {
         clearTimeout(this.eyeDropperTimeoutID);
@@ -1412,8 +1522,15 @@ Device.prototype.onTouch = function (event) {
     //--
     switch (event.etype) {
     case TouchEvent.START:
+        if (event.rebaseline) {
+            this.__onRebaseline(event);
+            return;
+        }
         //--
         var touchPos = event.touches[0];
+        this.gestureTouch = (event.pointerType == 'touch');
+        this.gestureTime = event.timeStamp;
+        this.gestureEnded = false;
         //--
         if (this.handTool.enabled) {
             this.handTool.bind(this);
@@ -1431,25 +1548,87 @@ Device.prototype.onTouch = function (event) {
             this.beginStroke(touchPos.pageX, touchPos.pageY, pressure);
         }
         //--
-        this.eyeDropperTimeoutID = setTimeout(function () { that.openEyeDropper(touchPos); }, 
+        this.eyeDropperTimeoutID = setTimeout(function () { that.openEyeDropper(touchPos); },
                                               Globals.EYEDROPPER_TIMEOUT);
         break;
     case TouchEvent.MOVE:
         //--
-        if (this.isLayerWriteEnabled) {
-            var touchPos = event.touches[0];
-            var pressure = touchPos.force ? touchPos.force : 0.5;
-            setTimeout(function () { that.moveStroke(touchPos.pageX, touchPos.pageY, pressure); }, 0);
+        if (!this.gestureEnded && this.recorder.active) {
+            this.__queueSamples(event.samples);
         }
         break;
     case TouchEvent.END:
+        //--
+        this.endStroke();
+        break;
     case TouchEvent.CANCEL:
         //--
-        if (this.isLayerWriteEnabled) {
-            setTimeout(function () { that.endStroke(); }, 0);
+        if (this.recorder.active) {
+            if (event.discard) {
+                this.cancelStroke();        // a palm, superseded by the pen
+            } else {
+                this.endStroke();
+            }
         }
         break;
     }
+};
+
+// A pointer joined or left the gesture.
+Device.prototype.__onRebaseline = function (event) {
+    //--
+    if (this.gestureEnded) {
+        return;
+    }
+    if (event.touches.length >= 2 && this.gestureTouch
+     && (event.timeStamp - this.gestureTime) < PINCH_HANDOFF_MS) {
+        this.cancelStroke();
+        this.handTool.bind(this, {transient: true});
+        this.handTool.onTouch(event);
+        return;
+    }
+    if (event.primaryChanged && this.recorder.active) {
+        // the painting finger lifted while another stays down: the stroke ends here
+        this.endStroke();
+        this.gestureEnded = true;
+    }
+};
+
+Device.prototype.__onWheel = function (event) {
+    //--
+    var onCanvas = (event.target === this.canvas) || (event.target && event.target.id == 'mainframe');
+    var zoom = event.ctrlKey || event.metaKey;          // Chrome/Firefox send trackpad pinch as ctrl+wheel
+    if (zoom) {
+        event.preventDefault();                         // never zoom the page
+    }
+    if (!onCanvas || !(zoom || this.handTool.enabled)) {
+        return;
+    }
+    event.preventDefault();
+    var deltaY = event.deltaY * ((event.deltaMode == 1) ? 16 : (event.deltaMode == 2) ? window.innerHeight : 1);
+    if (zoom) {
+        this.handTool.transformAt(this, event.clientX, event.clientY, Math.exp(-Math.max(-50, Math.min(50, deltaY)) / 100), 0);
+    } else if (this.handTool.rotateKey) {
+        this.handTool.transformAt(this, event.clientX, event.clientY, 1, ((deltaY > 0) ? -1 : 1) * (Math.PI / 36));
+    } else {
+        this.handTool.transformAt(this, event.clientX, event.clientY, Math.pow(1.05, -deltaY / 100), 0);
+    }
+};
+
+// Safari trackpad pinch/rotate.
+Device.prototype.__onGesture = function (event) {
+    //--
+    event.preventDefault();
+    if (event.type == 'gesturestart') {
+        this.gestureScale = 1;
+        this.gestureRotation = 0;
+        return;
+    }
+    var k = event.scale / this.gestureScale;
+    var a = (event.rotation - this.gestureRotation) * (Math.PI / 180);
+    this.gestureScale = event.scale;
+    this.gestureRotation = event.rotation;
+    this.handTool.transformAt(this, event.clientX, event.clientY, k, a);
 };
 
 Device.prototype.updateTransform = function (cvTransform) {
