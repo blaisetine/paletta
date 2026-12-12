@@ -52,6 +52,7 @@ var paletta = paletta || {};
         this.brushWidth = 0;
         this.pencilWidth = 0;
         this.eraserWidth = 0;
+        this.toolSizes = [];    // CSS px per paint tool, as given to setBrushSize
         this.opacity = 0;
         this.brushColor = 0x0;
         this.bgColor = 0x0;
@@ -71,7 +72,6 @@ var paletta = paletta || {};
         this.isCanvasDirty = false;
         this.isCanvasRotated = false;
         this.resetBrushColor = false;
-        this.dirtyRectsPos = {x:-1, y:-1};
 
         //--
         this.__draw = null;
@@ -90,9 +90,6 @@ var paletta = paletta || {};
         //--
         this.pressureOpacity = true;
         this.pressureSize = true;
-
-        //--
-        this.autoColorPicker = null;
     };
 
     Device.prototype.init = function () {
@@ -429,13 +426,6 @@ var paletta = paletta || {};
         return this.context;
     };
 
-    Device.prototype.getImageColor = function (x, y) {
-        //--
-        var index = x + y * this.canvasWidth;
-        var color = utils.rgba2bgra(this.autoColorPicker[index]);
-        return color;
-    };
-
     Device.prototype.getPixelColor = function (x, y) {
         //--
         var imageData = this.context.getImageData(x, y, 1, 1);
@@ -508,15 +498,7 @@ var paletta = paletta || {};
 
     Device.prototype.getBrushSize = function (paintTool) {
         //--
-        switch (paintTool) {
-        default:
-        case PaintTool.BRUSH:
-            return this.brushWidth;
-        case PaintTool.PENCIL:
-            return this.pencilWidth;
-        case PaintTool.ERASER:
-            return this.eraserWidth;
-        }
+        return this.toolSizes[paintTool];
     };
 
     Device.prototype.setBrushSize = function (paintTool, size) {
@@ -525,6 +507,7 @@ var paletta = paletta || {};
         
         //--
         var scaled_size = Math.ceil(size * window.devicePixelRatio);
+        this.toolSizes[paintTool] = size;
         switch (paintTool) {
         case PaintTool.BRUSH:
             this.brushWidth = scaled_size;
@@ -564,38 +547,38 @@ var paletta = paletta || {};
         } else {
             if (__deltaX > __deltaY) {
                 //--
-                var s  = pBrushSize << 24;
+                var s  = pBrushSize * 0x10000;
                 var o  = pOpacity << 15;
                 var G  = 0x10000 / __deltaX;
-                var dS = Math.round(((brushSize - pBrushSize) << 24) * G);
+                var dS = Math.round((brushSize - pBrushSize) * 0x10000 * G);
                 var dO = Math.round(((opacity - pOpacity) << 15) * G);
                 var dy = Math.round((deltaY * 0x10000) / deltaX);
                 //--
                 if (deltaX > 0) {
                     for (var x = px, y = py; x < cx; x += 0x10000, y += dy, s += dS, o += dO) {
-                        this.__draw(x, y, (s + 0x800000) >> 24, (o + 0x4000) >> 15);
+                        this.__draw(x, y, (s + 0x8000) >> 16, (o + 0x4000) >> 15);
                     }
                 } else {
                     for (var x = px, y = py; x > cx; x -= 0x10000, y -= dy, s += dS, o += dO) {
-                        this.__draw(x, y, (s + 0x800000) >> 24, (o + 0x4000) >> 15);
+                        this.__draw(x, y, (s + 0x8000) >> 16, (o + 0x4000) >> 15);
                     }
                 }
             } else {
                 //--
-                var s  = pBrushSize << 24;
+                var s  = pBrushSize * 0x10000;
                 var o  = pOpacity << 15;
                 var G  = 0x10000 / __deltaY;
-                var dS = Math.round(((brushSize - pBrushSize) << 24) * G);
+                var dS = Math.round((brushSize - pBrushSize) * 0x10000 * G);
                 var dO = Math.round(((opacity - pOpacity) << 15) * G);
                 var dx = Math.round((deltaX * 0x10000) / deltaY);
                 //--
                 if (deltaY > 0) {
                     for (var y = py, x = px; y < cy; y += 0x10000, x += dx, s += dS, o += dO) {
-                        this.__draw(x, y, (s + 0x800000) >> 24, (o + 0x4000) >> 15);
+                        this.__draw(x, y, (s + 0x8000) >> 16, (o + 0x4000) >> 15);
                     }
                 } else {
                     for (var y = py, x = px; y > cy; y -= 0x10000, x -= dx, s += dS, o += dO) {
-                        this.__draw(x, y, (s + 0x800000) >> 24, (o + 0x4000) >> 15);
+                        this.__draw(x, y, (s + 0x8000) >> 16, (o + 0x4000) >> 15);
                     }
                 }
             }
@@ -610,22 +593,20 @@ var paletta = paletta || {};
         }
 
         //--
+        // same footprint as the dab rasterizers: [floor(c - w/2), floor(c - w/2) + w)
         var brushWidth  = Math.max(brushSize, pBrushSize)+1;
-        var brushWidthH = brushWidth >> 1;
-        var x0 = Math.max((px >> 16) - brushWidthH, 0);
-        var y0 = Math.max((py >> 16) - brushWidthH, 0);
-        var x1 = Math.min((cx >> 16) - brushWidthH + brushWidth, this.canvasWidth);
-        var y1 = Math.min((cy >> 16) - brushWidthH + brushWidth, this.canvasHeight);
+        var brushWidthH = brushWidth << (16 - 1);
+        var x0 = Math.max((px - brushWidthH) >> 16, 0);
+        var y0 = Math.max((py - brushWidthH) >> 16, 0);
+        var x1 = Math.min(((cx - brushWidthH) >> 16) + brushWidth, this.canvasWidth);
+        var y1 = Math.min(((cy - brushWidthH) >> 16) + brushWidth, this.canvasHeight);
+        if (x1 <= x0 || y1 <= y0) {
+            return; // entirely outside the canvas
+        }
         this.present(x0, y0, x1, y1);
 
         //--
-        var _x0 = x0 >> 5;
-        var _y0 = y0 >> 5;
-        if (_x0 != this.dirtyRectsPos.x || _y0 != this.dirtyRectsPos.y) {
-            this.dirtyRectsPos.x = _x0;
-            this.dirtyRectsPos.y = _y0;
-            this.dirtyRects.add(_x0, _y0, (x1 + 31) >> 5, (y1 + 31) >> 5);
-        }
+        this.dirtyRects.add(x0 >> 5, y0 >> 5, (x1 + 31) >> 5, (y1 + 31) >> 5);
    };
 
    Device.prototype.drawPoint = function (x, y, brushSize, opacity) {
@@ -634,13 +615,16 @@ var paletta = paletta || {};
 
         //--
         var brushWidth  = brushSize+1;
-        var brushWidthH = brushWidth >> 1;
-        var x0 = (x >> 16) - brushWidthH;
-        var y0 = (y >> 16) - brushWidthH;
+        var brushWidthH = brushWidth << (16 - 1);
+        var x0 = (x - brushWidthH) >> 16;
+        var y0 = (y - brushWidthH) >> 16;
         var x1 = Math.min(x0 + brushWidth, this.canvasWidth);
         var y1 = Math.min(y0 + brushWidth, this.canvasHeight);
         x0 = Math.max(x0, 0);
         y0 = Math.max(y0, 0);
+        if (x1 <= x0 || y1 <= y0) {
+            return; // entirely outside the canvas
+        }
         this.present(x0, y0, x1, y1);
 
         //--
@@ -1226,6 +1210,12 @@ var paletta = paletta || {};
                 backBuffer = displayBuffer;
             }
         }
+        if (backBuffer !== displayBuffer) {
+            for (var y = y0; y < y1; ++y) {
+                var row = y * canvasWidth;
+                displayBuffer.set(backBuffer.subarray(row + x0, row + x1), row + x0);
+            }
+        }
 
         //--
         this.context.putImageData(this.displayImage, 0, 0, x0, y0, x1 - x0, y1 - y0);
@@ -1234,12 +1224,6 @@ var paletta = paletta || {};
     Device.prototype.beginStroke = function (pageX, pageY, pressure) {
         //--
         app.trace('{"id":"beginStroke","pageX":' + pageX + ',"pageY":' + pageY + ',"pressure":'+ pressure + '}');
-
-        //--
-        if (this.autoColorPicker) {
-            var color = this.getImageColor(pageX, pageY);
-            app.colorPicker.setColor(color);
-        }
 
         //--
         var coords = this.toCanvasCoords(pageX, pageY);
@@ -1289,13 +1273,16 @@ var paletta = paletta || {};
         }
     };
 
-    Device.prototype.drawImage = function (url) {
+    Device.prototype.drawImage = function (url, onDone) {
         //--
-        app.trace('{"id":"drawImage","url":' + url + '}');
+        app.trace('{"id":"drawImage","url":"' + url + '"}');
         //--
         var that = this;
 
         var img = new Image();
+        img.onerror = function () {
+            if (onDone) onDone(false);
+        };
         img.onload = function () {
             //--
             var dstWidth  = that.canvasWidth;
@@ -1317,10 +1304,12 @@ var paletta = paletta || {};
             canvas.height = height;
             context.drawImage(img, 0, 0, width, height);
             var srcImgData = context.getImageData(0, 0, width, height);
+            if (onDone) onDone(true);
 
             //--
+            // ImageData is straight alpha; layer buffers are premultiplied
             var srcPixels = srcImgData.data;
-            var colorBuffer = that.colorBuffer;
+            var colorBuffer = new Uint32Array(dstWidth * dstHeight);
             for (var y = 0; y < height; ++y) {
                 //--
                 var srcRow = y * width;
@@ -1328,22 +1317,25 @@ var paletta = paletta || {};
                 //--
                 for (var x = 0; x < width; ++x) {
                     //--
-                    var dstIndex = x + dstRow;
                     var srcIndex = (x + srcRow) * 4;
                     var colorR = srcPixels[srcIndex + 0];
                     var colorG = srcPixels[srcIndex + 1];
                     var colorB = srcPixels[srcIndex + 2];
                     var colorA = srcPixels[srcIndex + 3];
-                    var color = (colorA << 24) | (colorB << 16) | (colorG << 8) | colorR;
-                    //--
-                    colorBuffer[dstIndex] = color;
+                    if (colorA != 255) {
+                        colorR = (colorR * colorA * 257 + 0x8080) >>> 16;
+                        colorG = (colorG * colorA * 257 + 0x8080) >>> 16;
+                        colorB = (colorB * colorA * 257 + 0x8080) >>> 16;
+                    }
+                    colorBuffer[x + dstRow] = (colorA << 24) | (colorB << 16) | (colorG << 8) | colorR;
                 }
             }
 
             //--
-            that.present(x0, y0, x0 + width, x0 + height);
-            app.dirtyRects.add(x0 >> 5, y0 >> 5, (x0 + width + 31) >> 5, (y0 + height + 31) >> 5);
-            that.dirtyCanvas();
+            // a new layer: never overwrites (or bypasses the lock of) existing work; undo removes it
+            that.layerPanel.newLayer(0x10000, paletta.BlendMode.NORMAL, true, false, colorBuffer, true);
+            that.present(0, 0, dstWidth, dstHeight);
+            that.isCanvasDirty = true;
         };
 
         img.src = url;
@@ -1351,13 +1343,13 @@ var paletta = paletta || {};
 
     Device.prototype.dirtyCanvas = function () {
         //--
-        var dirtyRects = this.dirtyRects.clear();
-        do {
-            //--
+        var dirtyRectsList = this.dirtyRects.clear();
+        for (var dirtyRects = dirtyRectsList; dirtyRects; dirtyRects = dirtyRects.next) {
             this.clearStencil(dirtyRects.buffer, dirtyRects.size);
-            this.history.addLayerDraw(dirtyRects.buffer, dirtyRects.size);
-            dirtyRects = dirtyRects.next;
-        } while (dirtyRects);
+        }
+        if (dirtyRectsList) {
+            this.history.addLayerDraw(dirtyRectsList);
+        }
 
         //--
         var layer = this.layers[this.activeLayerIndex];
@@ -1365,10 +1357,6 @@ var paletta = paletta || {};
         if (this.layerPanel.visible) {
             this.layerPanel.updatePreviews();
         }
-
-        //--
-        this.dirtyRectsPos.x = -1;
-        this.dirtyRectsPos.y = -1;
 
         //--
         this.isCanvasDirty = true;
@@ -1395,7 +1383,7 @@ var paletta = paletta || {};
             var y1 = Math.min((rect >>> 24) << 5, canvasHeight);
             //--
             for (var y = y0; y < y1; ++y) {
-                for (var i = x0 + y * stencilPitch, i1 = i + x1; i < i1; ++i) {
+                for (var i = x0 + y * stencilPitch, i1 = i + (x1 - x0); i < i1; ++i) {
                     stencilBuffer[i] = 0x0;
                 }
             }
@@ -1439,6 +1427,7 @@ var paletta = paletta || {};
             //--
             if (this.handTool.enabled) {
                 this.handTool.bind(this);
+                this.handTool.onTouch(event);
                 return;
             }
             //--

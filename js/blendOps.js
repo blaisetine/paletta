@@ -73,13 +73,13 @@ var paletta = paletta || {};
                 merge:"\
                     var mul_sA_O     = (srcColorA * opacity * 257 + 257) >>> 16;\n\
                     var inv_mul_sA_O = 0x10000 - mul_sA_O;\n\
-                    var outColorR = ((opacity * srcColorR + inv_mul_sA_O * dstColorR) * 257 + 257) >>> 16;\n\
-                    var outColorG = ((opacity * srcColorG + inv_mul_sA_O * dstColorG) * 257 + 257) >>> 16;\n\
-                    var outColorB = ((opacity * srcColorB + inv_mul_sA_O * dstColorB) * 257 + 257) >>> 16;\n\
+                    var outColorR = ((opacity * srcColorR + inv_mul_sA_O * dstColorR) + 0x8000) >> 16;\n\
+                    var outColorG = ((opacity * srcColorG + inv_mul_sA_O * dstColorG) + 0x8000) >> 16;\n\
+                    var outColorB = ((opacity * srcColorB + inv_mul_sA_O * dstColorB) + 0x8000) >> 16;\n\
                     var outColorA = dstColorA + ((mul_sA_O * (255 - dstColorA) + 0x8000) >>> 16);\n\
-                    outColorR = (outColorR * outColorA + 0x8000) >> 16;\n\
-                    outColorG = (outColorG * outColorA + 0x8000) >> 16;\n\
-                    outColorB = (outColorB * outColorA + 0x8000) >> 16;\n",
+                    if (outColorR > outColorA) outColorR = outColorA;\n\
+                    if (outColorG > outColorA) outColorG = outColorA;\n\
+                    if (outColorB > outColorA) outColorB = outColorA;\n",
             },
             {   // MULTIPLY: B = sC * dC;
                 // blend: C = D + D * (S - sA) * O;
@@ -89,21 +89,21 @@ var paletta = paletta || {};
                 blend_init: "\
                     var O_div_255 = (opacity * 257 + 257) >>> 16;\n",
                 blend:"\
-                    var outColorR = dstColorR + ((dstColorR * (srcColorR - srcColorA) * O_div_255 + 0x8000) >>> 16);\n\
-                    var outColorG = dstColorG + ((dstColorG * (srcColorG - srcColorA) * O_div_255 + 0x8000) >>> 16);\n\
-                    var outColorB = dstColorB + ((dstColorB * (srcColorB - srcColorA) * O_div_255 + 0x8000) >>> 16);\n\
+                    var outColorR = dstColorR + ((dstColorR * (srcColorR - srcColorA) * O_div_255 + 0x8000) >> 16);\n\
+                    var outColorG = dstColorG + ((dstColorG * (srcColorG - srcColorA) * O_div_255 + 0x8000) >> 16);\n\
+                    var outColorB = dstColorB + ((dstColorB * (srcColorB - srcColorA) * O_div_255 + 0x8000) >> 16);\n\
                     var outColorA = 255;\n",
                 merge_init: "\
                     var O_div_255 = (opacity * 257 + 257) >>> 16;\n",
                 merge:"\
                     var mul_inv_dA_O = ((255 - dstColorA) * opacity * 257 + 257) >>> 16;\n\
-                    var outColorR = ((srcColorR * mul_inv_dA_O + dstColorR * (0x10000 + (srcColorR - srcColorA) * O_div_255)) * 257 + 257) >>> 16;\n\
-                    var outColorG = ((srcColorG * mul_inv_dA_O + dstColorG * (0x10000 + (srcColorG - srcColorA) * O_div_255)) * 257 + 257) >>> 16;\n\
-                    var outColorB = ((srcColorB * mul_inv_dA_O + dstColorB * (0x10000 + (srcColorB - srcColorA) * O_div_255)) * 257 + 257) >>> 16;\n\
+                    var outColorR = ((srcColorR * mul_inv_dA_O + dstColorR * (0x10000 + (srcColorR - srcColorA) * O_div_255)) + 0x8000) >> 16;\n\
+                    var outColorG = ((srcColorG * mul_inv_dA_O + dstColorG * (0x10000 + (srcColorG - srcColorA) * O_div_255)) + 0x8000) >> 16;\n\
+                    var outColorB = ((srcColorB * mul_inv_dA_O + dstColorB * (0x10000 + (srcColorB - srcColorA) * O_div_255)) + 0x8000) >> 16;\n\
                     var outColorA = dstColorA + ((srcColorA * mul_inv_dA_O + 0x8000) >>> 16);\n\
-                    outColorR = (outColorR * outColorA + 0x8000) >> 16;\n\
-                    outColorG = (outColorG * outColorA + 0x8000) >> 16;\n\
-                    outColorB = (outColorB * outColorA + 0x8000) >> 16;\n",
+                    if (outColorR > outColorA) outColorR = outColorA;\n\
+                    if (outColorG > outColorA) outColorG = outColorA;\n\
+                    if (outColorB > outColorA) outColorB = outColorA;\n",
             },
             {   // SCREEN: B = sC + dC - sC * dC;
                 // blend: C = D + S * O * (1 - D);
@@ -120,13 +120,13 @@ var paletta = paletta || {};
                 merge_init: "\
                     var O_div_255 = (opacity * 257 + 257) >>> 16;\n",
                 merge:"\
-                    var outColorR = (((dstColorR << 16) + (srcColorR * (255 - dstColorR) * O_div_255)) * 257 + 257) >>> 16;\n\
-                    var outColorG = (((dstColorG << 16) + (srcColorG * (255 - dstColorG) * O_div_255)) * 257 + 257) >>> 16;\n\
-                    var outColorB = (((dstColorB << 16) + (srcColorB * (255 - dstColorB) * O_div_255)) * 257 + 257) >>> 16;\n\
+                    var outColorR = (((dstColorR << 16) + (srcColorR * (255 - dstColorR) * O_div_255)) + 0x8000) >> 16;\n\
+                    var outColorG = (((dstColorG << 16) + (srcColorG * (255 - dstColorG) * O_div_255)) + 0x8000) >> 16;\n\
+                    var outColorB = (((dstColorB << 16) + (srcColorB * (255 - dstColorB) * O_div_255)) + 0x8000) >> 16;\n\
                     var outColorA = dstColorA + ((srcColorA * (255 - dstColorA) * O_div_255 + 0x8000) >>> 16);\n\
-                    outColorR = (outColorR * outColorA + 0x8000) >> 16;\n\
-                    outColorG = (outColorG * outColorA + 0x8000) >> 16;\n\
-                    outColorB = (outColorB * outColorA + 0x8000) >> 16;\n",
+                    if (outColorR > outColorA) outColorR = outColorA;\n\
+                    if (outColorG > outColorA) outColorG = outColorA;\n\
+                    if (outColorB > outColorA) outColorB = outColorA;\n",
             },
             {   // OVERLAY: B = (dC < 0.5) ? (2 * sC * dC) : (1 - 2 * (1 - sC) * (1 - dC));
                 // blend: C = (1 - sA * O) * D + sA * O * B;
@@ -135,14 +135,14 @@ var paletta = paletta || {};
                 //        A = dA + sA * O * (1 - dA);
                 blend_init: "",
                 blend: "\
-                    var div_255_sA = 255 / srcColorA;\n\
-                    var div_255_dA = 255 / dstColorA;\n\
-                    var _srcColorR = Math.round(srcColorR * div_255_sA);\n\
-                    var _srcColorG = Math.round(srcColorG * div_255_sA);\n\
-                    var _srcColorB = Math.round(srcColorB * div_255_sA);\n\
-                    var _dstColorR = Math.round(dstColorR * div_255_dA);\n\
-                    var _dstColorG = Math.round(dstColorG * div_255_dA);\n\
-                    var _dstColorB = Math.round(dstColorB * div_255_dA);\n\
+                    var div_255_sA = srcColorA ? 255 / srcColorA : 0;\n\
+                    var div_255_dA = dstColorA ? 255 / dstColorA : 0;\n\
+                    var _srcColorR = Math.min(255, Math.round(srcColorR * div_255_sA));\n\
+                    var _srcColorG = Math.min(255, Math.round(srcColorG * div_255_sA));\n\
+                    var _srcColorB = Math.min(255, Math.round(srcColorB * div_255_sA));\n\
+                    var _dstColorR = Math.min(255, Math.round(dstColorR * div_255_dA));\n\
+                    var _dstColorG = Math.min(255, Math.round(dstColorG * div_255_dA));\n\
+                    var _dstColorB = Math.min(255, Math.round(dstColorB * div_255_dA));\n\
                     var blendR = (((_dstColorR < 128) ? (2 * _srcColorR * _dstColorR) : (65025 - 2 * (255 - _srcColorR) * (255 - _dstColorR))) * 257 + 257) >>> 16;\n\
                     var blendG = (((_dstColorG < 128) ? (2 * _srcColorG * _dstColorG) : (65025 - 2 * (255 - _srcColorG) * (255 - _dstColorG))) * 257 + 257) >>> 16;\n\
                     var blendB = (((_dstColorB < 128) ? (2 * _srcColorB * _dstColorB) : (65025 - 2 * (255 - _srcColorB) * (255 - _dstColorB))) * 257 + 257) >>> 16;\n\
@@ -154,14 +154,14 @@ var paletta = paletta || {};
                     var outColorA = 255;\n",
                 merge_init: "",
                 merge: "\
-                    var div_255_sA = 255 / srcColorA;\n\
-                    var div_255_dA = 255 / dstColorA;\n\
-                    var _srcColorR = Math.round(srcColorR * div_255_sA);\n\
-                    var _srcColorG = Math.round(srcColorG * div_255_sA);\n\
-                    var _srcColorB = Math.round(srcColorB * div_255_sA);\n\
-                    var _dstColorR = Math.round(dstColorR * div_255_dA);\n\
-                    var _dstColorG = Math.round(dstColorG * div_255_dA);\n\
-                    var _dstColorB = Math.round(dstColorB * div_255_dA);\n\
+                    var div_255_sA = srcColorA ? 255 / srcColorA : 0;\n\
+                    var div_255_dA = dstColorA ? 255 / dstColorA : 0;\n\
+                    var _srcColorR = Math.min(255, Math.round(srcColorR * div_255_sA));\n\
+                    var _srcColorG = Math.min(255, Math.round(srcColorG * div_255_sA));\n\
+                    var _srcColorB = Math.min(255, Math.round(srcColorB * div_255_sA));\n\
+                    var _dstColorR = Math.min(255, Math.round(dstColorR * div_255_dA));\n\
+                    var _dstColorG = Math.min(255, Math.round(dstColorG * div_255_dA));\n\
+                    var _dstColorB = Math.min(255, Math.round(dstColorB * div_255_dA));\n\
                     var blendR = (((_dstColorR < 128) ? (2 * _srcColorR * _dstColorR) : (65025 - 2 * (255 - _srcColorR) * (255 - _dstColorR))) * 257 + 257) >>> 16;\n\
                     var blendG = (((_dstColorG < 128) ? (2 * _srcColorG * _dstColorG) : (65025 - 2 * (255 - _srcColorG) * (255 - _dstColorG))) * 257 + 257) >>> 16;\n\
                     var blendB = (((_dstColorB < 128) ? (2 * _srcColorB * _dstColorB) : (65025 - 2 * (255 - _srcColorB) * (255 - _dstColorB))) * 257 + 257) >>> 16;\n\
@@ -169,13 +169,13 @@ var paletta = paletta || {};
                     var mul_sA_O = (srcColorA * opacity * 257 + 257) >>> 16;\n\
                     var inv_mul_sA_O = 0x10000 - mul_sA_O;\n\
                     var mul_sA_O_dA = (mul_sA_O * dstColorA * 257 + 257) >>> 16;\n\
-                    var outColorR = ((mul_inv_dA_O * srcColorR + inv_mul_sA_O * dstColorR + mul_sA_O_dA * blendR) * 257 + 257) >>> 16;\n\
-                    var outColorG = ((mul_inv_dA_O * srcColorG + inv_mul_sA_O * dstColorG + mul_sA_O_dA * blendG) * 257 + 257) >>> 16;\n\
-                    var outColorB = ((mul_inv_dA_O * srcColorB + inv_mul_sA_O * dstColorB + mul_sA_O_dA * blendB) * 257 + 257) >>> 16;\n\
+                    var outColorR = ((mul_inv_dA_O * srcColorR + inv_mul_sA_O * dstColorR + mul_sA_O_dA * blendR) + 0x8000) >> 16;\n\
+                    var outColorG = ((mul_inv_dA_O * srcColorG + inv_mul_sA_O * dstColorG + mul_sA_O_dA * blendG) + 0x8000) >> 16;\n\
+                    var outColorB = ((mul_inv_dA_O * srcColorB + inv_mul_sA_O * dstColorB + mul_sA_O_dA * blendB) + 0x8000) >> 16;\n\
                     var outColorA = dstColorA + ((mul_inv_dA_O * srcColorA + 0x8000) >>> 16);\n\
-                    outColorR = (outColorR * outColorA + 0x8000) >> 16;\n\
-                    outColorG = (outColorG * outColorA + 0x8000) >> 16;\n\
-                    outColorB = (outColorB * outColorA + 0x8000) >> 16;\n",
+                    if (outColorR > outColorA) outColorR = outColorA;\n\
+                    if (outColorG > outColorA) outColorG = outColorA;\n\
+                    if (outColorB > outColorA) outColorB = outColorA;\n",
             },
             {   // DARKEN: B = min(sC, dC);
                 // blend: C = (1 - sA * O) * D + O * min(S * 255, D * sA);
@@ -201,13 +201,13 @@ var paletta = paletta || {};
                     var blendB = Math.min(srcColorB * dstColorA, dstColorB * srcColorA);\n\
                     var mul_inv_dA_O = ((255 - dstColorA) * opacity * 257 + 257) >>> 16;\n\
                     var inv_mul_sA_O = 0x10000 - ((srcColorA * opacity * 257 + 257) >>> 16);\n\
-                    var outColorR = ((mul_inv_dA_O * srcColorR + inv_mul_sA_O * dstColorR + O_div_255 * blendR) * 257 + 257) >>> 16;\n\
-                    var outColorG = ((mul_inv_dA_O * srcColorG + inv_mul_sA_O * dstColorG + O_div_255 * blendG) * 257 + 257) >>> 16\n\
-                    var outColorB = ((mul_inv_dA_O * srcColorB + inv_mul_sA_O * dstColorB + O_div_255 * blendB) * 257 + 257) >>> 16;\n\
+                    var outColorR = ((mul_inv_dA_O * srcColorR + inv_mul_sA_O * dstColorR + O_div_255 * blendR) + 0x8000) >> 16;\n\
+                    var outColorG = ((mul_inv_dA_O * srcColorG + inv_mul_sA_O * dstColorG + O_div_255 * blendG) + 0x8000) >> 16;\n\
+                    var outColorB = ((mul_inv_dA_O * srcColorB + inv_mul_sA_O * dstColorB + O_div_255 * blendB) + 0x8000) >> 16;\n\
                     var outColorA = dstColorA + ((mul_inv_dA_O * srcColorA + 0x8000) >>> 16);\n\
-                    outColorR = (outColorR * outColorA + 0x8000) >> 16;\n\
-                    outColorG = (outColorG * outColorA + 0x8000) >> 16;\n\
-                    outColorB = (outColorB * outColorA + 0x8000) >> 16;\n",
+                    if (outColorR > outColorA) outColorR = outColorA;\n\
+                    if (outColorG > outColorA) outColorG = outColorA;\n\
+                    if (outColorB > outColorA) outColorB = outColorA;\n",
             },
             {   // LIGHTEN: B = max(sC, dC);
                 // blend: C = (1 - sA * O) * D + O * max(S * 255, D * sA);
@@ -233,13 +233,13 @@ var paletta = paletta || {};
                     var blendB = Math.max(srcColorB * dstColorA, dstColorB * srcColorA);\n\
                     var mul_inv_dA_O = ((255 - dstColorA) * opacity * 257 + 257) >>> 16;\n\
                     var inv_mul_sA_O = 0x10000 - ((srcColorA * opacity * 257 + 257) >>> 16);\n\
-                    var outColorR = ((mul_inv_dA_O * srcColorR + inv_mul_sA_O * dstColorR + O_div_255 * blendR) * 257 + 257) >>> 16;\n\
-                    var outColorG = ((mul_inv_dA_O * srcColorG + inv_mul_sA_O * dstColorG + O_div_255 * blendG) * 257 + 257) >>> 16\n\
-                    var outColorB = ((mul_inv_dA_O * srcColorB + inv_mul_sA_O * dstColorB + O_div_255 * blendB) * 257 + 257) >>> 16;\n\
+                    var outColorR = ((mul_inv_dA_O * srcColorR + inv_mul_sA_O * dstColorR + O_div_255 * blendR) + 0x8000) >> 16;\n\
+                    var outColorG = ((mul_inv_dA_O * srcColorG + inv_mul_sA_O * dstColorG + O_div_255 * blendG) + 0x8000) >> 16;\n\
+                    var outColorB = ((mul_inv_dA_O * srcColorB + inv_mul_sA_O * dstColorB + O_div_255 * blendB) + 0x8000) >> 16;\n\
                     var outColorA = dstColorA + ((mul_inv_dA_O * srcColorA + 0x8000) >>> 16);\n\
-                    outColorR = (outColorR * outColorA + 0x8000) >> 16;\n\
-                    outColorG = (outColorG * outColorA + 0x8000) >> 16;\n\
-                    outColorB = (outColorB * outColorA + 0x8000) >> 16;\n",
+                    if (outColorR > outColorA) outColorR = outColorA;\n\
+                    if (outColorG > outColorA) outColorG = outColorA;\n\
+                    if (outColorB > outColorA) outColorB = outColorA;\n",
             },
             {   // COLORDODGE: B = (sC == 1) ? 1 : min(1, dC / (1 - sC));
                 // blend: C = (1 - sA * O) * D + sA * O * B;
@@ -248,17 +248,17 @@ var paletta = paletta || {};
                 //        A = dA + sA * O * (1 - dA);
                 blend_init: "",
                 blend: "\
-                    var div_255_sA = 255 / srcColorA;\n\
-                    var div_255_dA = 255 / dstColorA;\n\
-                    var _srcColorR = Math.round(srcColorR * div_255_sA);\n\
-                    var _srcColorG = Math.round(srcColorG * div_255_sA);\n\
-                    var _srcColorB = Math.round(srcColorB * div_255_sA);\n\
-                    var _dstColorR = Math.round(dstColorR * div_255_dA);\n\
-                    var _dstColorG = Math.round(dstColorG * div_255_dA);\n\
-                    var _dstColorB = Math.round(dstColorB * div_255_dA);\n\
-                    var blendR = (_srcColorR == 255) ? 255 : Math.min(255, Math.round((_dstColorR * 255) / (255 - _srcColorR)));\n\
-                    var blendG = (_srcColorG == 255) ? 255 : Math.min(255, Math.round((_dstColorG * 255) / (255 - _srcColorG)));\n\
-                    var blendB = (_srcColorB == 255) ? 255 : Math.min(255, Math.round((_dstColorB * 255) / (255 - _srcColorB)));\n\
+                    var div_255_sA = srcColorA ? 255 / srcColorA : 0;\n\
+                    var div_255_dA = dstColorA ? 255 / dstColorA : 0;\n\
+                    var _srcColorR = Math.min(255, srcColorR * div_255_sA);\n\
+                    var _srcColorG = Math.min(255, srcColorG * div_255_sA);\n\
+                    var _srcColorB = Math.min(255, srcColorB * div_255_sA);\n\
+                    var _dstColorR = Math.min(255, dstColorR * div_255_dA);\n\
+                    var _dstColorG = Math.min(255, dstColorG * div_255_dA);\n\
+                    var _dstColorB = Math.min(255, dstColorB * div_255_dA);\n\
+                    var blendR = (_dstColorR <= 0) ? 0 : (_srcColorR >= 255) ? 255 : Math.min(255, Math.round((_dstColorR * 255) / (255 - _srcColorR)));\n\
+                    var blendG = (_dstColorG <= 0) ? 0 : (_srcColorG >= 255) ? 255 : Math.min(255, Math.round((_dstColorG * 255) / (255 - _srcColorG)));\n\
+                    var blendB = (_dstColorB <= 0) ? 0 : (_srcColorB >= 255) ? 255 : Math.min(255, Math.round((_dstColorB * 255) / (255 - _srcColorB)));\n\
                     var mul_sA_O = (srcColorA * opacity * 257 + 257) >>> 16;\n\
                     var inv_mul_sA_O = 0x10000 - mul_sA_O;\n\
                     var outColorR = (inv_mul_sA_O * dstColorR + mul_sA_O * blendR + 0x8000) >>> 16;\n\
@@ -267,28 +267,28 @@ var paletta = paletta || {};
                     var outColorA = 255;\n",
                 merge_init: "",
                 merge: "\
-                    var div_255_sA = 255 / srcColorA;\n\
-                    var div_255_dA = 255 / dstColorA;\n\
-                    var _srcColorR = Math.round(srcColorR * div_255_sA);\n\
-                    var _srcColorG = Math.round(srcColorG * div_255_sA);\n\
-                    var _srcColorB = Math.round(srcColorB * div_255_sA);\n\
-                    var _dstColorR = Math.round(dstColorR * div_255_dA);\n\
-                    var _dstColorG = Math.round(dstColorG * div_255_dA);\n\
-                    var _dstColorB = Math.round(dstColorB * div_255_dA);\n\
-                    var blendR = (_srcColorR == 255) ? 255 : Math.min(255, Math.round((_dstColorR * 255) / (255 - _srcColorR)));\n\
-                    var blendG = (_srcColorG == 255) ? 255 : Math.min(255, Math.round((_dstColorG * 255) / (255 - _srcColorG)));\n\
-                    var blendB = (_srcColorB == 255) ? 255 : Math.min(255, Math.round((_dstColorB * 255) / (255 - _srcColorB)));\n\
+                    var div_255_sA = srcColorA ? 255 / srcColorA : 0;\n\
+                    var div_255_dA = dstColorA ? 255 / dstColorA : 0;\n\
+                    var _srcColorR = Math.min(255, srcColorR * div_255_sA);\n\
+                    var _srcColorG = Math.min(255, srcColorG * div_255_sA);\n\
+                    var _srcColorB = Math.min(255, srcColorB * div_255_sA);\n\
+                    var _dstColorR = Math.min(255, dstColorR * div_255_dA);\n\
+                    var _dstColorG = Math.min(255, dstColorG * div_255_dA);\n\
+                    var _dstColorB = Math.min(255, dstColorB * div_255_dA);\n\
+                    var blendR = (_dstColorR <= 0) ? 0 : (_srcColorR >= 255) ? 255 : Math.min(255, Math.round((_dstColorR * 255) / (255 - _srcColorR)));\n\
+                    var blendG = (_dstColorG <= 0) ? 0 : (_srcColorG >= 255) ? 255 : Math.min(255, Math.round((_dstColorG * 255) / (255 - _srcColorG)));\n\
+                    var blendB = (_dstColorB <= 0) ? 0 : (_srcColorB >= 255) ? 255 : Math.min(255, Math.round((_dstColorB * 255) / (255 - _srcColorB)));\n\
                     var mul_inv_dA_O = ((255 - dstColorA) * opacity * 257 + 257) >>> 16;\n\
                     var mul_sA_O = (srcColorA * opacity * 257 + 257) >>> 16;\n\
                     var inv_mul_sA_O = 0x10000 - mul_sA_O;\n\
                     var mul_sA_O_dA = (mul_sA_O * dstColorA * 257 + 257) >>> 16;\n\
-                    var outColorR = ((mul_inv_dA_O * srcColorR + inv_mul_sA_O * dstColorR + mul_sA_O_dA * blendR) * 257 + 257) >>> 16;\n\
-                    var outColorG = ((mul_inv_dA_O * srcColorG + inv_mul_sA_O * dstColorG + mul_sA_O_dA * blendG) * 257 + 257) >>> 16;\n\
-                    var outColorB = ((mul_inv_dA_O * srcColorB + inv_mul_sA_O * dstColorB + mul_sA_O_dA * blendB) * 257 + 257) >>> 16;\n\
+                    var outColorR = ((mul_inv_dA_O * srcColorR + inv_mul_sA_O * dstColorR + mul_sA_O_dA * blendR) + 0x8000) >> 16;\n\
+                    var outColorG = ((mul_inv_dA_O * srcColorG + inv_mul_sA_O * dstColorG + mul_sA_O_dA * blendG) + 0x8000) >> 16;\n\
+                    var outColorB = ((mul_inv_dA_O * srcColorB + inv_mul_sA_O * dstColorB + mul_sA_O_dA * blendB) + 0x8000) >> 16;\n\
                     var outColorA = dstColorA + ((mul_inv_dA_O * srcColorA + 0x8000) >>> 16);\n\
-                    outColorR = (outColorR * outColorA + 0x8000) >> 16;\n\
-                    outColorG = (outColorG * outColorA + 0x8000) >> 16;\n\
-                    outColorB = (outColorB * outColorA + 0x8000) >> 16;\n",
+                    if (outColorR > outColorA) outColorR = outColorA;\n\
+                    if (outColorG > outColorA) outColorG = outColorA;\n\
+                    if (outColorB > outColorA) outColorB = outColorA;\n",
             },
             {   // COLORBURN: B = (sC == 0) ? 0 : 1 - min(1, (1 - dC) / sC);
                 // blend: C = (1 - sA * O) * D + sA * O * B;
@@ -297,17 +297,17 @@ var paletta = paletta || {};
                 //        A = dA + sA * O * (1 - dA);
                 blend_init: "",
                 blend: "\
-                    var div_255_sA = 255 / srcColorA;\n\
-                    var div_255_dA = 255 / dstColorA;\n\
-                    var _srcColorR = Math.round(srcColorR * div_255_sA);\n\
-                    var _srcColorG = Math.round(srcColorG * div_255_sA);\n\
-                    var _srcColorB = Math.round(srcColorB * div_255_sA);\n\
-                    var _dstColorR = Math.round(dstColorR * div_255_dA);\n\
-                    var _dstColorG = Math.round(dstColorG * div_255_dA);\n\
-                    var _dstColorB = Math.round(dstColorB * div_255_dA);\n\
-                    var blendR = (_srcColorR == 0) ? 0 : 255 - Math.min(255, Math.round(((255 - _dstColorR) * 255) / _srcColorR));\n\
-                    var blendG = (_srcColorG == 0) ? 0 : 255 - Math.min(255, Math.round(((255 - _dstColorG) * 255) / _srcColorG));\n\
-                    var blendB = (_srcColorB == 0) ? 0 : 255 - Math.min(255, Math.round(((255 - _dstColorB) * 255) / _srcColorB));\n\
+                    var div_255_sA = srcColorA ? 255 / srcColorA : 0;\n\
+                    var div_255_dA = dstColorA ? 255 / dstColorA : 0;\n\
+                    var _srcColorR = Math.min(255, srcColorR * div_255_sA);\n\
+                    var _srcColorG = Math.min(255, srcColorG * div_255_sA);\n\
+                    var _srcColorB = Math.min(255, srcColorB * div_255_sA);\n\
+                    var _dstColorR = Math.min(255, dstColorR * div_255_dA);\n\
+                    var _dstColorG = Math.min(255, dstColorG * div_255_dA);\n\
+                    var _dstColorB = Math.min(255, dstColorB * div_255_dA);\n\
+                    var blendR = (_dstColorR >= 255) ? 255 : (_srcColorR <= 0) ? 0 : 255 - Math.min(255, Math.round(((255 - _dstColorR) * 255) / _srcColorR));\n\
+                    var blendG = (_dstColorG >= 255) ? 255 : (_srcColorG <= 0) ? 0 : 255 - Math.min(255, Math.round(((255 - _dstColorG) * 255) / _srcColorG));\n\
+                    var blendB = (_dstColorB >= 255) ? 255 : (_srcColorB <= 0) ? 0 : 255 - Math.min(255, Math.round(((255 - _dstColorB) * 255) / _srcColorB));\n\
                     var mul_sA_O = (srcColorA * opacity * 257 + 257) >>> 16;\n\
                     var inv_mul_sA_O = 0x10000 - mul_sA_O;\n\
                     var outColorR = (inv_mul_sA_O * dstColorR + mul_sA_O * blendR + 0x8000) >>> 16;\n\
@@ -316,28 +316,28 @@ var paletta = paletta || {};
                     var outColorA = 255;\n",
                 merge_init: "",
                 merge: "\
-                    var div_255_sA = 255 / srcColorA;\n\
-                    var div_255_dA = 255 / dstColorA;\n\
-                    var _srcColorR = Math.round(srcColorR * div_255_sA);\n\
-                    var _srcColorG = Math.round(srcColorG * div_255_sA);\n\
-                    var _srcColorB = Math.round(srcColorB * div_255_sA);\n\
-                    var _dstColorR = Math.round(dstColorR * div_255_dA);\n\
-                    var _dstColorG = Math.round(dstColorG * div_255_dA);\n\
-                    var _dstColorB = Math.round(dstColorB * div_255_dA);\n\
-                    var blendR = (_srcColorR == 0) ? 0 : 255 - Math.min(255, Math.round(((255 - _dstColorR) * 255) / _srcColorR));\n\
-                    var blendG = (_srcColorG == 0) ? 0 : 255 - Math.min(255, Math.round(((255 - _dstColorG) * 255) / _srcColorG));\n\
-                    var blendB = (_srcColorB == 0) ? 0 : 255 - Math.min(255, Math.round(((255 - _dstColorB) * 255) / _srcColorB));\n\
+                    var div_255_sA = srcColorA ? 255 / srcColorA : 0;\n\
+                    var div_255_dA = dstColorA ? 255 / dstColorA : 0;\n\
+                    var _srcColorR = Math.min(255, srcColorR * div_255_sA);\n\
+                    var _srcColorG = Math.min(255, srcColorG * div_255_sA);\n\
+                    var _srcColorB = Math.min(255, srcColorB * div_255_sA);\n\
+                    var _dstColorR = Math.min(255, dstColorR * div_255_dA);\n\
+                    var _dstColorG = Math.min(255, dstColorG * div_255_dA);\n\
+                    var _dstColorB = Math.min(255, dstColorB * div_255_dA);\n\
+                    var blendR = (_dstColorR >= 255) ? 255 : (_srcColorR <= 0) ? 0 : 255 - Math.min(255, Math.round(((255 - _dstColorR) * 255) / _srcColorR));\n\
+                    var blendG = (_dstColorG >= 255) ? 255 : (_srcColorG <= 0) ? 0 : 255 - Math.min(255, Math.round(((255 - _dstColorG) * 255) / _srcColorG));\n\
+                    var blendB = (_dstColorB >= 255) ? 255 : (_srcColorB <= 0) ? 0 : 255 - Math.min(255, Math.round(((255 - _dstColorB) * 255) / _srcColorB));\n\
                     var mul_inv_dA_O = ((255 - dstColorA) * opacity * 257 + 257) >>> 16;\n\
                     var mul_sA_O = (srcColorA * opacity * 257 + 257) >>> 16;\n\
                     var inv_mul_sA_O = 0x10000 - mul_sA_O;\n\
                     var mul_sA_O_dA = (mul_sA_O * dstColorA * 257 + 257) >>> 16;\n\
-                    var outColorR = ((mul_inv_dA_O * srcColorR + inv_mul_sA_O * dstColorR + mul_sA_O_dA * blendR) * 257 + 257) >>> 16;\n\
-                    var outColorG = ((mul_inv_dA_O * srcColorG + inv_mul_sA_O * dstColorG + mul_sA_O_dA * blendG) * 257 + 257) >>> 16;\n\
-                    var outColorB = ((mul_inv_dA_O * srcColorB + inv_mul_sA_O * dstColorB + mul_sA_O_dA * blendB) * 257 + 257) >>> 16;\n\
+                    var outColorR = ((mul_inv_dA_O * srcColorR + inv_mul_sA_O * dstColorR + mul_sA_O_dA * blendR) + 0x8000) >> 16;\n\
+                    var outColorG = ((mul_inv_dA_O * srcColorG + inv_mul_sA_O * dstColorG + mul_sA_O_dA * blendG) + 0x8000) >> 16;\n\
+                    var outColorB = ((mul_inv_dA_O * srcColorB + inv_mul_sA_O * dstColorB + mul_sA_O_dA * blendB) + 0x8000) >> 16;\n\
                     var outColorA = dstColorA + ((mul_inv_dA_O * srcColorA + 0x8000) >>> 16);\n\
-                    outColorR = (outColorR * outColorA + 0x8000) >> 16;\n\
-                    outColorG = (outColorG * outColorA + 0x8000) >> 16;\n\
-                    outColorB = (outColorB * outColorA + 0x8000) >> 16;\n",
+                    if (outColorR > outColorA) outColorR = outColorA;\n\
+                    if (outColorG > outColorA) outColorG = outColorA;\n\
+                    if (outColorB > outColorA) outColorB = outColorA;\n",
             },
             {   // HARDLIGHT: B = (sC < 0.5) ? (2 * sC * dC) : (1 - 2 * (1 - sC) * (1 - dC));
                 // blend: C = (1 - sA * O) * D + sA * O * B;
@@ -346,14 +346,14 @@ var paletta = paletta || {};
                 //        A = dA + sA * O * (1 - dA);
                 blend_init: "",
                 blend: "\
-                    var div_255_sA = 255 / srcColorA;\n\
-                    var div_255_dA = 255 / dstColorA;\n\
-                    var _srcColorR = Math.round(srcColorR * div_255_sA);\n\
-                    var _srcColorG = Math.round(srcColorG * div_255_sA);\n\
-                    var _srcColorB = Math.round(srcColorB * div_255_sA);\n\
-                    var _dstColorR = Math.round(dstColorR * div_255_dA);\n\
-                    var _dstColorG = Math.round(dstColorG * div_255_dA);\n\
-                    var _dstColorB = Math.round(dstColorB * div_255_dA);\n\
+                    var div_255_sA = srcColorA ? 255 / srcColorA : 0;\n\
+                    var div_255_dA = dstColorA ? 255 / dstColorA : 0;\n\
+                    var _srcColorR = Math.min(255, Math.round(srcColorR * div_255_sA));\n\
+                    var _srcColorG = Math.min(255, Math.round(srcColorG * div_255_sA));\n\
+                    var _srcColorB = Math.min(255, Math.round(srcColorB * div_255_sA));\n\
+                    var _dstColorR = Math.min(255, Math.round(dstColorR * div_255_dA));\n\
+                    var _dstColorG = Math.min(255, Math.round(dstColorG * div_255_dA));\n\
+                    var _dstColorB = Math.min(255, Math.round(dstColorB * div_255_dA));\n\
                     var blendR = (((_srcColorR < 128) ? (2 * _srcColorR * _dstColorR) : (65025 - 2 * (255 - _srcColorR) * (255 - _dstColorR))) * 257 + 257) >>> 16;\n\
                     var blendG = (((_srcColorG < 128) ? (2 * _srcColorG * _dstColorG) : (65025 - 2 * (255 - _srcColorG) * (255 - _dstColorG))) * 257 + 257) >>> 16;\n\
                     var blendB = (((_srcColorB < 128) ? (2 * _srcColorB * _dstColorB) : (65025 - 2 * (255 - _srcColorB) * (255 - _dstColorB))) * 257 + 257) >>> 16;\n\
@@ -365,14 +365,14 @@ var paletta = paletta || {};
                     var outColorA = 255;\n",
                 merge_init: "",
                 merge: "\
-                    var div_255_sA = 255 / srcColorA;\n\
-                    var div_255_dA = 255 / dstColorA;\n\
-                    var _srcColorR = Math.round(srcColorR * div_255_sA);\n\
-                    var _srcColorG = Math.round(srcColorG * div_255_sA);\n\
-                    var _srcColorB = Math.round(srcColorB * div_255_sA);\n\
-                    var _dstColorR = Math.round(dstColorR * div_255_dA);\n\
-                    var _dstColorG = Math.round(dstColorG * div_255_dA);\n\
-                    var _dstColorB = Math.round(dstColorB * div_255_dA);\n\
+                    var div_255_sA = srcColorA ? 255 / srcColorA : 0;\n\
+                    var div_255_dA = dstColorA ? 255 / dstColorA : 0;\n\
+                    var _srcColorR = Math.min(255, Math.round(srcColorR * div_255_sA));\n\
+                    var _srcColorG = Math.min(255, Math.round(srcColorG * div_255_sA));\n\
+                    var _srcColorB = Math.min(255, Math.round(srcColorB * div_255_sA));\n\
+                    var _dstColorR = Math.min(255, Math.round(dstColorR * div_255_dA));\n\
+                    var _dstColorG = Math.min(255, Math.round(dstColorG * div_255_dA));\n\
+                    var _dstColorB = Math.min(255, Math.round(dstColorB * div_255_dA));\n\
                     var blendR = (((_srcColorR < 128) ? (2 * _srcColorR * _dstColorR) : (65025 - 2 * (255 - _srcColorR) * (255 - _dstColorR))) * 257 + 257) >>> 16;\n\
                     var blendG = (((_srcColorG < 128) ? (2 * _srcColorG * _dstColorG) : (65025 - 2 * (255 - _srcColorG) * (255 - _dstColorG))) * 257 + 257) >>> 16;\n\
                     var blendB = (((_srcColorB < 128) ? (2 * _srcColorB * _dstColorB) : (65025 - 2 * (255 - _srcColorB) * (255 - _dstColorB))) * 257 + 257) >>> 16;\n\
@@ -380,62 +380,74 @@ var paletta = paletta || {};
                     var mul_sA_O = (srcColorA * opacity * 257 + 257) >>> 16;\n\
                     var inv_mul_sA_O = 0x10000 - mul_sA_O;\n\
                     var mul_sA_O_dA = (mul_sA_O * dstColorA * 257 + 257) >>> 16;\n\
-                    var outColorR = ((mul_inv_dA_O * srcColorR + inv_mul_sA_O * dstColorR + mul_sA_O_dA * blendR) * 257 + 257) >>> 16;\n\
-                    var outColorG = ((mul_inv_dA_O * srcColorG + inv_mul_sA_O * dstColorG + mul_sA_O_dA * blendG) * 257 + 257) >>> 16;\n\
-                    var outColorB = ((mul_inv_dA_O * srcColorB + inv_mul_sA_O * dstColorB + mul_sA_O_dA * blendB) * 257 + 257) >>> 16;\n\
+                    var outColorR = ((mul_inv_dA_O * srcColorR + inv_mul_sA_O * dstColorR + mul_sA_O_dA * blendR) + 0x8000) >> 16;\n\
+                    var outColorG = ((mul_inv_dA_O * srcColorG + inv_mul_sA_O * dstColorG + mul_sA_O_dA * blendG) + 0x8000) >> 16;\n\
+                    var outColorB = ((mul_inv_dA_O * srcColorB + inv_mul_sA_O * dstColorB + mul_sA_O_dA * blendB) + 0x8000) >> 16;\n\
                     var outColorA = dstColorA + ((mul_inv_dA_O * srcColorA + 0x8000) >>> 16);\n\
-                    outColorR = (outColorR * outColorA + 0x8000) >> 16;\n\
-                    outColorG = (outColorG * outColorA + 0x8000) >> 16;\n\
-                    outColorB = (outColorB * outColorA + 0x8000) >> 16;\n",
+                    if (outColorR > outColorA) outColorR = outColorA;\n\
+                    if (outColorG > outColorA) outColorG = outColorA;\n\
+                    if (outColorB > outColorA) outColorB = outColorA;\n",
             },
             {   // SOFTLIGHT: B = (sC < 0.5) ? (dC - (1 - 2 * sC) * dC * (1 - dC)) : (dC + (2 * sC - 1) * (( (dC < 0.25) ? (((16 * dC - 12) * dC + 4) * dC) : sqrt(dC)) - dC));
                 // blend: C = (1 - sA * O) * D + sA * O * B;
                 //        A = 1;
                 // merge: C = (1 - dA) * O * S + (1 - sA * O) * D + sA * O * dA * B;
                 //        A = dA + sA * O * (1 - dA);
-                blend_init: "",
+                blend_init: "\
+                    function softLight(s, d) {\n\
+                        s /= 255; d /= 255;\n\
+                        var b = (s <= 0.5) ? d - (1 - 2 * s) * d * (1 - d)\n\
+                              : d + (2 * s - 1) * (((d <= 0.25) ? ((16 * d - 12) * d + 4) * d : Math.sqrt(d)) - d);\n\
+                        return Math.round(b * 255);\n\
+                    }\n",
                 blend: "\
-                    var div_255_sA = 255 / srcColorA;\n\
-                    var div_255_dA = 255 / dstColorA;\n\
-                    var _srcColorR = Math.round(srcColorR * div_255_sA);\n\
-                    var _srcColorG = Math.round(srcColorG * div_255_sA);\n\
-                    var _srcColorB = Math.round(srcColorB * div_255_sA);\n\
-                    var _dstColorR = Math.round(dstColorR * div_255_dA);\n\
-                    var _dstColorG = Math.round(dstColorG * div_255_dA);\n\
-                    var _dstColorB = Math.round(dstColorB * div_255_dA);\n\
-                    var blendR = (((_srcColorR < 128) ? (_dstColorR - (((255 - 2 * _srcColorR) * _dstColorR * (255 - _dstColorR) * 257 + 257) >>> 16)) : (_dstColorR + (2 * _srcColorR - 255) * (((_dstColorR < 64) ? ((((((16 * _dstColorR - 12 * 255) * _dstColorR * 257 + 257) >>> 16) + 4 * 255) * _dstColorR * 257 + 257) >>> 16) : Math.round(Math.sqrt(_dstColorR))) - _dstColorR))) * 257 + 257) >>> 16;\n\
-                    var blendG = (((_srcColorG < 128) ? (_dstColorG - (((255 - 2 * _srcColorG) * _dstColorG * (255 - _dstColorG) * 257 + 257) >>> 16)) : (_dstColorG + (2 * _srcColorG - 255) * (((_dstColorG < 64) ? ((((((16 * _dstColorG - 12 * 255) * _dstColorG * 257 + 257) >>> 16) + 4 * 255) * _dstColorG * 257 + 257) >>> 16) : Math.round(Math.sqrt(_dstColorG))) - _dstColorG))) * 257 + 257) >>> 16;\n\
-                    var blendB = (((_srcColorB < 128) ? (_dstColorB - (((255 - 2 * _srcColorB) * _dstColorB * (255 - _dstColorB) * 257 + 257) >>> 16)) : (_dstColorB + (2 * _srcColorB - 255) * (((_dstColorB < 64) ? ((((((16 * _dstColorB - 12 * 255) * _dstColorB * 257 + 257) >>> 16) + 4 * 255) * _dstColorB * 257 + 257) >>> 16) : Math.round(Math.sqrt(_dstColorB))) - _dstColorB))) * 257 + 257) >>> 16;\n\
+                    var div_255_sA = srcColorA ? 255 / srcColorA : 0;\n\
+                    var div_255_dA = dstColorA ? 255 / dstColorA : 0;\n\
+                    var _srcColorR = Math.min(255, srcColorR * div_255_sA);\n\
+                    var _srcColorG = Math.min(255, srcColorG * div_255_sA);\n\
+                    var _srcColorB = Math.min(255, srcColorB * div_255_sA);\n\
+                    var _dstColorR = Math.min(255, dstColorR * div_255_dA);\n\
+                    var _dstColorG = Math.min(255, dstColorG * div_255_dA);\n\
+                    var _dstColorB = Math.min(255, dstColorB * div_255_dA);\n\
+                    var blendR = softLight(_srcColorR, _dstColorR);\n\
+                    var blendG = softLight(_srcColorG, _dstColorG);\n\
+                    var blendB = softLight(_srcColorB, _dstColorB);\n\
                     var mul_sA_O = (srcColorA * opacity * 257 + 257) >>> 16;\n\
                     var inv_mul_sA_O = 0x10000 - mul_sA_O;\n\
                     var outColorR = (inv_mul_sA_O * dstColorR + mul_sA_O * blendR + 0x8000) >>> 16;\n\
                     var outColorG = (inv_mul_sA_O * dstColorG + mul_sA_O * blendG + 0x8000) >>> 16;\n\
                     var outColorB = (inv_mul_sA_O * dstColorB + mul_sA_O * blendB + 0x8000) >>> 16;\n\
                     var outColorA = 255;\n",
-                merge_init: "",
+                merge_init: "\
+                    function softLight(s, d) {\n\
+                        s /= 255; d /= 255;\n\
+                        var b = (s <= 0.5) ? d - (1 - 2 * s) * d * (1 - d)\n\
+                              : d + (2 * s - 1) * (((d <= 0.25) ? ((16 * d - 12) * d + 4) * d : Math.sqrt(d)) - d);\n\
+                        return Math.round(b * 255);\n\
+                    }\n",
                 merge: "\
-                    var div_255_sA = 255 / srcColorA;\n\
-                    var div_255_dA = 255 / dstColorA;\n\
-                    var _srcColorR = Math.round(srcColorR * div_255_sA);\n\
-                    var _srcColorG = Math.round(srcColorG * div_255_sA);\n\
-                    var _srcColorB = Math.round(srcColorB * div_255_sA);\n\
-                    var _dstColorR = Math.round(dstColorR * div_255_dA);\n\
-                    var _dstColorG = Math.round(dstColorG * div_255_dA);\n\
-                    var _dstColorB = Math.round(dstColorB * div_255_dA);\n\
-                    var blendR = (((_srcColorR < 128) ? (_dstColorR - (((255 - 2 * _srcColorR) * _dstColorR * (255 - _dstColorR) * 257 + 257) >>> 16)) : (_dstColorR + (2 * _srcColorR - 255) * (((_dstColorR < 64) ? ((((((16 * _dstColorR - 12 * 255) * _dstColorR * 257 + 257) >>> 16) + 4 * 255) * _dstColorR * 257 + 257) >>> 16) : Math.round(Math.sqrt(_dstColorR))) - _dstColorR))) * 257 + 257) >>> 16;\n\
-                    var blendG = (((_srcColorG < 128) ? (_dstColorG - (((255 - 2 * _srcColorG) * _dstColorG * (255 - _dstColorG) * 257 + 257) >>> 16)) : (_dstColorG + (2 * _srcColorG - 255) * (((_dstColorG < 64) ? ((((((16 * _dstColorG - 12 * 255) * _dstColorG * 257 + 257) >>> 16) + 4 * 255) * _dstColorG * 257 + 257) >>> 16) : Math.round(Math.sqrt(_dstColorG))) - _dstColorG))) * 257 + 257) >>> 16;\n\
-                    var blendB = (((_srcColorB < 128) ? (_dstColorB - (((255 - 2 * _srcColorB) * _dstColorB * (255 - _dstColorB) * 257 + 257) >>> 16)) : (_dstColorB + (2 * _srcColorB - 255) * (((_dstColorB < 64) ? ((((((16 * _dstColorB - 12 * 255) * _dstColorB * 257 + 257) >>> 16) + 4 * 255) * _dstColorB * 257 + 257) >>> 16) : Math.round(Math.sqrt(_dstColorB))) - _dstColorB))) * 257 + 257) >>> 16;\n\
+                    var div_255_sA = srcColorA ? 255 / srcColorA : 0;\n\
+                    var div_255_dA = dstColorA ? 255 / dstColorA : 0;\n\
+                    var _srcColorR = Math.min(255, srcColorR * div_255_sA);\n\
+                    var _srcColorG = Math.min(255, srcColorG * div_255_sA);\n\
+                    var _srcColorB = Math.min(255, srcColorB * div_255_sA);\n\
+                    var _dstColorR = Math.min(255, dstColorR * div_255_dA);\n\
+                    var _dstColorG = Math.min(255, dstColorG * div_255_dA);\n\
+                    var _dstColorB = Math.min(255, dstColorB * div_255_dA);\n\
+                    var blendR = softLight(_srcColorR, _dstColorR);\n\
+                    var blendG = softLight(_srcColorG, _dstColorG);\n\
+                    var blendB = softLight(_srcColorB, _dstColorB);\n\
                     var mul_inv_dA_O = ((255 - dstColorA) * opacity * 257 + 257) >>> 16;\n\
                     var mul_sA_O = (srcColorA * opacity * 257 + 257) >>> 16;\n\
                     var inv_mul_sA_O = 0x10000 - mul_sA_O;\n\
                     var mul_sA_O_dA = (mul_sA_O * dstColorA * 257 + 257) >>> 16;\n\
-                    var outColorR = ((mul_inv_dA_O * srcColorR + inv_mul_sA_O * dstColorR + mul_sA_O_dA * blendR) * 257 + 257) >>> 16;\n\
-                    var outColorG = ((mul_inv_dA_O * srcColorG + inv_mul_sA_O * dstColorG + mul_sA_O_dA * blendG) * 257 + 257) >>> 16;\n\
-                    var outColorB = ((mul_inv_dA_O * srcColorB + inv_mul_sA_O * dstColorB + mul_sA_O_dA * blendB) * 257 + 257) >>> 16;\n\
+                    var outColorR = ((mul_inv_dA_O * srcColorR + inv_mul_sA_O * dstColorR + mul_sA_O_dA * blendR) + 0x8000) >> 16;\n\
+                    var outColorG = ((mul_inv_dA_O * srcColorG + inv_mul_sA_O * dstColorG + mul_sA_O_dA * blendG) + 0x8000) >> 16;\n\
+                    var outColorB = ((mul_inv_dA_O * srcColorB + inv_mul_sA_O * dstColorB + mul_sA_O_dA * blendB) + 0x8000) >> 16;\n\
                     var outColorA = dstColorA + ((mul_inv_dA_O * srcColorA + 0x8000) >>> 16);\n\
-                    outColorR = (outColorR * outColorA + 0x8000) >> 16;\n\
-                    outColorG = (outColorG * outColorA + 0x8000) >> 16;\n\
-                    outColorB = (outColorB * outColorA + 0x8000) >> 16;\n",
+                    if (outColorR > outColorA) outColorR = outColorA;\n\
+                    if (outColorG > outColorA) outColorG = outColorA;\n\
+                    if (outColorB > outColorA) outColorB = outColorA;\n",
             },
             {   // DIFFERENCE: B = abs(dC - sC);
                 // blend: C = (1 - sA * O) * D + sA * O * B;
@@ -444,14 +456,14 @@ var paletta = paletta || {};
                 //        A = dA + sA * O * (1 - dA);
                 blend_init: "",
                 blend: "\
-                    var div_255_sA = 255 / srcColorA;\n\
-                    var div_255_dA = 255 / dstColorA;\n\
-                    var _srcColorR = Math.round(srcColorR * div_255_sA);\n\
-                    var _srcColorG = Math.round(srcColorG * div_255_sA);\n\
-                    var _srcColorB = Math.round(srcColorB * div_255_sA);\n\
-                    var _dstColorR = Math.round(dstColorR * div_255_dA);\n\
-                    var _dstColorG = Math.round(dstColorG * div_255_dA);\n\
-                    var _dstColorB = Math.round(dstColorB * div_255_dA);\n\
+                    var div_255_sA = srcColorA ? 255 / srcColorA : 0;\n\
+                    var div_255_dA = dstColorA ? 255 / dstColorA : 0;\n\
+                    var _srcColorR = Math.min(255, Math.round(srcColorR * div_255_sA));\n\
+                    var _srcColorG = Math.min(255, Math.round(srcColorG * div_255_sA));\n\
+                    var _srcColorB = Math.min(255, Math.round(srcColorB * div_255_sA));\n\
+                    var _dstColorR = Math.min(255, Math.round(dstColorR * div_255_dA));\n\
+                    var _dstColorG = Math.min(255, Math.round(dstColorG * div_255_dA));\n\
+                    var _dstColorB = Math.min(255, Math.round(dstColorB * div_255_dA));\n\
                     var blendR = Math.abs(_dstColorR - _srcColorR);\n\
                     var blendG = Math.abs(_dstColorG - _srcColorG);\n\
                     var blendB = Math.abs(_dstColorB - _srcColorB);\n\
@@ -463,14 +475,14 @@ var paletta = paletta || {};
                     var outColorA = 255;\n",
                 merge_init: "",
                 merge: "\
-                    var div_255_sA = 255 / srcColorA;\n\
-                    var div_255_dA = 255 / dstColorA;\n\
-                    var _srcColorR = Math.round(srcColorR * div_255_sA);\n\
-                    var _srcColorG = Math.round(srcColorG * div_255_sA);\n\
-                    var _srcColorB = Math.round(srcColorB * div_255_sA);\n\
-                    var _dstColorR = Math.round(dstColorR * div_255_dA);\n\
-                    var _dstColorG = Math.round(dstColorG * div_255_dA);\n\
-                    var _dstColorB = Math.round(dstColorB * div_255_dA);\n\
+                    var div_255_sA = srcColorA ? 255 / srcColorA : 0;\n\
+                    var div_255_dA = dstColorA ? 255 / dstColorA : 0;\n\
+                    var _srcColorR = Math.min(255, Math.round(srcColorR * div_255_sA));\n\
+                    var _srcColorG = Math.min(255, Math.round(srcColorG * div_255_sA));\n\
+                    var _srcColorB = Math.min(255, Math.round(srcColorB * div_255_sA));\n\
+                    var _dstColorR = Math.min(255, Math.round(dstColorR * div_255_dA));\n\
+                    var _dstColorG = Math.min(255, Math.round(dstColorG * div_255_dA));\n\
+                    var _dstColorB = Math.min(255, Math.round(dstColorB * div_255_dA));\n\
                     var blendR = Math.abs(_dstColorR - _srcColorR);\n\
                     var blendG = Math.abs(_dstColorG - _srcColorG);\n\
                     var blendB = Math.abs(_dstColorB - _srcColorB);\n\
@@ -478,13 +490,13 @@ var paletta = paletta || {};
                     var mul_sA_O = (srcColorA * opacity * 257 + 257) >>> 16;\n\
                     var inv_mul_sA_O = 0x10000 - mul_sA_O;\n\
                     var mul_sA_O_dA = (mul_sA_O * dstColorA * 257 + 257) >>> 16;\n\
-                    var outColorR = ((mul_inv_dA_O * srcColorR + inv_mul_sA_O * dstColorR + mul_sA_O_dA * blendR) * 257 + 257) >>> 16;\n\
-                    var outColorG = ((mul_inv_dA_O * srcColorG + inv_mul_sA_O * dstColorG + mul_sA_O_dA * blendG) * 257 + 257) >>> 16;\n\
-                    var outColorB = ((mul_inv_dA_O * srcColorB + inv_mul_sA_O * dstColorB + mul_sA_O_dA * blendB) * 257 + 257) >>> 16;\n\
+                    var outColorR = ((mul_inv_dA_O * srcColorR + inv_mul_sA_O * dstColorR + mul_sA_O_dA * blendR) + 0x8000) >> 16;\n\
+                    var outColorG = ((mul_inv_dA_O * srcColorG + inv_mul_sA_O * dstColorG + mul_sA_O_dA * blendG) + 0x8000) >> 16;\n\
+                    var outColorB = ((mul_inv_dA_O * srcColorB + inv_mul_sA_O * dstColorB + mul_sA_O_dA * blendB) + 0x8000) >> 16;\n\
                     var outColorA = dstColorA + ((mul_inv_dA_O * srcColorA + 0x8000) >>> 16);\n\
-                    outColorR = (outColorR * outColorA + 0x8000) >> 16;\n\
-                    outColorG = (outColorG * outColorA + 0x8000) >> 16;\n\
-                    outColorB = (outColorB * outColorA + 0x8000) >> 16;\n",
+                    if (outColorR > outColorA) outColorR = outColorA;\n\
+                    if (outColorG > outColorA) outColorG = outColorA;\n\
+                    if (outColorB > outColorA) outColorB = outColorA;\n",
             },
             {   // EXCLUDE: B = sC + dC - 2 * sC * dC;
                 // blend: C = (1 - sA * O) * D + O * (S + D - 2 * S * D);
@@ -494,9 +506,9 @@ var paletta = paletta || {};
                 blend_init: "\
                     var O_div_255 = (opacity * 257 + 257) >>> 16;\n",
                 blend: "\
-                    var blendR = (srcColorR * 255 + dstColorR * 255 - 2 * srcColorR * dstColorR);\n\
-                    var blendG = (srcColorG * 255 + dstColorG * 255 - 2 * srcColorG * dstColorG);\n\
-                    var blendB = (srcColorB * 255 + dstColorB * 255 - 2 * srcColorB * dstColorB);\n\
+                    var blendR = (srcColorR * 255 + dstColorR * srcColorA - 2 * srcColorR * dstColorR);\n\
+                    var blendG = (srcColorG * 255 + dstColorG * srcColorA - 2 * srcColorG * dstColorG);\n\
+                    var blendB = (srcColorB * 255 + dstColorB * srcColorA - 2 * srcColorB * dstColorB);\n\
                     var inv_mul_sA_O = 0x10000 - ((srcColorA * opacity * 257 + 257) >>> 16);\n\
                     var outColorR = (inv_mul_sA_O * dstColorR + O_div_255 * blendR + 0x8000) >>> 16;\n\
                     var outColorG = (inv_mul_sA_O * dstColorG + O_div_255 * blendG + 0x8000) >>> 16;\n\
@@ -505,18 +517,18 @@ var paletta = paletta || {};
                 merge_init: "\
                     var O_div_255 = (opacity * 257 + 257) >>> 16;\n",
                 merge: "\
-                    var blendR = (srcColorR * 255 + dstColorR * 255 - 2 * srcColorR * dstColorR);\n\
-                    var blendG = (srcColorG * 255 + dstColorG * 255 - 2 * srcColorG * dstColorG);\n\
-                    var blendB = (srcColorB * 255 + dstColorB * 255 - 2 * srcColorB * dstColorB);\n\
+                    var blendR = (srcColorR * dstColorA + dstColorR * srcColorA - 2 * srcColorR * dstColorR);\n\
+                    var blendG = (srcColorG * dstColorA + dstColorG * srcColorA - 2 * srcColorG * dstColorG);\n\
+                    var blendB = (srcColorB * dstColorA + dstColorB * srcColorA - 2 * srcColorB * dstColorB);\n\
                     var mul_inv_dA_O = ((255 - dstColorA) * opacity * 257 + 257) >>> 16;\n\
                     var inv_mul_sA_O = 0x10000 - ((srcColorA * opacity * 257 + 257) >>> 16);\n\
-                    var outColorR = ((mul_inv_dA_O * srcColorR + inv_mul_sA_O * dstColorR + O_div_255 * blendR) * 257 + 257) >>> 16;\n\
-                    var outColorG = ((mul_inv_dA_O * srcColorG + inv_mul_sA_O * dstColorG + O_div_255 * blendG) * 257 + 257) >>> 16\n\
-                    var outColorB = ((mul_inv_dA_O * srcColorB + inv_mul_sA_O * dstColorB + O_div_255 * blendB) * 257 + 257) >>> 16;\n\
+                    var outColorR = ((mul_inv_dA_O * srcColorR + inv_mul_sA_O * dstColorR + O_div_255 * blendR) + 0x8000) >> 16;\n\
+                    var outColorG = ((mul_inv_dA_O * srcColorG + inv_mul_sA_O * dstColorG + O_div_255 * blendG) + 0x8000) >> 16;\n\
+                    var outColorB = ((mul_inv_dA_O * srcColorB + inv_mul_sA_O * dstColorB + O_div_255 * blendB) + 0x8000) >> 16;\n\
                     var outColorA = dstColorA + ((mul_inv_dA_O * srcColorA + 0x8000) >>> 16);\n\
-                    outColorR = (outColorR * outColorA + 0x8000) >> 16;\n\
-                    outColorG = (outColorG * outColorA + 0x8000) >> 16;\n\
-                    outColorB = (outColorB * outColorA + 0x8000) >> 16;\n",
+                    if (outColorR > outColorA) outColorR = outColorA;\n\
+                    if (outColorG > outColorA) outColorG = outColorA;\n\
+                    if (outColorB > outColorA) outColorB = outColorA;\n",
             },
         ];
 

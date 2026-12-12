@@ -153,7 +153,10 @@ var paletta = paletta || {};
             thumb.appendChild(img);
 
             var desc = document.createElement('p');
-            desc.innerHTML = name + '<br> ' + date + '<br>' + width + 'x'+ height;
+            [name, date, width + 'x' + height].forEach(function (line, i) {
+                if (i) desc.appendChild(document.createElement('br'));
+                desc.appendChild(document.createTextNode(line));
+            });
             thumb.appendChild(desc);
         } else {
             thumb = document.getElementById('gallery-files-newProject');
@@ -302,7 +305,7 @@ var paletta = paletta || {};
         //--
         var width  = Math.min(Math.max(this.newProjWidth.value, Globals.MIN_CANVAS_WIDTH), Globals.MAX_CANVAS_WIDTH);
         var height = Math.min(Math.max(this.newProjHeight.value, Globals.MIN_CANVAS_HEIGHT), Globals.MAX_CANVAS_HEIGHT);
-        var color  = 0xff000000 | utils.hex2rgb(this.newProjBgColor.value);
+        var color  = 0xff000000 | utils.rgba2bgra(utils.hex2rgb(this.newProjBgColor.value));
         app.device.newProject(width, height, color);
 
         //--
@@ -384,6 +387,10 @@ var paletta = paletta || {};
         //--
         function deleteCallback(result) {
             if (result) {
+                if (that.selected_project === that.active_project) {
+                    // the open painting's record is gone: the next save creates a new one
+                    that.active_project = null;
+                }
                 that.files.removeChild(that.selected_project.thumb);
                 that.__onSelectProject(null);
             }

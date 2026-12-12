@@ -45,6 +45,7 @@ var paletta = paletta || {};
 
         //
         this.originalValue = this.getValueCB();
+        this.currentValue  = this.originalValue;
 
         //--
         this.button = event.target;
@@ -93,16 +94,18 @@ var paletta = paletta || {};
                 this.currentValue = Math.min(Math.floor(length * this.scaleValue + this.offsetValue), this.maxValue);
             }
             this.ctrl.innerHTML = this.currentValue;
-            if (this.displayValueCB != null) {
-                this.displayValueCB(this.currentValue);
+            if (this.displayCB != null) {
+                this.displayCB(this.currentValue);
             }
             break;
         case TouchEvent.END:
-            //--
-            if (this.currentValue != this.originalValue) {
-                this.setValueCB(this.currentValue);
-            }
         case TouchEvent.CANCEL:
+            //--
+            if (event.etype == TouchEvent.END && this.currentValue != this.originalValue) {
+                this.setValueCB(this.currentValue);
+            } else if (this.displayCB != null) {
+                this.displayCB(this.originalValue);   // revert the live preview
+            }
             //--
             this.ctrl.innerHTML = '';
             this.ctrl.style.backgroundColor = this.orig_bgcolor;

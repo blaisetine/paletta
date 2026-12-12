@@ -30,14 +30,15 @@ var paletta = paletta || {};
         this.canvasHeight = 0;
         this.layers = null;
         this.activeLayerIndex = -1;
+        this.activeLayer = null;
         this.IDs = 0;
         this.previewBuffer = null;
         this.previewBuffer32 = null;
         this.bubbleLayerIndex = -1;
 
         //--
-        this.selectLayerBlendMode = new paletta.BubbleCtrl(96, 48, 1/6, 0, BlendMode.MAXVALUE - 1);
-        this.selectLayerOpacity = new paletta.BubbleCtrl(48, 48, 1/2, 0, 100);
+        this.selectLayerBlendMode = new paletta.BubbleCtrl(1/6, 0, BlendMode.MAXVALUE - 1);
+        this.selectLayerOpacity = new paletta.BubbleCtrl(1/2, 0, 100);
     };
 
     LayerPanel.prototype.init = function () {
@@ -52,7 +53,6 @@ var paletta = paletta || {};
 
         //--
         this.selectLayerOpacity.init(
-            'selectBrushOpacity',
             function (handler) {
                 that.pageSlider.setTouchHandler(handler);
             },
@@ -71,7 +71,6 @@ var paletta = paletta || {};
 
         //--
         this.selectLayerBlendMode.init(
-            'selectLayerBlendMode',
             function (handler) {
                 that.pageSlider.setTouchHandler(handler);
             },
@@ -140,6 +139,7 @@ var paletta = paletta || {};
         this.pageSlider.reset();
         this.layers = [];
         this.activeLayerIndex = -1;
+        this.activeLayer = null;
         this.IDs = 0;
     };
 
@@ -563,8 +563,7 @@ var paletta = paletta || {};
         this.__renderLayerPreview(dstLayer);
 
         //--
-        var activeLayerIndex = index - 1;
-        this.setActiveLayer(activeLayerIndex);
+        this.setActiveLayer(index - 1, true);
 
         //--
         this.device.present(0, 0, this.canvasWidth, this.canvasHeight);
@@ -590,7 +589,7 @@ var paletta = paletta || {};
         this.__renderLayerPreview(dstLayer);
 
         //--
-        this.setActiveLayer(indexFrom);
+        this.setActiveLayer(indexFrom, true);
 
         //--
         this.device.present(0, 0, this.canvasWidth, this.canvasHeight);
@@ -611,7 +610,7 @@ var paletta = paletta || {};
         }
 
         //--
-        this.setActiveLayer(index);
+        this.setActiveLayer(index, true);
 
         //--
         this.device.present(0, 0, this.canvasWidth, this.canvasHeight);
@@ -638,29 +637,33 @@ var paletta = paletta || {};
         }
 
         //--
-        var activeLayerIndex = Math.max(index - 1, 0);
-        this.setActiveLayer(activeLayerIndex);
+        var activeIndex = layers.indexOf(this.activeLayer);   // -1 when the active layer was deleted
+        this.setActiveLayer((activeIndex >= 0) ? activeIndex : Math.max(index - 1, 0), true);
 
         //--
         this.device.present(0, 0, this.canvasWidth, this.canvasHeight);
     };
 
-    LayerPanel.prototype.setActiveLayer = function (index) {
+    // The active layer is tracked by object: indices shift when layers are inserted,
+    // removed or moved. 'force' re-syncs the device (back buffer) and the history
+    // snapshot after the layer array or a layer buffer changed.
+    LayerPanel.prototype.setActiveLayer = function (index, force) {
         //--
-        console.assert(index >= 0 & index < this.layers.length);
-        if (this.activeLayerIndex == index) {
+        console.assert(index >= 0 && index < this.layers.length);
+        var layer = this.layers[index];
+        if (!force && layer === this.activeLayer) {
             return;
         }
 
         //--
-        var layer = this.layers[index];
+        if (this.activeLayer && this.activeLayer !== layer) {
+            this.activeLayer.__div.style.backgroundColor = '#7f7f7f';
+        }
+        layer.__div.style.backgroundColor = '#646464';
 
         //--
-        if (this.activeLayerIndex != -1) {
-            var oldLayer = this.layers[this.activeLayerIndex];
-            oldLayer.__div.style.backgroundColor = '#7f7f7f';
-        }   
-        layer.__div.style.backgroundColor = '#646464';
+        this.activeLayer = layer;
+        this.activeLayerIndex = index;
 
         //--
         this.device.setLayerWriteEnabled(!layer.locked && layer.visible);
@@ -668,9 +671,6 @@ var paletta = paletta || {};
 
         //--
         this.history.setActiveLayer(layer);
-
-        //--
-        this.activeLayerIndex = index;
     };
 
     LayerPanel.prototype.toggleLayerLocked = function (index) {
@@ -786,28 +786,8 @@ var paletta = paletta || {};
         }
 
         //--
-        if (fromIndex == this.activeLayerIndex) {
-            this.setActiveLayer(toIndex);
-        } else if (toIndex == this.activeLayerIndex) {
-            this.setActiveLayer(fromIndex);
-        }
-
-        //--
-        this.device.present(0, 0, this.canvasWidth, this.canvasHeight);
-    };
-
-    LayerPanel.prototype.fillLayer = function (index, color) {
-        //--
-        var layer = this.layers[index];
-
-        //--
-        var colorBuffer = layer.colorBuffer;
-        for (var i = 0, n = colorBuffer.length; i < n; ++i) {
-            colorBuffer[i] = color;
-        }
-
-        //--
-        this.history.addLayerDraw(this.device.fullDirtyRect);
+        // every layer between fromIndex and toIndex shifted: find the active one again
+        this.setActiveLayer(layers.indexOf(this.activeLayer), true);
 
         //--
         this.device.present(0, 0, this.canvasWidth, this.canvasHeight);

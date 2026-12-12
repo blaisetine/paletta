@@ -186,6 +186,7 @@ var paletta = paletta || {};
             //--
             _dirtyRects = dirtyRects;
             dirtyRects = dirtyRects.next;
+            start = 0;  // 'start' only applies to the chunk the recursion started in
         }
 
         //--

@@ -122,13 +122,15 @@ var paletta = paletta || {};
         var that = this;
 
         //--
-        var widget = this.widgets[index];
-        if (widget.disabled) {
+        // resolve the widget from the clicked element: widgets can be reordered by
+        // dragging, so the visual slot index no longer matches this.widgets
+        var widget = this.__widgetFromElement(event.target);
+        if (!widget || widget.disabled) {
             return;
         }
 
         //--
-        switch (event.target.id) {
+        switch (widget.button.id) {
         case 'toolbar-brushTool':
             this.paintTools[PaintTool.BRUSH].object.onClick(event);
             break;
@@ -152,6 +154,18 @@ var paletta = paletta || {};
             }
             break;
         }
+    };
+
+    Toolbar.prototype.__widgetFromElement = function (element) {
+        //--
+        var widgets = this.widgets;
+        for (var i = 0, n = widgets.length; i < n; ++i) {
+            var button = widgets[i].button;
+            if (button === element || button.contains(element)) {
+                return widgets[i];
+            }
+        }
+        return null;
     };
 
     Toolbar.prototype.onResize = function () {

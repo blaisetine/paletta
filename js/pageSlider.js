@@ -65,6 +65,11 @@ var paletta = paletta || {};
         while (page.firstChild) {
             page.removeChild(page.firstChild);
         }
+        this.items = [];
+        this.pageSize = 0;
+        this.scrollOffset = 0;
+        this.scrollValue = -1;
+        page.style.webkitTransform = page.style.transform = '';
     };
 
     PageSlider.prototype.positionChanged = function () {

@@ -59,7 +59,13 @@ var paletta = paletta || {};
 
         //--
         function __onColorChangeHandler(event) {
-            var rgb = (that.colorR.value << 16) | (that.colorG.value << 8) | that.colorB.value;
+            function channel(input) {
+                var v = parseInt(input.value, 10);
+                v = isNaN(v) ? 0 : Math.max(0, Math.min(255, v));
+                input.value = v;
+                return v;
+            }
+            var rgb = (channel(that.colorR) << 16) | (channel(that.colorG) << 8) | channel(that.colorB);
             that.__setColor(rgb, false);
         }
         this.colorR.addEventListener('change', __onColorChangeHandler, false);
@@ -152,7 +158,10 @@ var paletta = paletta || {};
         this.__updateSampleControl(hex);
 
         //--
-        app.device.setBrushColor(rgb);
+        // only a real color change cleans the brush's mixed paint
+        if ((rgb & 0xffffff) != (app.device.getBrushColor() & 0xffffff)) {
+            app.device.setBrushColor(rgb);
+        }
     };
 
     ColorPicker.prototype.__updateValueControls = function (x, y) {

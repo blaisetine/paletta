@@ -193,7 +193,7 @@ function main() {
 
     //--
     if (window.PhoneGap) {
-        document.addEventListener("deviceready", app.start(), false);
+        document.addEventListener("deviceready", function () { app.start(); }, false);
     } else {
         app.start();
     }

@@ -78,7 +78,7 @@ var paletta = paletta || {};
 
     History.prototype.addLayerDelete = function (index, layer) {
         //--
-        this.__add(RecordType.LAYER_DELETE, {index:index, layer:layer}, 2 * 8);
+        this.__add(RecordType.LAYER_DELETE, {index:index, layer:layer}, 2 * 8 + layer.colorBuffer.byteLength);
     };
 
     History.prototype.__revertLayerDelete = function (index, change) {
@@ -90,7 +90,8 @@ var paletta = paletta || {};
 
     History.prototype.addLayerMerge = function (indexFrom, layerFrom, layerTo) {
         //--
-        this.__add(RecordType.LAYER_MERGE, {indexFrom:indexFrom, layerFrom:layerFrom, layerTo:layerTo}, 3 * 8);
+        this.__add(RecordType.LAYER_MERGE, {indexFrom:indexFrom, layerFrom:layerFrom, layerTo:layerTo},
+                   3 * 8 + layerFrom.colorBuffer.byteLength + layerTo.colorBuffer.byteLength);
     };
 
     History.prototype.__revertLayerMerge = function (index, change) {
@@ -160,7 +161,8 @@ var paletta = paletta || {};
         this.replaceIndex = -1;
     };
 
-    History.prototype.addLayerDraw = function (dirtyRects, numRects) {
+    // dirtyRectsList: linked list of {buffer: Uint32Array of packed tile rects, size, next}
+    History.prototype.addLayerDraw = function (dirtyRectsList) {
         //--
         var canvasWidth     = this.canvasWidth;
         var canvasHeight    = this.canvasHeight;
@@ -172,7 +174,8 @@ var paletta = paletta || {};
         var storageSize = 0;
 
         //--
-        for (var r = 0; r < numRects; ++r) {
+        for (var list = dirtyRectsList; list; list = list.next)
+        for (var r = 0, dirtyRects = list.buffer, numRects = list.size; r < numRects; ++r) {
             var rect = dirtyRects[r];
             if (rect == 0) continue;
 
@@ -221,7 +224,8 @@ var paletta = paletta || {};
 
         //--
         if (prevData) {
-            this.__add(RecordType.LAYER_DRAW, prevData, storageSize);
+            // the record owns its layer: undo/redo must not depend on which layer is active
+            this.__add(RecordType.LAYER_DRAW, {layer:this.activeLayer, rects:prevData}, 8 + storageSize);
         }
     };
 
@@ -229,11 +233,17 @@ var paletta = paletta || {};
         //--
         var canvasWidth     = this.canvasWidth;
         var canvasHeight    = this.canvasHeight;
-        var colorBuffer     = this.activeLayer.colorBuffer;
+        var layer           = change.data.layer;
+        var colorBuffer     = layer.colorBuffer;
+        var isActiveLayer   = (layer === this.activeLayer);
         var colorBufferPrev = this.colorBufferPrev;
 
         //--
-        var currData = change.data;
+        // Each rect swaps its saved pixels with the layer, so each step is its own inverse.
+        // Rects may overlap: the list is reversed after every revert so that the next revert
+        // (redo after undo, undo after redo) replays the swaps in mirror order.
+        var currData = change.data.rects;
+        var reversed = null;
         while (currData) {
             //--
             var x0     = currData.x0;
@@ -253,22 +263,33 @@ var paletta = paletta || {};
                     var j = x + row_j;
                     //--
                     var color          = colorBufferNew[i];
-                    colorBufferNew[i]  = colorBufferPrev[j];
-                    colorBufferPrev[j] = color;
+                    colorBufferNew[i]  = colorBuffer[j];
                     colorBuffer[j]     = color;
+                    if (isActiveLayer) {
+                        colorBufferPrev[j] = color;
+                    }
                 }
             }
             //--
-            currData = currData.next;
+            var next = currData.next;
+            currData.next = reversed;
+            reversed = currData;
+            currData = next;
         }
+        change.data.rects = reversed;
 
         //--
-        this.activeLayer.previewUpdate = true;
+        layer.previewUpdate = true;
         if (this.layerPanel.visible) {
             this.layerPanel.updatePreviews();
         }
 
         //--
+        var layerIndex = this.layerPanel.getLayers().indexOf(layer);
+        console.assert(layerIndex >= 0, 'undo record for a layer that is not in the document');
+        if (layerIndex < this.layerPanel.getActiveLayerIndex()) {
+            app.device.updateBackBuffer();
+        }
         app.device.present(0, 0, canvasWidth, canvasHeight);
     };
 
@@ -301,6 +322,8 @@ var paletta = paletta || {};
     History.prototype.__add = function (type, data, size) {
         //console.log('history:type='+type+', size='+size);
         //--
+        // change.size holds the full cost of a record, used identically everywhere
+        var cost = 3 * 8 + size;
         var replaceIndex = this.replaceIndex;
         if (replaceIndex == -1) {
             //--
@@ -322,34 +345,44 @@ var paletta = paletta || {};
             }
 
             //--
-            var change = { type:type, data:data, size:size };
+            var change = { type:type, data:data, size:cost };
             this.index = this.changes.push(change);
 
             //--
-            this.storageSize += 3 * 8 + size;
+            this.storageSize += cost;
             if (this.storageSize >= MAX_BUFFER_SIZE) {
-                this.__trim();
+                this.__trim(this.changes.length - 1);   // never the record just added
             }
 
             //--
             app.historyPrev.enable(true);
        } else {
             //--
-            this.storageSize += 3 * 8 + size - this.changes[replaceIndex].size;
-            this.changes[replaceIndex] = { type:type, data:data, size:size };
+            this.storageSize += cost - this.changes[replaceIndex].size;
+            this.changes[replaceIndex] = { type:type, data:data, size:cost };
+            if (this.storageSize >= MAX_BUFFER_SIZE) {
+                this.__trim(Math.min(this.index, replaceIndex));  // only records before the current position
+            }
        }
     };
 
-    History.prototype.__trim = function () {
+    // Drops the oldest records (at most maxRemovable of them) until storage fits.
+    History.prototype.__trim = function (maxRemovable) {
         //--
         var changes = this.changes;
         var storageSize = this.storageSize;
-        while (storageSize >= MAX_BUFFER_SIZE) {
+        var removed = 0;
+        while (storageSize >= MAX_BUFFER_SIZE && removed < maxRemovable) {
             var change = changes.shift();
             storageSize -= change.size;
+            ++removed;
         }
-        console.log('*** history storage trimmed from ' + (this.storageSize/100000) + ' MB to ' + (storageSize/1000000) + ' MB.');
+        console.log('*** history storage trimmed from ' + (this.storageSize/1000000) + ' MB to ' + (storageSize/1000000) + ' MB.');
         this.storageSize = storageSize;
+        this.index = Math.max(0, this.index - removed);
+        if (this.index == 0) {
+            app.historyPrev.enable(false);
+        }
     };
 
     History.prototype.__move = function (index) {

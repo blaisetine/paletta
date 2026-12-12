@@ -98,7 +98,7 @@ var paletta = paletta || {};
         //--
         this.target.canvas.removeEventListener("mousewheel", this.mousewheel, false);
         window.removeEventListener("keydown", this.keydown, false);
-        window.removeEventListener("keydown", this.keyup, false);
+        window.removeEventListener("keyup", this.keyup, false);
 
         //--
         this.target.canvas.className = "canvas_draw";

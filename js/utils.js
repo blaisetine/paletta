@@ -19,7 +19,7 @@ var utils = utils || {};
     }
 
     function fmod (a, b) {
-        return a - b * floor(a / b);
+        return a - b * Math.floor(a / b);
     }
 
     function strpad(num, size) {
@@ -44,17 +44,13 @@ var utils = utils || {};
         if (rgb != null) {
             return "#" + hex(rgb[1]) + hex(rgb[2]) + hex(rgb[3]);
         }
-        var rgba = color.match(/^rgba\((\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\)$/);
+        var rgba = color.match(/^rgba\((\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*,\s*[\d.]+\)$/);
         if (rgba != null) {
-            return "#" + hex(rgba[1]) + hex(rgba[2]) + hex(rgba[3]);
+            return "#" + hex(+rgba[1]) + hex(+rgba[2]) + hex(+rgba[3]);
         }
-        var hsl = color.match(/^hsl\((\d+)\s*,\s*(\d+)\s*,\s*(\d+)\)$/);
+        var hsl = color.match(/^hsla?\(([\d.]+)\s*,\s*([\d.]+)%?\s*,\s*([\d.]+)%?\s*(?:,\s*[\d.]+\s*)?\)$/);
         if (hsl != null) {
-            return rgb2hex(hsl2rgb(hsl));
-        }
-        var hsla = color.match(/^hsla\((\d+)\s*,\s*(\d+)\s*,\s*(\d+)\)$/);
-        if (hsla != null) {
-            return rgb2hex(hsl2rgb(hsla));
+            return rgb2hex(hsl2rgb({h: +hsl[1] % 360, s: +hsl[2], l: +hsl[3]}));
         }
         return color;
     }
@@ -147,8 +143,8 @@ var utils = utils || {};
         switch (ih) {
         default:
         case 0: r = c;  g = x0; b = 0;  break;
-        case 1: r = x1; g = v;  b = 0;  break;
-        case 2: r = 0;  g = v;  b = x0; break;
+        case 1: r = x1; g = c;  b = 0;  break;
+        case 2: r = 0;  g = c;  b = x0; break;
         case 3: r = 0;  g = x1; b = c;  break;
         case 4: r = x0; g = 0;  b = c;  break;
         case 5: r = c;  g = 0;  b = x1; break;
@@ -216,8 +212,8 @@ var utils = utils || {};
         switch (ih) {
         default:
         case 0: r = c;  g = x0; b = 0;  break;
-        case 1: r = x1; g = v;  b = 0;  break;
-        case 2: r = 0;  g = v;  b = x0; break;
+        case 1: r = x1; g = c;  b = 0;  break;
+        case 2: r = 0;  g = c;  b = x0; break;
         case 3: r = 0;  g = x1; b = c;  break;
         case 4: r = x0; g = 0;  b = c;  break;
         case 5: r = c;  g = 0;  b = x1; break;
@@ -260,6 +256,7 @@ var utils = utils || {};
         // y [0 - 100]
         // k [0 - 100]
         var k = cmyk.k / 100;
+        var r, g, b;
         if (k == 1.0) {
             r = 0; g = 0; b = 0;
         } else {
@@ -613,24 +610,6 @@ var utils = utils || {};
         }
     }
 
-    var jsonp = {
-        script: null,
-        callback: null,
-        call: function (url, callback) {
-            //--
-            var head = document.getElementsByTagName("head")[0];
-            var script = document.createElement("script");
-            script.type = "text/javascript";
-            script.src = url + (url.indexOf("?")+1 ? "&" : "?") + "callback=utils.jsonp.callback";
-            if (this.script) {
-                head.removeChild(this.script);
-            }
-            this.callback = callback;
-            this.script = script;
-            head.appendChild(script);
-        }
-    };
-
     function saveAs(blob, filename) {
         //--
         if (navigator.msSaveBlob) {
@@ -638,7 +617,7 @@ var utils = utils || {};
             return;
         }
         //--
-        var url = window.webkitURL ? window.webkitURL.createObjectURL(blob) : window.URL.createObjectURL(blob);
+        var url = URL.createObjectURL(blob);
         var link = document.createElement("a");
         if (typeof link.download === 'undefined') {
             window.location = url;
@@ -646,22 +625,39 @@ var utils = utils || {};
             link.download = filename;
             link.href = url;
             link.onclick = function (e) {
-                document.body.removeChild(event.target);
+                document.body.removeChild(e.target);
+                setTimeout(function () { URL.revokeObjectURL(url); }, 0);
             };
             document.body.appendChild(link);
             link.click();
         }
     }
     
-    function loadscript(src, id, callback) {
-        if (document.getElementById(id)) {
-            return; 
-        }                    
-        var script = document.createElement('script'); 
+    // Loads a script once; onload/onerror run when it settles (immediately if it already has).
+    function loadscript(src, id, onload, onerror) {
+        var script = document.getElementById(id);
+        if (script) {
+            if (script.getAttribute('data-state') == 'loaded') {
+                onload();
+            } else if (script.getAttribute('data-state') == 'error') {
+                if (onerror) onerror();
+            } else {
+                script.addEventListener('load', function () { onload(); }, false);
+                if (onerror) script.addEventListener('error', function () { onerror(); }, false);
+            }
+            return;
+        }
+        script = document.createElement('script');
         script.id = id;
         script.src = src;
-        script.onload = function () { callback(); }
-        document['body'].appendChild(script);
+        script.setAttribute('data-state', 'loading');
+        script.addEventListener('load', function () { script.setAttribute('data-state', 'loaded'); onload(); }, false);
+        script.addEventListener('error', function () {
+            script.setAttribute('data-state', 'error');
+            script.parentNode.removeChild(script); // allow a retry on the next click
+            if (onerror) onerror();
+        }, false);
+        document.body.appendChild(script);
     }
 
     utils.ceilE = ceilE;
@@ -685,7 +681,6 @@ var utils = utils || {};
     utils.cmyk2rgb = cmyk2rgb;
     utils.rgb2cmyk = rgb2cmyk;
 
-    utils.jsonp = jsonp;
 
     utils.saveAs = saveAs;
 

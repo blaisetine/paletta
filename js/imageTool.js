@@ -34,9 +34,7 @@ var paletta = paletta || {};
     ImageTool.prototype.__onLoadFromLocalDrive = function (file) {
         //--
         var url = URL.createObjectURL(file);
-        app.device.drawImage(url);
-
-        app.device.autoColorPicker = app.device.colorBuffer;
+        app.device.drawImage(url, function () { URL.revokeObjectURL(url); });
     };
 
     paletta.ImageTool = ImageTool;

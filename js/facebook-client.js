@@ -5,23 +5,13 @@ var paletta = paletta || {};
 (function () {
     'use strict'; 
     
-    // register api callback
-    window.fbAsyncInit = function () {
-        FB.init({
-          appId      : '637708559671782',
-          xfbml      : true,
-          version    : 'v2.1'
-        });
-      };
-    
-    var g_facebook_sdk_loaded = false;    
-    utils.loadscript('//connect.facebook.net/en_US/sdk.js', 'facebook-sdk', 
-                     function () { g_facebook_sdk_loaded = true; });
+    // The SDK is loaded on the first export, never at startup (privacy).
+    var SDK_URL = 'https://connect.facebook.net/en_US/sdk.js';
 
     //--
     var Facebook = function () {
         //--
-        this.sdk_loaded = g_facebook_sdk_loaded;
+        this.initialized = false;
     };
 
     Facebook.prototype.init = function () {
@@ -33,21 +23,30 @@ var paletta = paletta || {};
         var that = this;
         
         //--
-        if (!this.sdk_loaded) {
-            window.alert("couldn't load facebook sdk!");
-            return;
-        }        
-
-        //--
         description += " using Paletta!";
 
         //--
-        FB.getLoginStatus(function (response) {
-            if (response.status === 'connected') {
-                that.__postImage(response.authResponse.accessToken, filename, description, dataURI);
-            } else {
-                FB.login(function (response) {that.__postImage(response.authResponse.accessToken, filename, description, dataURI);}, {scope: 'publish_actions,user_photos'});
+        function __post() {
+            if (!that.initialized) {
+                FB.init({ appId: '637708559671782', xfbml: false, version: 'v2.1' });
+                that.initialized = true;
             }
+            FB.getLoginStatus(function (response) {
+                if (response.status === 'connected') {
+                    that.__postImage(response.authResponse.accessToken, filename, description, dataURI);
+                } else {
+                    FB.login(function (response) {
+                        if (response.authResponse) {
+                            that.__postImage(response.authResponse.accessToken, filename, description, dataURI);
+                        }
+                    }, {scope: 'publish_actions,user_photos'});
+                }
+            });
+        }
+
+        //--
+        utils.loadscript(SDK_URL, 'facebook-sdk', __post, function () {
+            window.alert("couldn't load facebook sdk!");
         });
     };
 
@@ -56,7 +55,7 @@ var paletta = paletta || {};
         var blob = utils.dataURItoBlob(dataURI);
         var formData = new FormData();
         formData.append('source', blob, filename);
-        formData.append('message', 'description');
+        formData.append('message', description);
         //--
         var xhr = new XMLHttpRequest();
         xhr.open('POST', 'https://graph.facebook.com/me/photos?access_token=' + authToken, true);

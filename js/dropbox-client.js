@@ -5,9 +5,8 @@ var paletta = paletta || {};
 (function () {
     'use strict';
     
-    var g_dropbox_sdk_loaded = false;    
-    utils.loadscript('https://www.dropbox.com/static/api/dropbox-datastores-1.2-latest.js', 'dropbox-sdk', 
-                     function () { g_dropbox_sdk_loaded = true; });
+    // The SDK is loaded on the first export, never at startup (privacy).
+    var SDK_URL = 'https://www.dropbox.com/static/api/dropbox-datastores-1.2-latest.js';
 
     //--
     var _Dropbox = function () {        
@@ -24,12 +23,6 @@ var paletta = paletta || {};
         var that = this;
         
         //--
-        if (!g_dropbox_sdk_loaded) {
-            window.alert("couldn't load dropbox sdk!");
-            return;
-        }
-        
-        //--
         function __save() {
             //--
             var blob = utils.dataURItoBlob(dataURI);
@@ -44,24 +37,32 @@ var paletta = paletta || {};
             });
         }
         
-        if (this.client == null) {
-            this.client = new Dropbox.Client({
+        function __connect() {
+            if (that.client) {
+                __save();
+                return;
+            }
+            that.client = new Dropbox.Client({
                key: "bt33af66aedxu03",
                secret: "a63rio09c0brpr2",
                sandbox: true
             });
             var driver = new Dropbox.AuthDriver.Redirect({rememberUser: true});
-            this.client.authDriver(driver);
-            this.client.authenticate(function (error, client) {
+            that.client.authDriver(driver);
+            that.client.authenticate(function (error, client) {
                 if (error) {
+                    that.client = null;
                     window.alert(error);  // Something went wrong.
                     return;
                 }
                 __save();
             });
-        } else {
-            __save();
         }
+
+        //--
+        utils.loadscript(SDK_URL, 'dropbox-sdk', __connect, function () {
+            window.alert("couldn't load dropbox sdk!");
+        });
     };
 
     paletta.Dropbox = _Dropbox;
