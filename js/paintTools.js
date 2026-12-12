@@ -1,269 +1,212 @@
 /* Copyright 2014, Blaise Tine. */
 
-var paletta = paletta || {};
+import { BubbleCtrl } from './bubbleCtrl.js';
+import { Globals } from './settings.js';
 
-(function () {
-    'use strict';
+//--
+var PaintTool = {
+    BRUSH:      0,
+    PENCIL:     1,
+    ERASER:     2,
+    EYEDROPPER: 3,
+    HANDTOOL:   4,
+    MAXVALUE:   5,
+};
+
+///////////////////////////////////////////////////////////////////////////////
+
+var PaintToolBase = function (paintTool) {
+    //--
+    this.paintTool = paintTool;
+};
+
+PaintToolBase.prototype.onTouch = function (event) {
+    //--
+    app.toolbar.selectPaintTool(this.paintTool);
+    this.bubbleCtrl.onTouch(event);
+};
+
+PaintToolBase.prototype.onClick = function (event) {
+    //--
+    app.toolbar.selectPaintTool(this.paintTool);
+    this.bubbleCtrl.onClick(event);
+};
+
+///////////////////////////////////////////////////////////////////////////////
+
+var BrushTool = function () {
+    //--
+    PaintToolBase.call(this, PaintTool.BRUSH);
+    //--
+    this.bubbleCtrl = new BubbleCtrl(1/4, 1, Globals.MAX_BRUSH_SIZE);
+};
+
+BrushTool.prototype = new PaintToolBase();
+BrushTool.prototype.constructor = BrushTool;
+
+BrushTool.prototype.init = function () {
+    //--
+    var that = this;
 
     //--
-    var PaintTool = {
-        BRUSH:      0,
-        PENCIL:     1,
-        ERASER:     2,
-        EYEDROPPER: 3,
-        HANDTOOL:   4,
-        MAXVALUE:   5,
-    };
-
-    paletta.PaintTool = PaintTool;
-}());
-
-///////////////////////////////////////////////////////////////////////////////
-
-(function () {
-    'use strict';
-    
-    var PaintToolBase = function (paintTool) {
-        //--
-        this.paintTool = paintTool;
-    };
-
-    PaintToolBase.prototype.onTouch = function (event) {
-        //--
-        app.toolbar.selectPaintTool(this.paintTool);
-        this.bubbleCtrl.onTouch(event);
-    };
-
-    PaintToolBase.prototype.onClick = function (event) {
-        //--
-        app.toolbar.selectPaintTool(this.paintTool);
-        this.bubbleCtrl.onClick(event);
-    };
-
-    paletta.PaintToolBase = PaintToolBase;
-}());
+    this.bubbleCtrl.init(
+        function (handler) {
+            that.widget.toolbar.pageSlider.setTouchHandler(handler);
+        },
+        function () {
+            return app.device.getBrushSize(that.paintTool);
+        },
+        function (value) {
+            app.device.setBrushSize(that.paintTool, value);
+        },
+        null
+    );
+};
 
 ///////////////////////////////////////////////////////////////////////////////
 
-(function () {
-    'use strict';
-    
-    var Globals = paletta.Globals;
-    var PaintTool = paletta.PaintTool;
+var PencilTool = function () {
+    //--
+    PaintToolBase.call(this, PaintTool.PENCIL);
+    //--
+    this.bubbleCtrl = new BubbleCtrl(1/4, 1, Globals.MAX_BRUSH_SIZE);
+};
 
-    var BrushTool = function () {
-        //--
-        paletta.PaintToolBase.call(this, PaintTool.BRUSH);
-        //--
-        this.bubbleCtrl = new paletta.BubbleCtrl(1/4, 1, Globals.MAX_BRUSH_SIZE);
-    };
+PencilTool.prototype = new PaintToolBase();
+PencilTool.prototype.constructor = PencilTool;
 
-    BrushTool.prototype = new paletta.PaintToolBase();
-    BrushTool.prototype.constructor = BrushTool;
+PencilTool.prototype.init = function () {
+    //--
+    var that = this;
 
-    BrushTool.prototype.init = function () {
-        //--
-        var that = this;
-
-        //--
-        this.bubbleCtrl.init(
-            function (handler) {
-                that.widget.toolbar.pageSlider.setTouchHandler(handler);
-            },
-            function () {
-                return app.device.getBrushSize(that.paintTool);
-            },
-            function (value) {
-                app.device.setBrushSize(that.paintTool, value);
-            },
-            null
-        );
-    };
-
-    paletta.BrushTool = BrushTool;
-}());
+    //--
+    this.bubbleCtrl.init(
+        function (handler) {
+            that.widget.toolbar.pageSlider.setTouchHandler(handler);
+        },
+        function () {
+            return app.device.getBrushSize(that.paintTool);
+        },
+        function (value) {
+            app.device.setBrushSize(that.paintTool, value);
+        },
+        null
+    );
+};
 
 ///////////////////////////////////////////////////////////////////////////////
 
-(function () {
-    'use strict';
+var EraserTool = function () {
+    //--
+    PaintToolBase.call(this, PaintTool.ERASER);
+    //--
+    this.bubbleCtrl = new BubbleCtrl(1/4, 1, Globals.MAX_BRUSH_SIZE);
+};
 
-    var Globals = paletta.Globals;
-    var PaintTool = paletta.PaintTool;
+EraserTool.prototype = new PaintToolBase();
+EraserTool.prototype.constructor = EraserTool;
 
-    var PencilTool = function () {
-        //--
-        paletta.PaintToolBase.call(this, PaintTool.PENCIL);
-        //--
-        this.bubbleCtrl = new paletta.BubbleCtrl(1/4, 1, Globals.MAX_BRUSH_SIZE);
-    };
-
-    PencilTool.prototype = new paletta.PaintToolBase();
-    PencilTool.prototype.constructor = PencilTool;
-
-    PencilTool.prototype.init = function () {
-        //--
-        var that = this;
-
-        //--
-        this.bubbleCtrl.init(
-            function (handler) {
-                that.widget.toolbar.pageSlider.setTouchHandler(handler);
-            },
-            function () {
-                return app.device.getBrushSize(that.paintTool);
-            },
-            function (value) {
-                app.device.setBrushSize(that.paintTool, value);
-            },
-            null
-        );
-    };
-
-    paletta.PencilTool = PencilTool;
-}());
+EraserTool.prototype.init = function () {
+    //--
+    var that = this;
+    //--
+    this.bubbleCtrl.init(
+        function (handler) {
+            that.widget.toolbar.pageSlider.setTouchHandler(handler);
+        },
+        function () {
+            return app.device.getBrushSize(that.paintTool);
+        },
+        function (value) {
+            app.device.setBrushSize(that.paintTool, value);
+        },
+        null
+    );
+};
 
 ///////////////////////////////////////////////////////////////////////////////
 
-(function () {
-    'use strict';
+var EyeDropperTool = function () {
+    //--
+    PaintToolBase.call(this, PaintTool.EYEDROPPER);
+};
 
-    var Globals = paletta.Globals;
-    var PaintTool = paletta.PaintTool;
+EyeDropperTool.prototype = new PaintToolBase();
+EyeDropperTool.prototype.constructor = EyeDropperTool;
 
-    var EraserTool = function () {
-        //--
-        paletta.PaintToolBase.call(this, PaintTool.ERASER);
-        //--
-        this.bubbleCtrl = new paletta.BubbleCtrl(1/4, 1, Globals.MAX_BRUSH_SIZE);
-    };
+EyeDropperTool.prototype.init = function () {
+    //--
+};
 
-    EraserTool.prototype = new paletta.PaintToolBase();
-    EraserTool.prototype.constructor = EraserTool;
+EyeDropperTool.prototype.open = function () {
+    //--
+    app.toolbar.selectPaintTool(this.paintTool);
+    app.eyeDropper.open(false);
+    return false;
+};
 
-    EraserTool.prototype.init = function () {
-        //--
-        var that = this;
-        //--
-        this.bubbleCtrl.init(
-            function (handler) {
-                that.widget.toolbar.pageSlider.setTouchHandler(handler);
-            },
-            function () {
-                return app.device.getBrushSize(that.paintTool);
-            },
-            function (value) {
-                app.device.setBrushSize(that.paintTool, value);
-            },
-            null
-        );
-    };
-
-    paletta.EraserTool = EraserTool;
-}());
+EyeDropperTool.prototype.close = function () {
+    //--
+    app.eyeDropper.close();
+};
 
 ///////////////////////////////////////////////////////////////////////////////
 
-(function () {
-    'use strict';
+var OpacityTool = function () {
+    //--
+    this.bubbleCtrl = new BubbleCtrl(1/2, 0, 100);
+};
 
-    var Globals = paletta.Globals;
-    var PaintTool = paletta.PaintTool;
+OpacityTool.prototype.init = function () {
+    //--
+    var that = this;
 
-    var EyeDropperTool = function () {
-        //--
-        paletta.PaintToolBase.call(this, PaintTool.EYEDROPPER);
-    };
+    //--
+    this.bubbleCtrl.init(
+        function (handler) {
+            that.widget.toolbar.pageSlider.setTouchHandler(handler);
+        },
+        function () {
+            return app.device.getBrushOpacity();
+        },
+        function (value) {
+            app.device.setBrushOpacity(value);
+        },
+        null
+    );
+};
 
-    EyeDropperTool.prototype = new paletta.PaintToolBase();
-    EyeDropperTool.prototype.constructor = EyeDropperTool;
+OpacityTool.prototype.onTouch = function (event) {
+    //--
+    this.bubbleCtrl.onTouch(event);
+};
 
-    EyeDropperTool.prototype.init = function () {
-        //--
-    };
-
-    EyeDropperTool.prototype.open = function () {
-        //--
-        app.toolbar.selectPaintTool(this.paintTool);
-        app.eyeDropper.open(false);
-        return false;
-    };
-
-    EyeDropperTool.prototype.close = function () {
-        //--
-        app.eyeDropper.close();
-    };
-
-    paletta.EyeDropperTool = EyeDropperTool;
-}());
-
-///////////////////////////////////////////////////////////////////////////////
-
-(function () {
-    'use strict';
-
-    var OpacityTool = function () {
-        //--
-        this.bubbleCtrl = new paletta.BubbleCtrl(1/2, 0, 100);
-    };
-
-    OpacityTool.prototype.init = function () {
-        //--
-        var that = this;
-
-        //--
-        this.bubbleCtrl.init(
-            function (handler) {
-                that.widget.toolbar.pageSlider.setTouchHandler(handler);
-            },
-            function () {
-                return app.device.getBrushOpacity();
-            },
-            function (value) {
-                app.device.setBrushOpacity(value);
-            },
-            null
-        );
-    };
-
-    OpacityTool.prototype.onTouch = function (event) {
-        //--
-        this.bubbleCtrl.onTouch(event);
-    };
-
-    OpacityTool.prototype.onClick = function (event) {
-        //--
-        this.bubbleCtrl.onClick(event);
-    };
-
-    paletta.OpacityTool = OpacityTool;
-}());
+OpacityTool.prototype.onClick = function (event) {
+    //--
+    this.bubbleCtrl.onClick(event);
+};
 
 ///////////////////////////////////////////////////////////////////////////////
 
-(function () {
-    'use strict';
+var CleanBrushTool = function () {
+    //--
+};
 
-    var CleanBrushTool = function () {
-        //--
-    };
+CleanBrushTool.prototype.init = function () {
+    //--
+    this.isDirty(false);
+};
 
-    CleanBrushTool.prototype.init = function () {
-        //--
-        this.isDirty(false);
-    };
+CleanBrushTool.prototype.open = function () {
+    //--
+    app.device.cleanBrush();
+    this.isDirty(false);
+    return false;
+};
 
-    CleanBrushTool.prototype.open = function () {
-        //--
-        app.device.cleanBrush();
-        this.isDirty(false);
-        return false;
-    };
+CleanBrushTool.prototype.isDirty = function (isDirty) {
+    //--
+    app.toolbar.disable(this.widget, !isDirty);
+};
 
-    CleanBrushTool.prototype.isDirty = function (isDirty) {
-        //--
-        app.toolbar.disable(this.widget, !isDirty);
-    };
-
-    paletta.CleanBrushTool = CleanBrushTool;
-}());
+export { PaintTool, PaintToolBase, BrushTool, PencilTool, EraserTool, EyeDropperTool, OpacityTool, CleanBrushTool };

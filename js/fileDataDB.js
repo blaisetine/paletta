@@ -1,191 +1,185 @@
 /* Copyright 2014, Blaise Tine. */
 
-var utils = utils || {};
+//--
+var indexedDB = window._indexedDB || window.webkitIndexedDB || window.mozIndexedDB || window.OIndexedDB || window.msIndexedDB;
+var dbVersion = 1;
 
-(function () {
-    'use strict';
+var FileDataDB = function (appName, folder) {
+    //--
+    this.db = null;
+    this.appName = appName;
+    this.folder = folder;
+};
+
+FileDataDB.prototype.init = function () {
+    //--
+};
+
+FileDataDB.prototype.__ensureInitialized = function (callback) {
+    //--
+    var that = this;
 
     //--
-    var indexedDB = window._indexedDB || window.webkitIndexedDB || window.mozIndexedDB || window.OIndexedDB || window.msIndexedDB;
-    var dbVersion = 1;
+    if (this.db) {
+        callback(this.db);
+        return;
+    }
 
-    var FileDataDB = function (appName, folder) {
-        //--
-        this.db = null;
-        this.appName = appName;
-        this.folder = folder;
+    //--
+    function errorHandler(e) {
+        console.log('Error', e);
+    }
+
+    //--
+    var request = indexedDB.open(this.appName, dbVersion);
+
+    //--
+    request.onsuccess = function (e) {
+        that.db = e.target.result;
+        callback(that.db);
+    };
+    
+    var folder = this.folder;
+
+    //--
+    request.onupgradeneeded = function (e) {
+        var db = e.target.result;
+        db.onerror = errorHandler;
+        if (db.objectStoreNames.contains(folder)) {
+            db.deleteObjectStore(folder);
+        }
+        db.createObjectStore(folder);
     };
 
-    FileDataDB.prototype.init = function () {
-        //--
-    };
+    //--
+    request.onerror = errorHandler;
+};
 
-    FileDataDB.prototype.__ensureInitialized = function (callback) {
-        //--
-        var that = this;
+FileDataDB.prototype.getFiles = function (callback) {
+    //--
+    function errorHandler(e) {
+        console.log('Error', e);
+        callback(null, null);
+    }
+    
+    var folder = this.folder;
 
+    //--
+    function onInitDB(db) {
         //--
-        if (this.db) {
-            callback(this.db);
-            return;
-        }
-
-        //--
-        function errorHandler(e) {
-            console.log('Error', e);
-        }
-
-        //--
-        var request = indexedDB.open(this.appName, dbVersion);
+        var trans = db.transaction([folder], "readwrite");
+        var store = trans.objectStore(folder);
+        var request = store.openCursor();
 
         //--
         request.onsuccess = function (e) {
-            that.db = e.target.result;
-            callback(that.db);
-        };
-        
-        var folder = this.folder;
-
-        //--
-        request.onupgradeneeded = function (e) {
-            var db = e.target.result;
-            db.onerror = errorHandler;
-            if (db.objectStoreNames.contains(folder)) {
-                db.deleteObjectStore(folder);
+            var cursor = e.target.result;
+            if (cursor) {
+                callback(cursor.key, cursor.value);
+                cursor.continue();
+            } else {
+                callback(null, null);
             }
-            db.createObjectStore(folder);
         };
 
         //--
         request.onerror = errorHandler;
-    };
+    }
 
-    FileDataDB.prototype.getFiles = function (callback) {
+    //--
+    this.__ensureInitialized(onInitDB);
+};
+
+FileDataDB.prototype.destroy = function (id, callback) {
+    //--
+    function errorHandler(e) {
+        console.log('Error', e);
+        callback(false);
+    }
+    
+    var folder = this.folder;
+
+    //--
+    function onInitDB(db) {
         //--
-        function errorHandler(e) {
-            console.log('Error', e);
-            callback(null, null);
-        }
-        
-        var folder = this.folder;
-
-        //--
-        function onInitDB(db) {
-            //--
-            var trans = db.transaction([folder], "readwrite");
-            var store = trans.objectStore(folder);
-            var request = store.openCursor();
-
-            //--
-            request.onsuccess = function (e) {
-                var cursor = e.target.result;
-                if (cursor) {
-                    callback(cursor.key, cursor.value);
-                    cursor.continue();
-                } else {
-                    callback(null, null);
-                }
-            };
-
-            //--
-            request.onerror = errorHandler;
-        }
+        var trans = db.transaction([folder], "readwrite");
+        var store = trans.objectStore(folder);
+        var request = store.delete(id);
 
         //--
-        this.__ensureInitialized(onInitDB);
-    };
-
-    FileDataDB.prototype.destroy = function (id, callback) {
-        //--
-        function errorHandler(e) {
-            console.log('Error', e);
-            callback(false);
-        }
-        
-        var folder = this.folder;
+        request.onsuccess = function (e) {
+            callback(true);
+        };
 
         //--
-        function onInitDB(db) {
-            //--
-            var trans = db.transaction([folder], "readwrite");
-            var store = trans.objectStore(folder);
-            var request = store.delete(id);
+        request.onerror = errorHandler;
+    }
 
-            //--
-            request.onsuccess = function (e) {
-                callback(true);
-            };
+    //--
+    this.__ensureInitialized(onInitDB);
+};
 
-            //--
-            request.onerror = errorHandler;
-        }
+FileDataDB.prototype.load = function (id, callback) {
+    //--
+    function errorHandler(e) {
+        console.log('Error', e);
+        callback(null);
+    }
+    
+    var folder = this.folder;
+
+    //--
+    function onInitDB(db) {
+        //--
+        var trans = db.transaction([folder], "readwrite");
+        var store = trans.objectStore(folder);
+        var request = store.get(id);
 
         //--
-        this.__ensureInitialized(onInitDB);
-    };
-
-    FileDataDB.prototype.load = function (id, callback) {
-        //--
-        function errorHandler(e) {
-            console.log('Error', e);
-            callback(null);
-        }
-        
-        var folder = this.folder;
+        request.onsuccess = function (e) {
+            callback(e.target.result);
+        };
 
         //--
-        function onInitDB(db) {
-            //--
-            var trans = db.transaction([folder], "readwrite");
-            var store = trans.objectStore(folder);
-            var request = store.get(id);
+        request.onerror = errorHandler;
+    }
 
-            //--
-            request.onsuccess = function (e) {
-                callback(e.target.result);
-            };
+    //--
+    this.__ensureInitialized(onInitDB);
+};
 
-            //--
-            request.onerror = errorHandler;
+FileDataDB.prototype.save = function (blob, id, callback) {
+    //--
+    function errorHandler(e) {
+        console.log('Error', e);
+        callback(null);
+    }
+    
+    var folder = this.folder;
+
+    //--
+    function onInitDB(db) {
+        //--
+        if (id == null) {
+            id = new Date().valueOf();
         }
 
         //--
-        this.__ensureInitialized(onInitDB);
-    };
-
-    FileDataDB.prototype.save = function (blob, id, callback) {
-        //--
-        function errorHandler(e) {
-            console.log('Error', e);
-            callback(null);
-        }
-        
-        var folder = this.folder;
+        var trans = db.transaction([folder], "readwrite");
+        var store = trans.objectStore(folder);
+        var request = store.put(blob, id);
 
         //--
-        function onInitDB(db) {
-            //--
-            if (id == null) {
-                id = new Date().valueOf();
-            }
-
-            //--
-            var trans = db.transaction([folder], "readwrite");
-            var store = trans.objectStore(folder);
-            var request = store.put(blob, id);
-
-            //--
-            request.onsuccess = function (e) {
-                callback(id);
-            };
-
-            //--
-            request.onerror = errorHandler;
-        }
+        request.onsuccess = function (e) {
+            callback(id);
+        };
 
         //--
-        this.__ensureInitialized(onInitDB);
-    };
+        request.onerror = errorHandler;
+    }
 
-    utils.FileDataDB = FileDataDB;
-}());
+    //--
+    this.__ensureInitialized(onInitDB);
+};
+
+export { FileDataDB };
