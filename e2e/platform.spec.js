@@ -35,8 +35,8 @@ test.describe('platform', () => {
       app.gallery.open(); app.gallery.__newProject();
     }, canShare);
     const box = await page.locator('#canvas').boundingBox();
-    await page.mouse.move(box.x + 50, box.y + 50); await page.mouse.down();
-    await page.mouse.move(box.x + 150, box.y + 90, { steps: 10 }); await page.mouse.up();
+    await page.mouse.move(box.x + 250, box.y + 250); await page.mouse.down();
+    await page.mouse.move(box.x + 350, box.y + 290, { steps: 10 }); await page.mouse.up();
     await page.evaluate(() => app.gallery.open());
     await page.locator('#save-name').fill('sunset');
     await page.locator('#save-yes-btn').click();

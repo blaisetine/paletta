@@ -129,13 +129,16 @@ Gallery.prototype.init = function () {
     }
 };
 
-Gallery.prototype.open = function () {
+// Shows the gallery, asking to save unsaved work first; `after` runs once that is settled.
+Gallery.prototype.open = function (after) {
     //--
     this.mainframe.style.display = 'none';
     this.gallery.style.display = 'block';
     //--
     if (app.device.isCanvasDirty) {
-        this.__save(null);
+        this.__save(typeof after === 'function' ? after : null);
+    } else if (typeof after === 'function') {
+        after();
     }
     return false;
 };

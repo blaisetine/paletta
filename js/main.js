@@ -107,6 +107,56 @@ Application.prototype.requestPersistence = async function () {
     }
 };
 
+// Offline support (sw.js). A new version waits until the user agrees to reload, after saving.
+Application.prototype.registerServiceWorker = function () {
+    //--
+    var that = this;
+    if (!('serviceWorker' in navigator) || window.location.protocol === 'file:') {
+        return;
+    }
+    var offered = false;
+    function offer(worker) {
+        if (offered) {
+            return;
+        }
+        offered = true;
+        toast('A new version of Paletta is ready.', {timeout: 0, action: {label: 'Reload', run: function () {
+            that.gallery.open(function () { worker.postMessage('skipWaiting'); });
+        }}});
+    }
+    var reloading = false;
+    navigator.serviceWorker.addEventListener('controllerchange', function () {
+        if (offered && !reloading) {         // only the version the user agreed to; never the first install
+            reloading = true;
+            window.location.reload();
+        }
+    });
+    navigator.serviceWorker.register('sw.js').then(function (registration) {
+        if (!registration) {
+            return;                         // registration blocked (automation)
+        }
+        if (registration.waiting && navigator.serviceWorker.controller) {
+            offer(registration.waiting);
+        }
+        registration.addEventListener('updatefound', function () {
+            var worker = registration.installing;
+            worker.addEventListener('statechange', function () {
+                if (worker.state === 'installed' && navigator.serviceWorker.controller) {
+                    offer(worker);
+                }
+            });
+        });
+        // an installed app rarely navigates, which is when browsers check for updates themselves
+        document.addEventListener('visibilitychange', function () {
+            if (document.visibilityState === 'visible') {
+                registration.update().catch(function () {});
+            }
+        });
+    }, function (e) {
+        console.log('Service worker not registered', e);
+    });
+};
+
 Application.prototype.start = async function () {
     //--
     var that = this;
@@ -141,6 +191,7 @@ Application.prototype.start = async function () {
     if (this.playback.enabled) {
         this.playback.run();
     }
+    this.registerServiceWorker();
     this.started = true;
 };
 

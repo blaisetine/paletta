@@ -9,7 +9,7 @@ export default [
     languageOptions: {
       ecmaVersion: 2022,
       sourceType: 'module',
-      globals: { ...globals.browser, app: 'readonly', FB: 'readonly', Dropbox: 'readonly' },
+      globals: { ...globals.browser, app: 'readonly' },
     },
     rules: {
       'no-unused-vars': ['warn', { args: 'none' }],
@@ -20,6 +20,14 @@ export default [
   {
     files: ['tests/**/*.js', 'e2e/**/*.js', 'bench/**/*.{js,mjs}', '*.config.js'],
     languageOptions: { ecmaVersion: 2022, sourceType: 'module', globals: { ...globals.node, ...globals.browser } },
+  },
+  {
+    files: ['sw.js'],
+    languageOptions: { globals: { ...globals.serviceworker } },
+  },
+  {
+    files: ['scripts/**/*.mjs'],
+    languageOptions: { ecmaVersion: 2022, sourceType: 'module', globals: { ...globals.node } },
   },
   {
     // page.evaluate() bodies run in the page, where the app and the input.spec helpers are globals

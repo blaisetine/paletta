@@ -46,11 +46,13 @@ async function paint(page) {
     for (let i = 1; i <= 15; i++) await page.mouse.move(box.x + x0 + i * dx, box.y + y0 + i * dy);
     await page.mouse.up();
   };
-  await line(40, 40, 9, 4);
+  await line(240, 240, 9, 4);                                   // clear of the start button
   await page.evaluate(() => app.layerPanel.addLayer(true));
-  await line(60, 160, 8, -5);
+  await line(260, 360, 8, -5);
   await page.evaluate(() => app.layerPanel.toggleLayerVisible(0));
-  return state(page);
+  const s = await state(page);
+  expect(s.map((l) => l.sum > 0)).toEqual([true, true]);      // both layers really hold paint
+  return s;
 }
 
 async function saveAs(page, name) {
