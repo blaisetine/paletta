@@ -281,6 +281,22 @@ ColorPicker.prototype.onTouchWindow = function (event) {
     event.stopPropagation();
 };
 
+// The swatch colours as '#rrggbb', '' for an empty one.
+ColorPicker.prototype.getSwatches = function () {
+    //--
+    return Array.prototype.map.call(this.swatches.children, function (swatch) {
+        var color = swatch.style.backgroundColor;
+        return color ? utils.csscolor2hex(color).toLowerCase() : '';
+    });
+};
+
+ColorPicker.prototype.setSwatches = function (colors) {
+    //--
+    Array.prototype.forEach.call(this.swatches.children, function (swatch, i) {
+        swatch.style.backgroundColor = colors[i] || '';
+    });
+};
+
 ColorPicker.prototype.onClickSwatches = function (event) {
     //--
     var swatch = event.target;
@@ -293,6 +309,7 @@ ColorPicker.prototype.onClickSwatches = function (event) {
         var rgb = utils.hsv2rgb(this.colorHSV);
         var hex = utils.rgb2hex(rgb);
         swatch.style.backgroundColor = hex;
+        app.preferences.save('swatches', this.getSwatches());
     } else {
         //--
         var color = swatch.style.backgroundColor;

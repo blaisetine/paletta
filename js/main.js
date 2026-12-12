@@ -15,6 +15,7 @@ import { BrushTool, CleanBrushTool, EraserTool, EyeDropperTool, OpacityTool, Pen
 import { Playback } from './playback.js';
 import { Reference } from './reference.js';
 import { Settings } from './settings.js';
+import { Preferences } from './preferences.js';
 import { ProjectStore } from './storage.js';
 import { toast, describeError } from './toast.js';
 import { Toolbar } from './toolbar.js';
@@ -41,6 +42,7 @@ var Application = function () {
     this.reference    = new Reference();
 
     this.storage      = new ProjectStore({onBlocked: function (blocked) { blockedToast(blocked); }});
+    this.preferences  = new Preferences(this.storage);
     this.started      = false;
 
     this.gallery      = new Gallery();
@@ -102,7 +104,7 @@ Application.prototype.requestPersistence = async function () {
         await this.storage.setSetting('persistNoticeShown', true);
         toast('This browser may clear stored paintings after a while. Use Export \u2192 project to keep backups.',
               {timeout: 10000});
-    } catch (e) {
+    } catch {
         // not worth bothering the user about
     }
 };
@@ -179,25 +181,81 @@ Application.prototype.start = async function () {
     this.toolbar.init();
     this.eyeDropper.init();
     this.history.init();
+    await this.restorePreferences();
 
     //--
     var startButton = document.getElementById('startButton');
     startButton.addEventListener('click', function (e) { that.toolbar.toggle(); }, false);
 
     //--
-    window.addEventListener('resize', function () { that.onResize(); }, false);
+    var resizeFrame = 0;
+    function onResize() {
+        if (!resizeFrame) {
+            resizeFrame = window.requestAnimationFrame(function () { resizeFrame = 0; that.onResize(); });
+        }
+    }
+    window.addEventListener('resize', onResize, false);
+    window.addEventListener('orientationchange', onResize, false);
 
     //--
     if (this.playback.enabled) {
         this.playback.run();
     }
     this.registerServiceWorker();
+    this.noteStandaloneStorage();
     this.started = true;
+};
+
+// Applies the remembered tool sizes, opacity, colour, swatches and reference panel.
+Application.prototype.restorePreferences = async function () {
+    //--
+    var v = await this.preferences.restore();
+    var device = this.device;
+    if (v['tool.sizes']) {
+        v['tool.sizes'].forEach(function (size, tool) {
+            if (size !== null) {
+                device.setBrushSize(tool, size);
+            }
+        });
+    }
+    if (v['tool.opacity'] !== undefined) {
+        device.setBrushOpacity(v['tool.opacity']);
+    }
+    if (v['brush.color'] !== undefined) {
+        this.colorPicker.setColor(v['brush.color']);      // the picker's display follows
+    }
+    if (v['swatches']) {
+        this.colorPicker.setSwatches(v['swatches']);
+    }
+    if (v['reference.image'] || v['reference.size']) {
+        this.reference.restore(v['reference.image'], v['reference.size'], v['reference.view']);
+    }
+};
+
+// iOS gives a home-screen app its own storage, apart from Safari's: say so once, while it is empty.
+Application.prototype.noteStandaloneStorage = async function () {
+    //--
+    var standalone = (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches) || navigator.standalone === true;
+    if (!standalone || !this.storage.available) {
+        return;
+    }
+    try {
+        if ((await this.storage.list()).length || await this.storage.getSetting('note.standalone')) {
+            return;
+        }
+        await this.storage.setSetting('note.standalone', true);
+        toast('This app keeps its own paintings, apart from the browser\u2019s. To bring paintings over, ' +
+              'use Export \u2192 Project in the browser, then Import here.', {timeout: 12000});
+    } catch {
+        // not worth bothering the user about
+    }
 };
 
 Application.prototype.onResize = function () {
     //--
     this.toolbar.onResize();
+    this.device.refit();
+    this.gallery.onResize();
 };
 
 Application.prototype.moveToTopWindow = function (popUpWindow) {

@@ -79,6 +79,8 @@ var Device = function () {
     this.last_brushSize = 0;
     this.isCanvasDirty = false;
     this.projectCreated = 0;            // ms since epoch, kept across saves of an opened painting
+    this.viewIsFit = false;             // the view is the automatic fit (it follows window resizes)
+    this.__fitting = false;
     this.isCanvasRotated = false;
     this.resetBrushColor = false;
 
@@ -261,13 +263,38 @@ Device.prototype.reset = function (canvasWidth, canvasHeight, bgColor) {
     this.doc.reset(canvasWidth, canvasHeight, bgColor);
 
     //--
-    var cvTransform = {
-        tx: (window.innerWidth - canvasWidth) >> 1,
-        ty: (window.innerHeight - canvasHeight) >> 1,
-        s:  Math.min(window.innerWidth / canvasWidth, window.innerHeight / canvasHeight),
+    this.__applyFit();
+};
+
+// The whole canvas, centred in the window.
+Device.prototype.__applyFit = function () {
+    //--
+    var w = this.canvasWidth, h = this.canvasHeight;
+    this.__fitting = true;
+    this.updateTransform({
+        tx: (window.innerWidth - w) >> 1,
+        ty: (window.innerHeight - h) >> 1,
+        s:  Math.min(window.innerWidth / w, window.innerHeight / h),
         r:  0
-    };
-    this.updateTransform(cvTransform);
+    });
+    this.__fitting = false;
+};
+
+// After a window resize or rotation: the automatic fit follows the window; a view the user zoomed
+// or moved keeps its scale and rotation, with the canvas centre pulled back into the window.
+Device.prototype.refit = function () {
+    //--
+    if (!this.cvTransform || !this.canvasWidth) {
+        return;
+    }
+    if (this.viewIsFit) {
+        this.__applyFit();
+        return;
+    }
+    var t = this.cvTransform;
+    var cx = Math.min(Math.max(t.tx + this.canvasWidth / 2, 0), window.innerWidth);
+    var cy = Math.min(Math.max(t.ty + this.canvasHeight / 2, 0), window.innerHeight);
+    this.updateTransform({tx: cx - this.canvasWidth / 2, ty: cy - this.canvasHeight / 2, s: t.s, r: t.r});
 };
 
 // Decodes a project file (v1, or v0 from older versions) and makes it the open document.
@@ -360,6 +387,9 @@ Device.prototype.setBrushColor = function (color) {
     // Convert from BRGA to RGBA
     this.brushColor = utils.rgba2bgra(color);
     this.resetBrushColor = true;
+    if (app.preferences) {
+        app.preferences.save('brush.color', color);
+    }
 };
 
 Device.prototype.getBrushOpacity = function () {
@@ -372,6 +402,9 @@ Device.prototype.setBrushOpacity = function (opacity) {
     app.trace('{"id":"setBrushOpacity","opacity":' + opacity + '}');
     //--
     this.opacity = opacity;
+    if (app.preferences) {
+        app.preferences.save('tool.opacity', opacity);
+    }
 };
 
 Device.prototype.getBrushSize = function (paintTool) {
@@ -386,6 +419,9 @@ Device.prototype.setBrushSize = function (paintTool, size) {
     //--
     var scaled_size = Math.ceil(size * window.devicePixelRatio);
     this.toolSizes[paintTool] = size;
+    if (app.preferences) {
+        app.preferences.save('tool.sizes', Array.from(this.toolSizes, function (s) { return s === undefined ? null : s; }));
+    }
     switch (paintTool) {
     case PaintTool.BRUSH:
         this.brushWidth = scaled_size;
@@ -1504,6 +1540,8 @@ Device.prototype.updateTransform = function (cvTransform) {
     //--
     this.cvTransform = cvTransform;
     this.positionChanged = true;
+    // any transform but the automatic fit is the user's view (hand tool, wheel, gestures, palm restore)
+    this.viewIsFit = !!this.__fitting;
 };
 
 export { Device };

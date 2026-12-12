@@ -25,6 +25,21 @@ var Reference = function () {
     this.positionChanged = true;
     this.screenToCanvas = null;
     this.cvTransform = null;
+    this.pendingView = null;    // a remembered view, applied when the image is next laid out
+};
+
+// Brings back the remembered image, panel size and view (they show at the next open).
+Reference.prototype.restore = function (image, size, view) {
+    //--
+    if (size) {
+        this.reference.style.width  = size.width + 'px';
+        this.reference.style.height = size.height + 'px';
+    }
+    if (image) {
+        this.file = image;
+        this.pendingView = view || null;
+        this.onSizeChanged = true;
+    }
 };
 
 Reference.prototype.init = function () {
@@ -44,7 +59,13 @@ Reference.prototype.init = function () {
 
     //--
     var file = document.getElementById('reference-file');
-    file.addEventListener('change', function (e) { that.__onLoadFromLocalDrive(e.target.files[0]); }, false);
+    file.addEventListener('change', function (e) {
+        var picked = e.target.files[0];
+        if (picked) {
+            app.preferences.save('reference.image', picked);
+        }
+        that.__onLoadFromLocalDrive(picked);
+    }, false);
     var browseButton = document.getElementById('reference-file-browse-btn');
     browseButton.addEventListener('click', function () { file.click(); }, false);
 
@@ -139,7 +160,9 @@ Reference.prototype.__onLoadFromLocalDrive = function (file) {
     //--
     var url = URL.createObjectURL(file);
     var img = new Image();
+    img.onerror = function () { URL.revokeObjectURL(url); };
     img.onload = function () {
+        URL.revokeObjectURL(url);
         //--
         var scaleX = that.imageWidth / img.width;
         var scaleY = that.imageHeight / img.height;
@@ -153,7 +176,8 @@ Reference.prototype.__onLoadFromLocalDrive = function (file) {
         //--
         var x0 = (that.imageWidth - width) >> 1;
         var y0 = (that.imageHeight - height) >> 1;
-        var cvTransform = {tx: x0, ty: y0, s: 1, r: 0};
+        var cvTransform = that.pendingView || {tx: x0, ty: y0, s: 1, r: 0};
+        that.pendingView = null;
         that.updateTransform(cvTransform);
 
         // rebind the eyeDropper
@@ -192,6 +216,7 @@ Reference.prototype.__onResize = function (event) {
          || this.height != rect.height)
         {
             this.__onSizeChanged();
+            app.preferences.save('reference.size', {width: rect.width, height: rect.height});
         }
         break;
     }
@@ -263,6 +288,9 @@ Reference.prototype.updateTransform = function (cvTransform) {
     //--
     this.cvTransform = cvTransform;
     this.positionChanged = true;
+    if (this.file) {
+        app.preferences.save('reference.view', {tx: cvTransform.tx, ty: cvTransform.ty, s: cvTransform.s, r: cvTransform.r});
+    }
 };
 
 export { Reference };

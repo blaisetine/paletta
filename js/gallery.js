@@ -109,8 +109,11 @@ Gallery.prototype.init = function () {
 
     //--
     this.newProjBgColor.value = utils.rgb2hex(Globals.DEFAULT_CANVAS_COLOR);
-    this.newProjWidth.value   = Math.min(window.innerWidth, Globals.MAX_CANVAS_WIDTH);
-    this.newProjHeight.value  = Math.min(window.innerHeight, Globals.MAX_CANVAS_HEIGHT);
+    this.sizeTyped = false;
+    this.onResize();
+    var typed = function () { that.sizeTyped = true; };
+    this.newProjWidth.addEventListener('input', typed, false);
+    this.newProjHeight.addEventListener('input', typed, false);
 
     //--
     this.files = document.getElementById('gallery-files');
@@ -141,6 +144,16 @@ Gallery.prototype.open = function (after) {
         after();
     }
     return false;
+};
+
+// The new-painting size follows the window (after a rotation too), unless the user typed one.
+Gallery.prototype.onResize = function () {
+    //--
+    if (!this.newProjWidth || this.sizeTyped) {
+        return;
+    }
+    this.newProjWidth.value  = Math.min(window.innerWidth, Globals.MAX_CANVAS_WIDTH);
+    this.newProjHeight.value = Math.min(window.innerHeight, Globals.MAX_CANVAS_HEIGHT);
 };
 
 Gallery.prototype.close = function () {
