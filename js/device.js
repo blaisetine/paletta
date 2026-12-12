@@ -332,17 +332,22 @@ Device.prototype.reset = function (canvasWidth, canvasHeight, bgColor) {
     this.__applyFit();
 };
 
-// The whole canvas, centred in the window.
+// The whole canvas, centred in the window. A canvas within two device pixels of the window's size in
+// device pixels (the default for a new painting) is shown 1:1 with them, and the canvas corner always
+// lands on a device pixel, so strokes stay sharp at any devicePixelRatio.
 Device.prototype.__applyFit = function () {
     //--
     var w = this.canvasWidth, h = this.canvasHeight;
+    var W = window.innerWidth, H = window.innerHeight, dpr = window.devicePixelRatio || 1;
+    var s = Math.min(W / w, H / h);
+    if (Math.abs(s * dpr - 1) * Math.max(w, h) <= 2) {
+        s = 1 / dpr;
+    }
+    // the transform scales about the canvas centre
+    var left = Math.round((W - w * s) / 2 * dpr) / dpr;
+    var top  = Math.round((H - h * s) / 2 * dpr) / dpr;
     this.__fitting = true;
-    this.updateTransform({
-        tx: (window.innerWidth - w) >> 1,
-        ty: (window.innerHeight - h) >> 1,
-        s:  Math.min(window.innerWidth / w, window.innerHeight / h),
-        r:  0
-    });
+    this.updateTransform({ tx: left - w * (1 - s) / 2, ty: top - h * (1 - s) / 2, s: s, r: 0 });
     this.__fitting = false;
 };
 

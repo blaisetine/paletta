@@ -152,9 +152,21 @@ Gallery.prototype.onResize = function () {
     if (!this.newProjWidth || this.sizeTyped) {
         return;
     }
-    this.newProjWidth.value  = Math.min(window.innerWidth, Globals.MAX_CANVAS_WIDTH);
-    this.newProjHeight.value = Math.min(window.innerHeight, Globals.MAX_CANVAS_HEIGHT);
+    var size = defaultCanvasSize();
+    this.newProjWidth.value  = size.width;
+    this.newProjHeight.value = size.height;
 };
+
+// The window in device pixels, scaled down uniformly to the largest canvas: a new painting is then
+// drawn 1:1 with the screen's pixels (the fit shows it at 1/devicePixelRatio).
+function defaultCanvasSize() {
+    //--
+    var dpr = window.devicePixelRatio || 1;
+    var w = window.innerWidth * dpr, h = window.innerHeight * dpr;
+    var k = Math.min(1, Globals.MAX_CANVAS_WIDTH / w, Globals.MAX_CANVAS_HEIGHT / h);
+    return { width:  Math.max(Globals.MIN_CANVAS_WIDTH, Math.round(w * k)),
+             height: Math.max(Globals.MIN_CANVAS_HEIGHT, Math.round(h * k)) };
+}
 
 Gallery.prototype.close = function () {
     //--
