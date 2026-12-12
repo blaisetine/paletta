@@ -15,6 +15,7 @@ var Globals = {
     EYEDROPPER_TIMEOUT:     1000,  // 1 sec
     GALLERY_THUMBNAIL_SIZE: 150,
     MAX_BRUSH_LEVELS:       256,  // brush pressure levels   
+    MAX_LAYERS:             64,   // a 2048² painting at the cap holds 1 GiB of layers
 };
 
 //--
