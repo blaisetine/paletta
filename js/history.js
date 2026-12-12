@@ -18,10 +18,11 @@ var RecordType = {
 var History = function () {
     //--
     this.layerPanel = null;
+    /** @type {import('./document.js').PaintDocument | null} */
+    this.doc = null;
 
     //--
-    this.activeLayer = 0;
-    this.colorBufferPrev = null;
+    this.colorBufferPrev = null;    // active layer pixels before the current stroke
 
     //--
     this.canvasWidth = 0;
@@ -35,7 +36,21 @@ var History = function () {
 History.prototype.init = function () {
     //--
     this.layerPanel = app.layerPanel;
+    this.attachDocument(app.document);
 };
+
+History.prototype.attachDocument = function (doc) {
+    //--
+    var that = this;
+    this.doc = doc;
+    doc.on('reset', function () { that.reset(doc.width, doc.height); });
+    doc.on('layers', function () { that.__snapshot(); });
+    doc.on('active', function () { that.__snapshot(); });
+};
+
+Object.defineProperty(History.prototype, 'activeLayer', {
+    get: function () { return this.doc.activeLayer; }
+});
 
 History.prototype.reset = function (canvasWidth, canvasHeight) {
     //--
@@ -53,10 +68,10 @@ History.prototype.reset = function (canvasWidth, canvasHeight) {
     app.historyNext.enable(false);
 };
 
-History.prototype.setActiveLayer = function (layer) {
+History.prototype.__snapshot = function () {
     //--
-    this.activeLayer = layer;
-    this.colorBufferPrev = new Uint32Array(layer.colorBuffer);
+    var layer = this.doc.activeLayer;
+    this.colorBufferPrev = layer ? new Uint32Array(layer.colorBuffer) : null;
 };
 
 History.prototype.addLayerNew = function (index) {
@@ -274,17 +289,8 @@ History.prototype.__revertLayerDraw = function (index, change) {
     change.data.rects = reversed;
 
     //--
-    layer.previewUpdate = true;
-    if (this.layerPanel.visible) {
-        this.layerPanel.updatePreviews();
-    }
-
-    //--
-    var layerIndex = this.layerPanel.getLayers().indexOf(layer);
-    console.assert(layerIndex >= 0, 'undo record for a layer that is not in the document');
-    if (layerIndex < this.layerPanel.getActiveLayerIndex()) {
-        app.device.updateBackBuffer();
-    }
+    console.assert(this.doc.layers.indexOf(layer) >= 0, 'undo record for a layer that is not in the document');
+    this.doc.layerChanged(layer, 'pixels');
     app.device.present(0, 0, canvasWidth, canvasHeight);
 };
 

@@ -1,5 +1,6 @@
 /* Copyright 2014, Blaise Tine. */
 
+import { PaintDocument } from './document.js';
 import * as utils from './utils.js';
 import { ColorPicker } from './colorPicker.js';
 import { DeviantArt } from './deviantArt-client.js';
@@ -31,6 +32,7 @@ var Application = function () {
     this.logger       = null;//new Worker('src/logger.js');
     this.playback     = new Playback(false);
     this.touch        = new utils.Touch();
+    this.document     = new PaintDocument();
     this.device       = new Device();
     this.toolbar      = new Toolbar();
     this.layerPanel   = new LayerPanel();

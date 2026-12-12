@@ -24,11 +24,8 @@ var LayerPanel = function () {
     this.pageSlider = new PageSlider();
 
     //--
-    this.canvasWidth = 0;
-    this.canvasHeight = 0;
-    this.layers = null;
-    this.activeLayerIndex = -1;
-    this.activeLayer = null;
+    /** @type {import('./document.js').PaintDocument | null} */
+    this.doc = null;
     this.IDs = 0;
     this.previewBuffer = null;
     this.previewBuffer32 = null;
@@ -46,6 +43,7 @@ LayerPanel.prototype.init = function () {
     //--
     this.device  = app.device;
     this.history = app.history;
+    this.attachDocument(app.document);
     this.layerPanel = document.getElementById('layers');
     this.container = document.getElementById('layers-container');
 
@@ -128,17 +126,48 @@ LayerPanel.prototype.init = function () {
     app.touch.attach(this.layerPanel, TouchEvent.START | TouchEvent.MOVE, function (event) {that.__onTouch(event);});
 };
 
-LayerPanel.prototype.reset = function (canvasWidth, canvasHeight) {
-    //--
-    this.canvasWidth  = canvasWidth;
-    this.canvasHeight = canvasHeight;
+// The layer stack and the active layer live in the document; the panel renders them.
+Object.defineProperties(LayerPanel.prototype, {
+    layers:           { get: function () { return this.doc.layers; } },
+    activeLayer:      { get: function () { return this.doc.activeLayer; } },
+    activeLayerIndex: { get: function () { return this.doc.activeIndex; } },
+    canvasWidth:      { get: function () { return this.doc.width; } },
+    canvasHeight:     { get: function () { return this.doc.height; } },
+});
 
+LayerPanel.prototype.attachDocument = function (doc) {
+    //--
+    var that = this;
+    this.doc = doc;
+    doc.on('reset', function () { that.reset(); });
+    doc.on('layers', function () { that.__renderActive(); });
+    doc.on('active', function () { that.__renderActive(); });
+    doc.on('layer', function (e) {
+        if (e.what === 'pixels') {
+            e.layer.previewUpdate = true;
+            if (that.visible) {
+                that.updatePreviews();
+            }
+        }
+    });
+};
+
+LayerPanel.prototype.reset = function () {
     //--
     this.pageSlider.reset();
-    this.layers = [];
-    this.activeLayerIndex = -1;
-    this.activeLayer = null;
     this.IDs = 0;
+};
+
+LayerPanel.prototype.__renderActive = function () {
+    //--
+    var layers = this.layers;
+    var active = this.activeLayer;
+    for (var i = 0, n = layers.length; i < n; ++i) {
+        var div = layers[i].__div;
+        if (div) {
+            div.style.backgroundColor = (layers[i] === active) ? '#646464' : '#7f7f7f';
+        }
+    }
 };
 
 LayerPanel.prototype.open = function () {
@@ -489,12 +518,13 @@ LayerPanel.prototype.__renderLayerPreviewBE = function (layer) {
 LayerPanel.prototype.newLayer = function (opacity, blendMode, visible, locked, colorBuffer, history) {
     //--
     var layer = this.__createLayer(opacity, blendMode, visible, locked, colorBuffer);
-    var index = this.layers.push(layer) - 1;
+    var index = this.layers.length;
 
     //--
     var layerDiv = this.__createLayerDiv(layer, index);
     this.__renderLayer(layer, index);
     this.pageSlider.addItem(0, layerDiv);
+    this.doc.insertLayer(index, layer);
 
     //--
     if (history) {
@@ -550,9 +580,9 @@ LayerPanel.prototype.mergeLayer = function (index) {
 
     //--
     this.pageSlider.removeItem(this.layers.length - 1 - index);
-    this.layers.splice(index, 1);
+    this.doc.layerChanged(dstLayer, 'pixels');
+    this.doc.removeLayer(index);
 
-    //--
     //--
     var layers = this.layers;
     for (var i = index, n = layers.length; i < n; ++i) {
@@ -561,7 +591,7 @@ LayerPanel.prototype.mergeLayer = function (index) {
     this.__renderLayerPreview(dstLayer);
 
     //--
-    this.setActiveLayer(index - 1, true);
+    this.setActiveLayer(index - 1);
 
     //--
     this.device.present(0, 0, this.canvasWidth, this.canvasHeight);
@@ -574,10 +604,11 @@ LayerPanel.prototype.unmergeLayer = function (indexFrom, layerFrom, layerTo) {
     //--
     var dstLayer = this.layers[indexFrom - 1];
     dstLayer.colorBuffer.set(layerTo.colorBuffer);
+    this.doc.layerChanged(dstLayer, 'pixels');
 
     //--
-    this.layers.splice(indexFrom, 0, layerFrom);
-    this.pageSlider.addItem(this.layers.length - 1 - indexFrom, layerFrom.__div);
+    this.pageSlider.addItem(this.layers.length - indexFrom, layerFrom.__div);
+    this.doc.insertLayer(indexFrom, layerFrom);
 
     //--
     var layers = this.layers;
@@ -587,7 +618,7 @@ LayerPanel.prototype.unmergeLayer = function (indexFrom, layerFrom, layerTo) {
     this.__renderLayerPreview(dstLayer);
 
     //--
-    this.setActiveLayer(indexFrom, true);
+    this.setActiveLayer(indexFrom);
 
     //--
     this.device.present(0, 0, this.canvasWidth, this.canvasHeight);
@@ -598,8 +629,8 @@ LayerPanel.prototype.insertLayer = function (index, layer) {
     this.history.addLayerNew(index);
 
     //--
-    this.layers.splice(index, 0, layer);
-    this.pageSlider.addItem(this.layers.length - 1 - index, layer.__div);
+    this.pageSlider.addItem(this.layers.length - index, layer.__div);
+    this.doc.insertLayer(index, layer);
 
     //--
     var layers = this.layers;
@@ -608,7 +639,7 @@ LayerPanel.prototype.insertLayer = function (index, layer) {
     }
 
     //--
-    this.setActiveLayer(index, true);
+    this.setActiveLayer(index);
 
     //--
     this.device.present(0, 0, this.canvasWidth, this.canvasHeight);
@@ -626,7 +657,7 @@ LayerPanel.prototype.deleteLayer = function (index) {
 
     //--
     this.pageSlider.removeItem(this.layers.length - 1 - index);
-    this.layers.splice(index, 1);
+    this.doc.removeLayer(index);
 
     //--
     var layers = this.layers;
@@ -635,40 +666,13 @@ LayerPanel.prototype.deleteLayer = function (index) {
     }
 
     //--
-    var activeIndex = layers.indexOf(this.activeLayer);   // -1 when the active layer was deleted
-    this.setActiveLayer((activeIndex >= 0) ? activeIndex : Math.max(index - 1, 0), true);
-
-    //--
     this.device.present(0, 0, this.canvasWidth, this.canvasHeight);
 };
 
-// The active layer is tracked by object: indices shift when layers are inserted,
-// removed or moved. 'force' re-syncs the device (back buffer) and the history
-// snapshot after the layer array or a layer buffer changed.
-LayerPanel.prototype.setActiveLayer = function (index, force) {
+LayerPanel.prototype.setActiveLayer = function (index) {
     //--
     console.assert(index >= 0 && index < this.layers.length);
-    var layer = this.layers[index];
-    if (!force && layer === this.activeLayer) {
-        return;
-    }
-
-    //--
-    if (this.activeLayer && this.activeLayer !== layer) {
-        this.activeLayer.__div.style.backgroundColor = '#7f7f7f';
-    }
-    layer.__div.style.backgroundColor = '#646464';
-
-    //--
-    this.activeLayer = layer;
-    this.activeLayerIndex = index;
-
-    //--
-    this.device.setLayerWriteEnabled(!layer.locked && layer.visible);
-    this.device.setActiveLayer(index);
-
-    //--
-    this.history.setActiveLayer(layer);
+    this.doc.setActiveLayer(this.layers[index]);
 };
 
 LayerPanel.prototype.toggleLayerLocked = function (index) {
@@ -679,11 +683,7 @@ LayerPanel.prototype.toggleLayerLocked = function (index) {
     var locked = !layer.locked;
     layer.locked = locked;
     this.__renderLayerLocked(layer, locked);
-
-    //--
-    if (index == this.activeLayerIndex) {
-        this.device.setLayerWriteEnabled(!locked && layer.visible);
-    }
+    this.doc.layerChanged(layer, 'locked');
 };
 
 LayerPanel.prototype.toggleLayerVisible = function (index) {
@@ -697,21 +697,7 @@ LayerPanel.prototype.toggleLayerVisible = function (index) {
     var visible = !layer.visible;
     layer.visible = visible;
     this.__renderLayerVisible(layer, visible);
-
-    //--
-    if (index == this.activeLayerIndex) {
-        this.device.setLayerWriteEnabled(!layer.locked && visible);
-    }
-
-    //--
-    if (index < this.activeLayerIndex) {
-        this.device.updateBackBuffer();
-    }
-
-    //--
-    if ((this.activeLayerIndex + 1) == this.layers.length && !visible) {
-        this.device.clear();
-    }
+    this.doc.layerChanged(layer, 'visible');
 
     //--
     this.device.present(0, 0, this.canvasWidth, this.canvasHeight);
@@ -727,11 +713,7 @@ LayerPanel.prototype.setLayerOpacity = function (index, opacity) {
     //--
     layer.opacity = opacity;
     this.__renderLayerOpacity(layer, opacity);
-
-    //--
-    if (index < this.activeLayerIndex) {
-        this.device.updateBackBuffer();
-    }
+    this.doc.layerChanged(layer, 'opacity');
 
     //--
     this.device.present(0, 0, this.canvasWidth, this.canvasHeight);
@@ -749,11 +731,7 @@ LayerPanel.prototype.setLayerBlendMode = function (index, blendMode) {
     layer.blend = this.blendOps.getBlendFunction(blendMode);
     layer.merge = this.blendOps.getMergeFunction(blendMode);
     this.__renderLayerBlendMode(layer, blendMode);
-
-    //--
-    if (index < this.activeLayerIndex) {
-        this.device.updateBackBuffer();
-    }
+    this.doc.layerChanged(layer, 'blend');
 
     //--
     this.device.present(0, 0, this.canvasWidth, this.canvasHeight);
@@ -764,28 +742,17 @@ LayerPanel.prototype.moveLayer = function (fromIndex, toIndex, updateDisplayList
     this.history.addLayerMove(fromIndex, toIndex);
 
     //--
+    this.doc.moveLayer(fromIndex, toIndex);
     var layers = this.layers;
-    var fromLayer = layers[fromIndex];
-
-    //--
-    var step = (toIndex >= fromIndex) ? 1 : -1;
-    for (var i = fromIndex; i != toIndex; i += step) {
-        var layer = layers[i + step];
-        this.layers[i] = layer;
-        this.__renderLayerNumber(layer, i);
+    for (var i = Math.min(fromIndex, toIndex), n = Math.max(fromIndex, toIndex); i <= n; ++i) {
+        this.__renderLayerNumber(layers[i], i);
     }
-    this.layers[toIndex] = fromLayer;
-    this.__renderLayerNumber(fromLayer, toIndex);
 
     //--
     if (updateDisplayList) {
         var lastIndex = this.layers.length - 1;
         this.pageSlider.moveItem(lastIndex - fromIndex, lastIndex - toIndex);
     }
-
-    //--
-    // every layer between fromIndex and toIndex shifted: find the active one again
-    this.setActiveLayer(layers.indexOf(this.activeLayer), true);
 
     //--
     this.device.present(0, 0, this.canvasWidth, this.canvasHeight);

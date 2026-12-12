@@ -30,14 +30,16 @@ var Device = function () {
     this.history = null;
     this.dirtyRects = null;
     this.layerPanel = null;
+    /** @type {import('./document.js').PaintDocument | null} */
+    this.doc = null;
 
     //--
     this.context = null;
     this.canvas = null;
     this.displayBuffer = null;
     this.displayImage = null;
-    this.colorBuffer = null;
     this.backBuffer = null;
+    this.backBufferValid = false;   // composite of the visible layers below the active one
     this.stencilBuffer = null;
     this.stagingBuffer = null;
     this.aaBuffer = null;
@@ -53,12 +55,9 @@ var Device = function () {
     this.toolSizes = [];    // CSS px per paint tool, as given to setBrushSize
     this.opacity = 0;
     this.brushColor = 0x0;
-    this.bgColor = 0x0;
     this.loading = Globals.DEFAULT_BRUSH_LOAD;
     this.maxBrushSize = utils.ceilE(Globals.MAX_BRUSH_SIZE * window.devicePixelRatio);
     //--
-    this.canvasWidth = null;
-    this.canvasHeight = null;
     this.isStrokeStart = false;
     this.eyeDropperTimeoutID = null;
     this.prevCoords = {x:0, y:0};
@@ -75,10 +74,6 @@ var Device = function () {
     this.__draw = null;
     this.__onTouch = null;
 
-    //--
-    this.layers = null;
-    this.activeLayerIndex = 0;
-    this.isLayerWriteEnabled = true;
 
     //--
     this.screenToCanvas = null;
@@ -101,6 +96,7 @@ Device.prototype.init = function () {
     this.history     = app.history;
     this.dirtyRects  = app.dirtyRects;
     this.layerPanel  = app.layerPanel;
+    this.attachDocument(app.document);
 
     //--
     this.canvas  = document.getElementById('canvas');
@@ -115,6 +111,31 @@ Device.prototype.init = function () {
 
     //--
     this.initPaintTools();
+};
+
+// Canvas size, background, layers and the active layer are read from the document.
+Object.defineProperties(Device.prototype, {
+    canvasWidth:      { get: function () { return this.doc.width; } },
+    canvasHeight:     { get: function () { return this.doc.height; } },
+    bgColor:          { get: function () { return this.doc.bgColor; } },
+    layers:           { get: function () { return this.doc.layers; } },
+    activeLayerIndex: { get: function () { return this.doc.activeIndex; } },
+    colorBuffer:      { get: function () { var l = this.doc.activeLayer; return l ? l.colorBuffer : null; } },
+    isLayerWriteEnabled: { get: function () { var l = this.doc.activeLayer; return !!l && l.visible && !l.locked; } },
+});
+
+Device.prototype.attachDocument = function (doc) {
+    //--
+    var that = this;
+    this.doc = doc;
+    function invalidate() { that.backBufferValid = false; }
+    doc.on('layers', invalidate);
+    doc.on('active', invalidate);
+    doc.on('layer', function (e) {
+        if (e.what !== 'locked' && doc.layers.indexOf(e.layer) < doc.activeIndex) {
+            invalidate();
+        }
+    });
 };
 
 Device.prototype.initPaintTools = function () {         
@@ -199,11 +220,6 @@ Device.prototype.openProject = function (projectID, callback) {
 
 Device.prototype.reset = function (canvasWidth, canvasHeight, bgColor) {
     //--
-    this.bgColor      = bgColor;
-    this.canvasWidth  = canvasWidth;
-    this.canvasHeight = canvasHeight;
-
-    //--
     this.canvas.width  = canvasWidth;
     this.canvas.height = canvasHeight;
 
@@ -215,13 +231,10 @@ Device.prototype.reset = function (canvasWidth, canvasHeight, bgColor) {
     this.aaBuffer      = new Uint16Array(bufferSize);
     this.displayImage  = this.context.createImageData(canvasWidth, canvasHeight);
     this.displayBuffer = new Uint32Array(this.displayImage.data.buffer);
+    this.backBufferValid = false;
 
     //--
-    this.history.reset(canvasWidth, canvasHeight);
-
-    //--
-    this.layerPanel.reset(canvasWidth, canvasHeight);
-    this.layers = this.layerPanel.getLayers();
+    this.doc.reset(canvasWidth, canvasHeight, bgColor);
 
     //--
     var cvTransform = {
@@ -429,20 +442,6 @@ Device.prototype.getPixelColor = function (x, y) {
     var imageData = this.context.getImageData(x, y, 1, 1);
     var pixels = imageData.data;
     return (pixels[0] << 16) | (pixels[1] << 8) | pixels[2]; // BRGA format
-};
-
-Device.prototype.setActiveLayer = function (index) {
-    //--
-    var layer = this.layers[index];
-    this.colorBuffer = layer.colorBuffer;
-    this.activeLayerIndex = index;
-    //--
-    this.updateBackBuffer();
-};
-
-Device.prototype.setLayerWriteEnabled = function (enabled) {
-    //--
-    this.isLayerWriteEnabled = enabled;
 };
 
 Device.prototype.getPaintTool = function () {
@@ -1162,6 +1161,7 @@ Device.prototype.__erase = function (cx, cy, brushSize, opacity) {
 
 Device.prototype.updateBackBuffer = function () {
     //--
+    this.backBufferValid = true;
     var bgColor = this.bgColor;
     var backBuffer = this.backBuffer;
     for (var i = 0, n = backBuffer.length; i < n; ++i) {
@@ -1188,11 +1188,17 @@ Device.prototype.updateBackBuffer = function () {
 
 Device.prototype.clear = function () {
     //--
+    if (!this.backBufferValid) {
+        this.updateBackBuffer();
+    }
     this.displayBuffer.set(this.backBuffer);
 };
 
 Device.prototype.present = function (x0, y0, x1, y1) {
     //--
+    if (!this.backBufferValid) {
+        this.updateBackBuffer();
+    }
     var canvasWidth = this.canvasWidth;
     var backBuffer = this.backBuffer;
     var displayBuffer = this.displayBuffer;
@@ -1350,11 +1356,7 @@ Device.prototype.dirtyCanvas = function () {
     }
 
     //--
-    var layer = this.layers[this.activeLayerIndex];
-    layer.previewUpdate = true;
-    if (this.layerPanel.visible) {
-        this.layerPanel.updatePreviews();
-    }
+    this.doc.layerChanged(this.doc.activeLayer, 'pixels');
 
     //--
     this.isCanvasDirty = true;

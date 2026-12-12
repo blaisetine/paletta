@@ -40,7 +40,7 @@ describe('layer panel and history (B1, B2, B6, B10, C1)', () => {
     const { lp, history } = setupPanel(2, 32, 32);
     const top = lp.layers[1], bottom = lp.layers[0];
     bottom.colorBuffer.fill(0xff00ff00);
-    lp.setActiveLayer(1, true);
+    lp.setActiveLayer(1);
     top.colorBuffer.fill(0xff0000ff);
     history.addLayerDraw({ buffer: new Uint32Array([(1 << 24) | (1 << 16)]), size: 1, next: null });
     lp.setActiveLayer(0);
@@ -82,7 +82,7 @@ describe('layer panel and history (B1, B2, B6, B10, C1)', () => {
     const layer = lp.layers[0];
     for (let t = 0; t < 200; t++) {
       for (let i = 0; i < layer.colorBuffer.length; i++) layer.colorBuffer[i] = rnd(0x7fffffff);
-      history.reset(W, H); lp.setActiveLayer(0, true);
+      history.reset(W, H); history.__snapshot();
       const before = new Uint32Array(layer.colorBuffer), rects = [];
       for (let k = 0; k < 1 + rnd(6); k++) {
         const x = rnd(4), y = rnd(4), x1 = x + 1 + rnd(4 - x), y1 = y + 1 + rnd(4 - y);
@@ -119,5 +119,42 @@ describe('BubbleCtrl (F1, B14)', () => {
     b.h({ etype: TouchEvent.END });
     expect(shown).toEqual([100]);
     expect(set).toEqual([100]);
+  });
+});
+
+describe('document model views (1.2)', () => {
+  it('random walk: panel, device and history stay consistent; at most one back-buffer rebuild per operation', () => {
+    let seed = 7; const rnd = (n) => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed % n; };
+    const s = setupPanel(3, 16, 16);
+    const { lp, history, device, doc } = s;
+    const paint = () => { const l = doc.activeLayer; const c = (0xff << 24) | rnd(0xffffff); for (let i = 0; i < 64; i++) l.colorBuffer[rnd(l.colorBuffer.length)] = c; };
+    const ops = [
+      ['add', () => lp.addLayer(true)],
+      ['duplicate', () => lp.duplicateLayer(lp.activeLayerIndex)],
+      ['merge', () => lp.mergeLayer(lp.activeLayerIndex)],
+      ['delete', () => lp.deleteLayer(rnd(lp.layers.length))],
+      ['move', () => lp.moveLayer(rnd(lp.layers.length), rnd(lp.layers.length), true)],
+      ['select', () => lp.setActiveLayer(rnd(lp.layers.length))],
+      ['visible', () => lp.toggleLayerVisible(rnd(lp.layers.length))],
+      ['locked', () => lp.toggleLayerLocked(rnd(lp.layers.length))],
+      ['opacity', () => lp.setLayerOpacity(rnd(lp.layers.length), rnd(0x10001))],
+      ['blend', () => lp.setLayerBlendMode(rnd(lp.layers.length), rnd(12))],
+      ['paint below', () => { if (doc.activeIndex === 0) return; const i = rnd(doc.activeIndex); const l = doc.layers[i]; l.colorBuffer.fill(0xff000000 | rnd(0xffffff)); doc.layerChanged(l, 'pixels'); }],
+      ['undo', () => history.prev()],
+      ['redo', () => history.next()],
+      ['newProject', () => device.newProject(16, 16, 0xff000000 | rnd(0xffffff))],
+    ];
+    for (let t = 0; t < 400; t++) {
+      const [name, op] = ops[rnd(ops.length)];
+      paint(); history.__snapshot();
+      const before = device.backBufferBuilds;
+      op();
+      const ok = consistent(s);
+      expect(ok, `step ${t}: ${name}`).toBe(true);
+      expect(device.backBufferBuilds - before, `step ${t}: ${name}`).toBeLessThanOrEqual(1);
+      const a = doc.activeLayer;
+      expect(device.isLayerWriteEnabled).toBe(a.visible && !a.locked);
+      expect(device.colorBuffer).toBe(a.colorBuffer);
+    }
   });
 });

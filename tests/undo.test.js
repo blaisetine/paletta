@@ -74,8 +74,10 @@ describe('compositor (B11)', () => {
     const { device } = makeDevice(1, 64, 64);
     const ops = new BlendOps(); ops.init();
     const mk = (fill, visible) => ({ colorBuffer: new Uint32Array(64 * 64).fill(fill), opacity: 0x10000, visible, blend: ops.getBlendFunction(0) });
-    device.layers = [mk(0xff0000ff, true), mk(0xff00ff00, false), mk(0xffff0000, false)];
-    device.activeLayerIndex = 1; device.updateBackBuffer();
+    const { doc } = device;
+    doc.reset(64, 64, 0xffffffff);
+    [mk(0xff0000ff, true), mk(0xff00ff00, false), mk(0xffff0000, false)].forEach((l, i) => doc.insertLayer(i, l));
+    doc.setActiveLayer(doc.layers[1]);
     device.displayBuffer.fill(0xdeadbeef);
     device.present(0, 0, 64, 64);
     expect(device.displayBuffer.every((v) => (v >>> 0) === 0xff0000ff)).toBe(true);
