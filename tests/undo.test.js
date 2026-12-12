@@ -54,6 +54,7 @@ describe('brush size (B5, B14)', () => {
     const { device } = makeDevice(3, 512, 256);
     const sizes = [], orig = device.__drawPencil;
     device.setPaintTool(PaintTool.PENCIL);
+    device.dabSpacing = false;                              // the 1 px path; the spaced one is below
     device.__draw = function (x, y, s, o) { sizes.push(s); return orig.call(this, x, y, s, o); };
     device.prevCoords = { x: 100 << 16, y: 100 << 16 }; device.prevBrushSize = 100; device.prevOpacity = 0x8000;
     device.drawLine(300 << 16, 120 << 16, 192, 0x8000);
@@ -62,6 +63,21 @@ describe('brush size (B5, B14)', () => {
     expect(sizes[sizes.length - 1]).toBe(192);
     device.prevCoords = { x: 300 << 16, y: 120 << 16 }; device.prevBrushSize = 192;
     expect(() => device.drawLine(100 << 16, 220 << 16, 64, 0x8000)).not.toThrow();
+  });
+  it('spaced pencil dabs interpolate size monotonically and stay within the segment (3.1)', () => {
+    const { device } = makeDevice(3, 512, 256);
+    const dabs = [], orig = device.__drawPencil;
+    device.setPaintTool(PaintTool.PENCIL);
+    device.__draw = function (x, y, s, o) { dabs.push([x / 65536, s]); return orig.call(this, x, y, s, o); };
+    device.prevCoords = { x: 100 << 16, y: 100 << 16 }; device.prevBrushSize = 100; device.prevOpacity = 0x8000;
+    device.dabCarry = Infinity;
+    device.drawLine(300 << 16, 120 << 16, 192, 0x8000);
+    expect(dabs.length).toBeGreaterThan(5);
+    expect(dabs.length).toBeLessThan(200 / 5);             // spacing 7 at size 100
+    expect(dabs[0]).toEqual([100, 100]);
+    expect(dabs.every(([x, s], i) => x >= 100 && x < 300 && s >= 100 && s <= 192 && (i === 0 || s >= dabs[i - 1][1]))).toBe(true);
+    const last = dabs[dabs.length - 1][0];
+    expect(300 - last).toBeLessThanOrEqual(7);             // the remainder is carried into the next segment
   });
   it.each([[3, 40], [1.5, 7]])('getBrushSize returns CSS px at DPR %s', (dpr, size) => {
     const { device } = makeDevice(dpr, 64, 64);

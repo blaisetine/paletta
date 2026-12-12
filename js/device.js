@@ -25,6 +25,50 @@ function coverageBlend(mask, xfrac, yfrac) {
     return (r0 * yfrac + r1 * (0x10000 - yfrac) + 0x8000) >> 16;
 }
 
+// A full 2×2 mask blends to 255 at any fraction; this is that coverage in Q16, as the brush computes it.
+var AA_FULL = (255 * 0x1010000 + 257) >>> 16;
+
+// Per row of a dab of the given size: [n0, n1) where the 2×2 coverage mask is non-zero, then [f0, f1)
+// where it is full. The dab loops visit only [n0, n1): a zero mask paints nothing.
+function coverageSpans(brushBuffer, brushWidth) {
+    //--
+    var spans = new Int32Array(brushWidth * 4);
+    for (var y = 0; y < brushWidth; ++y) {
+        var n0 = -1, n1 = -1, f0 = -1, f1 = -1;
+        for (var x = 0; x < brushWidth; ++x) {
+            var mask = coverageMask(brushBuffer, x, y, brushWidth);
+            if (mask != 0) {
+                if (n0 < 0) n0 = x;
+                else if (n1 >= 0) n1 = -2;                  // a gap: not a single span
+                if (mask == -1) {
+                    if (f0 < 0) f0 = x;
+                    else if (f1 >= 0) f1 = -2;
+                } else if (f0 >= 0 && f1 == -1) {
+                    f1 = x;
+                }
+            } else {
+                if (n0 >= 0 && n1 == -1) n1 = x;
+                if (f0 >= 0 && f1 == -1) f1 = x;
+            }
+        }
+        if (n0 >= 0 && n1 == -1) n1 = brushWidth;
+        if (f0 >= 0 && f1 == -1) f1 = brushWidth;
+        if (n1 == -2) { n0 = 0; n1 = brushWidth; }        // not convex: visit the whole row
+        if (f0 < 0 || f1 == -2) { f0 = 0; f1 = 0; }       // no single full run: no fast path
+        if (n0 < 0) { n0 = 0; n1 = 0; }
+        spans[y * 4] = n0; spans[y * 4 + 1] = n1; spans[y * 4 + 2] = f0; spans[y * 4 + 3] = f1;
+    }
+    return spans;
+}
+
+// Pencil and eraser keep the highest alpha per pixel within a stroke, so their dabs can be spaced:
+// discs of diameter D placed s apart depart from the swept stroke by at most s²/(4D) px, which this
+// keeps within 1/8 px.
+function dabSpacing(brushSize) {
+    //--
+    return Math.max(1, Math.floor(Math.sqrt(brushSize / 2)));
+}
+
 var Device = function () {
     //--
     this.colorPicker = null;
@@ -97,6 +141,10 @@ var Device = function () {
     //--
     this.pressureOpacity = true;
     this.pressureSize = true;
+    this.dabSpacing = true;     // space pencil and eraser dabs (tests turn it off to compare with 1 px steps)
+    this.dabCarry = 0;          // px travelled since the last spaced dab
+    this.dabDirection = null;   // unit direction of the last spaced segment
+    this.brushSpans = null;
 };
 
 Device.prototype.init = function () {
@@ -165,8 +213,10 @@ Device.prototype.attachDocument = function (doc) {
 Device.prototype.initPaintTools = function () {         
     //--
     this.brushBuffers = new Array(this.maxBrushSize);
+    this.brushSpans = new Array(this.maxBrushSize + 1);     // by size; [0] stays undefined
     for (var i = 0, n = this.maxBrushSize; i < n; ++i) {
         this.brushBuffers[i] = this.createBrushBuffer(i+1);
+        this.brushSpans[i+1] = coverageSpans(this.brushBuffers[i], i+2);
     }
 
     //--
@@ -456,7 +506,10 @@ Device.prototype.drawLine = function (cx, cy, brushSize, opacity) {
 
     //--
     var __deltaXY = __deltaX | __deltaY;
-    if (__deltaXY == 0x10000 || __deltaXY == 0) {
+    var spacing = (this.dabSpacing && this.paintTool != PaintTool.BRUSH) ? dabSpacing(Math.min(brushSize, pBrushSize)) : 1;
+    if (spacing > 1) {
+        this.__drawSpaced(px, py, cx, cy, pBrushSize, pOpacity, brushSize, opacity, spacing);
+    } else if (__deltaXY == 0x10000 || __deltaXY == 0) {
         this.__draw(px, py, pBrushSize, pOpacity);
     } else {
         if (__deltaX > __deltaY) {
@@ -498,6 +551,11 @@ Device.prototype.drawLine = function (cx, cy, brushSize, opacity) {
         }
     }
 
+    if (spacing == 1) {
+        this.dabCarry = Infinity;                       // a spaced segment after this one starts with a dab
+        this.dabDirection = null;
+    }
+
     //--
     if (px > cx) {
         var t = px; px = cx; cx = t;
@@ -519,6 +577,40 @@ Device.prototype.drawLine = function (cx, cy, brushSize, opacity) {
     }
     this.__markStroke(x0, y0, x1, y1);
     this.__dirtyFrame(x0, y0, x1, y1);
+};
+
+// Pencil and eraser dabs every `spacing` px along the segment (Q16 ends), continuing the spacing of
+// the previous segment; size and opacity are interpolated per dab.
+Device.prototype.__drawSpaced = function (px, py, cx, cy, pBrushSize, pOpacity, brushSize, opacity, spacing) {
+    //--
+    var dx = cx - px, dy = cy - py;
+    var length = Math.sqrt(dx * dx + dy * dy) / 0x10000;
+    var d = Math.max(0, spacing - this.dabCarry);       // where the next dab falls, from the segment start
+    if (length > 0) {
+        // A turn at the segment start: without a dab on the vertex, its outer side would be cut
+        // by up to the distance to the nearest dab times sin(turn / 2); keep that within 1/8 px.
+        var ux = dx / (length * 0x10000), uy = dy / (length * 0x10000);
+        var dir = this.dabDirection;
+        if (dir && 1 - (ux * dir.x + uy * dir.y) > 1 / (32 * spacing * spacing)) {
+            d = 0;
+        }
+        this.dabDirection = {x: ux, y: uy};
+    }
+    if (length == 0) {
+        if (d == 0) {
+            this.__draw(px, py, pBrushSize, pOpacity);
+            this.dabCarry = 0;
+        }
+        return;
+    }
+    var last = -1;
+    for (; d < length; d += spacing) {
+        var t = d / length;
+        this.__draw(Math.round(px + dx * t), Math.round(py + dy * t),
+                    Math.round(pBrushSize + (brushSize - pBrushSize) * t), Math.round(pOpacity + (opacity - pOpacity) * t));
+        last = d;
+    }
+    this.dabCarry = (last >= 0) ? length - last : this.dabCarry + length;
 };
 
 Device.prototype.drawPoint = function (x, y, brushSize, opacity) {
@@ -594,26 +686,28 @@ Device.prototype.__cleanBrush = function (brushSize) {
     this.resetBrushColor = false;
 };
 
-Device.prototype.__onBrushStrokeStart = function (cbrushBuffer) {
+// Reloads the brush at stroke start: its colours move half-way back to the brush colour. Only the
+// brushWidth² corner in use is reloaded; the rest is never read before it is written again.
+Device.prototype.__onBrushStrokeStart = function (cbrushBuffer, brushWidth, stride) {
     //--
     var brushColor  = this.brushColor;
     var brushColorB = (brushColor >> 16) & 0xff;
     var brushColorG = (brushColor >> 8) & 0xff;
     var brushColorR = brushColor & 0xff;
     //--
-    for (var i = 0, n = cbrushBuffer.length; i < n; ++i) {
-        //--
-        var color  = cbrushBuffer[i];
-        var colorB = (color >> 16) & 0xff;
-        var colorG = (color >> 8) & 0xff;
-        var colorR = color & 0xff;
-        //--
-        colorB = (brushColorB + colorB + 1) >> 1;
-        colorG = (brushColorG + colorG + 1) >> 1;
-        colorR = (brushColorR + colorR + 1) >> 1;
-        var color = 0xff000000 | (colorB << 16) | (colorG << 8) | colorR;
-        //--
-        cbrushBuffer[i] = color;
+    for (var r = 0, rowEnd = brushWidth; r < brushWidth; ++r, rowEnd += stride) {
+        for (var i = rowEnd - brushWidth; i < rowEnd; ++i) {
+            //--
+            var color  = cbrushBuffer[i];
+            var colorB = (color >> 16) & 0xff;
+            var colorG = (color >> 8) & 0xff;
+            var colorR = color & 0xff;
+            //--
+            colorB = (brushColorB + colorB + 1) >> 1;
+            colorG = (brushColorG + colorG + 1) >> 1;
+            colorR = (brushColorR + colorR + 1) >> 1;
+            cbrushBuffer[i] = 0xff000000 | (colorB << 16) | (colorG << 8) | colorR;
+        }
     }
     //--
     this.isStrokeStart = false;
@@ -676,13 +770,20 @@ Device.prototype.__drawBrush = function (cx, cy, brushSize, opacity) {
                 brushBuffer, brushWidth+1
             );
         }
-    } else {
+    } else if (brushWidth * 2 > maxBrushSize) {
         cbrushBuffer.set(cbrushBufferP);
+    } else {
+        // only the brushWidth² corner is read before it is written again
+        for (var r = 0, rowEnd = brushWidth; r < brushWidth; ++r, rowEnd += maxBrushSize) {
+            for (var i = rowEnd - brushWidth; i < rowEnd; ++i) {
+                cbrushBuffer[i] = cbrushBufferP[i];
+            }
+        }
     }
 
     //--
     if (this.isStrokeStart) {
-        this.__onBrushStrokeStart(cbrushBuffer);
+        this.__onBrushStrokeStart(cbrushBuffer, brushWidth, maxBrushSize);
         deltaX = -2147483647;  //-MAX_INT32
         loading = 0x8000;
     }
@@ -720,46 +821,69 @@ Device.prototype.__drawBrush = function (cx, cy, brushSize, opacity) {
     var ymax = srcY + srcHeight;
 
     //--
+    var spans  = this.brushSpans[brushSize];
+    var pspans = this.brushSpans[pbrushWidth - 1];      // undefined before the first dab ever
+
+    //--
     for (var y = srcY; y < ymax; ++y) {
         //--
         var srcRow = y * maxBrushSize;
         var dstRow = offsetX + (y + offsetY) * canvasWidth;
         var stcRow = offsetX + (y + offsetY) * ((canvasWidth + 31) & ~31);
         //--
-        for (var x = srcX; x < xmax; ++x) {
-            // Brush shape test
-            var aa = coverageMask(brushBuffer, x, y, brushWidth);
-            if (aa == 0) {
-                continue;
-            }
-            aa = coverageBlend(aa, xfrac, yfrac);
-
+        var xs = Math.max(srcX, spans[y * 4]);
+        var xe = Math.min(xmax, spans[y * 4 + 1]);
+        // Interior: this dab's mask is full here and so was the previous dab's at the same canvas
+        // pixel, so both blended coverages are 255 whatever the fractions.
+        var is = xe, ie = xe, pRow = 0;
+        var py = (y + deltaY) >>> 0; // Unsigned conversion!
+        if (pspans && py < pbrushWidth) {
+            is = Math.max(xs, spans[y * 4 + 2], pspans[py * 4 + 2] - deltaX);
+            ie = Math.min(xe, spans[y * 4 + 3], pspans[py * 4 + 3] - deltaX);
+            pRow = py * maxBrushSize + deltaX;
+        }
+        //--
+        for (var x = xs; x < xe; ++x) {
             //--
             var srcIndex = x + srcRow;
             var dstIndex = x + dstRow;
             var stcIndex = x + stcRow;
-
-            //--
-            var bb = 0;
             var oo = aaBuffer[dstIndex];
+            var aa, bb;
 
-            // Brush overdraw test
-            var px = (x + deltaX) >>> 0; // Unsigned conversion!
-            var py = (y + deltaY) >>> 0; // Unsigned conversion!
-            if ((px < pbrushWidth) && (py < pbrushWidth)) {
-                bb = coverageMask(pbrushBuffer, px, py, pbrushWidth);
-                if (bb != 0) {
-                    var pIndex = px + py * maxBrushSize;
-                    cbrushBuffer[srcIndex] = cbrushBufferP[pIndex];
-                    bb = coverageBlend(bb, (last_frac & 0xffff), (last_frac >>> 16));
-                    if (aa <= bb) {
-                        if (aa == 0 || opacity <= oo) {
-                            continue;
-                        }
-                        aa = (bb * 0x1010000 + 257) >>> 16;
-                    } else {
-                        if (bb != 0) {
-                            aa = Math.round(((aa - bb) << 16) / (255 - bb));
+            if (x >= is && x < ie) {
+                cbrushBuffer[srcIndex] = cbrushBufferP[x + pRow];
+                if (opacity <= oo) {
+                    continue;
+                }
+                aa = AA_FULL;
+                bb = 255;
+            } else {
+                // Brush shape test
+                aa = coverageMask(brushBuffer, x, y, brushWidth);
+                if (aa == 0) {
+                    continue;
+                }
+                aa = coverageBlend(aa, xfrac, yfrac);
+                bb = 0;
+
+                // Brush overdraw test
+                var px = (x + deltaX) >>> 0; // Unsigned conversion!
+                if ((px < pbrushWidth) && (py < pbrushWidth)) {
+                    bb = coverageMask(pbrushBuffer, px, py, pbrushWidth);
+                    if (bb != 0) {
+                        var pIndex = px + py * maxBrushSize;
+                        cbrushBuffer[srcIndex] = cbrushBufferP[pIndex];
+                        bb = coverageBlend(bb, (last_frac & 0xffff), (last_frac >>> 16));
+                        if (aa <= bb) {
+                            if (aa == 0 || opacity <= oo) {
+                                continue;
+                            }
+                            aa = (bb * 0x1010000 + 257) >>> 16;
+                        } else {
+                            if (bb != 0) {
+                                aa = Math.round(((aa - bb) << 16) / (255 - bb));
+                            }
                         }
                     }
                 }
@@ -909,20 +1033,25 @@ Device.prototype.__drawPencil = function (cx, cy, brushSize, opacity) {
     var ymax = srcY + srcHeight;
 
     //--
+    var spans = this.brushSpans[brushSize];
+    var alphaFull = (opacity * 255 * 257 + 257) >>> 16;     // where the mask is full, coverage is 255
     for (var y = srcY; y < ymax; ++y) {
         //--
         var dstRow = offsetX + (y + offsetY) * canvasWidth;
         var stcRow = offsetX + (y + offsetY) * ((canvasWidth + 31) & ~31);
+        var f0 = spans[y * 4 + 2], f1 = spans[y * 4 + 3];
         //--
-        for (var x = srcX; x < xmax; ++x) {
+        for (var x = Math.max(srcX, spans[y * 4]), xe = Math.min(xmax, spans[y * 4 + 1]); x < xe; ++x) {
             // Brush shape test
-            var aa = coverageMask(brushBuffer, x, y, brushWidth);
-            if (aa == 0) {
-                continue;
+            var alpha = alphaFull;
+            if (x < f0 || x >= f1) {
+                var aa = coverageMask(brushBuffer, x, y, brushWidth);
+                if (aa == 0) {
+                    continue;
+                }
+                aa = coverageBlend(aa, xfrac, yfrac);
+                alpha = (opacity * aa * 257 + 257) >>> 16;
             }
-            //--
-            aa = coverageBlend(aa, xfrac, yfrac);
-            var alpha = (opacity * aa * 257 + 257) >>> 16;
 
             // Stencil test
             var dstIndex = x + dstRow;
@@ -1019,21 +1148,25 @@ Device.prototype.__erase = function (cx, cy, brushSize, opacity) {
     var ymax = srcY + srcHeight;
 
     //--
+    var spans = this.brushSpans[brushSize];
+    var alphaFull = (opacity * 255 * 257 + 257) >>> 16;     // where the mask is full, coverage is 255
     for (var y = srcY; y < ymax; ++y) {
         //--
         var dstRow = offsetX + (y + offsetY) * canvasWidth;
         var stcRow = offsetX + (y + offsetY) * ((canvasWidth + 31) & ~31);
+        var f0 = spans[y * 4 + 2], f1 = spans[y * 4 + 3];
         //--
-        for (var x = srcX; x < xmax; ++x) {
+        for (var x = Math.max(srcX, spans[y * 4]), xe = Math.min(xmax, spans[y * 4 + 1]); x < xe; ++x) {
             // Brush shape test
-            var aa = coverageMask(brushBuffer, x, y, brushWidth);
-            if (aa == 0) {
-                continue;
+            var alpha = alphaFull;
+            if (x < f0 || x >= f1) {
+                var aa = coverageMask(brushBuffer, x, y, brushWidth);
+                if (aa == 0) {
+                    continue;
+                }
+                aa = coverageBlend(aa, xfrac, yfrac);
+                alpha = (opacity * aa * 257 + 257) >>> 16;
             }
-
-            //--
-            aa = coverageBlend(aa, xfrac, yfrac);
-            var alpha = (opacity * aa * 257 + 257) >>> 16;
 
             // Stencil test
             var dstIndex = x + dstRow;
@@ -1135,6 +1268,8 @@ Device.prototype.beginStroke = function (pageX, pageY, pressure) {
 
     //--
     this.isStrokeStart = true;
+    this.dabCarry = Infinity;                           // the first segment starts with a dab
+    this.dabDirection = null;
 };
 
 Device.prototype.moveStroke = function (pageX, pageY, pressure) {
