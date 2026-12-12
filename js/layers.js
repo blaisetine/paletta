@@ -5,6 +5,8 @@ import * as utils from './utils.js';
 import { BlendMode, BlendOps } from './blendOps.js';
 import { BubbleCtrl } from './bubbleCtrl.js';
 import { PageSlider } from './pageSlider.js';
+import { Globals } from './settings.js';
+import { toast } from './toast.js';
 
 //--
 var TouchEvent = utils.TouchEvent;
@@ -539,13 +541,29 @@ LayerPanel.prototype.newLayer = function (opacity, blendMode, visible, locked, c
     this.setActiveLayer(index);
 };
 
+// Whether another layer fits; says why not.
+LayerPanel.prototype.canAddLayer = function () {
+    //--
+    if (this.layers.length < Globals.MAX_LAYERS) {
+        return true;
+    }
+    toast('A painting can have at most ' + Globals.MAX_LAYERS + ' layers.', {kind: 'error'});
+    return false;
+};
+
 LayerPanel.prototype.addLayer = function (history) {
     //--
+    if (!this.canAddLayer()) {
+        return;
+    }
     this.newLayer(0x10000, BlendMode.NORMAL, true, false, null, history);
 };
 
 LayerPanel.prototype.duplicateLayer = function (index) {
     //--
+    if (!this.canAddLayer()) {
+        return;
+    }
     var layer = this.layers[index];
 
     //--

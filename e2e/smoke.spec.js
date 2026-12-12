@@ -16,7 +16,7 @@ test.describe('smoke', () => {
       if (!u.startsWith(baseURL) && !u.startsWith('data:') && !u.startsWith('blob:') && !u.startsWith('ws:')) external.push(u);
     });
     await page.goto('index.html');
-    await page.waitForFunction(() => window.app && window.app.device && window.app.device.canvas);
+    await page.waitForFunction(() => window.app && window.app.started);
     const created = await page.evaluate(() => {
       app.gallery.open();
       app.gallery.newProjBgColor.value = '#ff8000';

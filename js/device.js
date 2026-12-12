@@ -6,6 +6,7 @@ import * as utils from './utils.js';
 import { BlendMode } from './blendOps.js';
 import { PaintTool } from './paintTools.js';
 import { Globals } from './settings.js';
+import { encodeProject, decodeProject } from './projectFile.js';
 
 //--
 var TouchEvent = utils.TouchEvent;
@@ -77,6 +78,7 @@ var Device = function () {
     this.last_frac = 0;
     this.last_brushSize = 0;
     this.isCanvasDirty = false;
+    this.projectCreated = 0;            // ms since epoch, kept across saves of an opened painting
     this.isCanvasRotated = false;
     this.resetBrushColor = false;
 
@@ -152,6 +154,10 @@ Device.prototype.attachDocument = function (doc) {
             invalidate();
         }
     });
+    // any change to the layer stack is unsaved work (strokes and undo/redo mark it themselves)
+    function dirty() { that.isCanvasDirty = true; }
+    doc.on('layers', dirty);
+    doc.on('layer', dirty);
 };
 
 Device.prototype.initPaintTools = function () {         
@@ -214,29 +220,21 @@ Device.prototype.newProject = function (canvasWidth, canvasHeight, bgColor) {
 
     //--
     this.reset(canvasWidth, canvasHeight, bgColor);
+    this.projectCreated = 0;
     this.layerPanel.addLayer(false);
     this.present(0, 0, canvasWidth, canvasHeight);
+    this.isCanvasDirty = false;
 };
 
-Device.prototype.openProject = function (projectID, callback) {
+// Loads a stored painting into the canvas. Rejects with a user-readable error.
+Device.prototype.openProject = async function (projectID) {
     //--
     app.trace('{"id":"openProject","projectID":' + projectID + '}');
-    //--
-    var that = this;
-
-    //--
-    function __callback(data) {
-        //--
-        if (data == null) {
-            callback(false);
-            return;
-        }
-        //--
-        that.loadStorageData(data, callback);
+    var blob = await app.storage.load(projectID);
+    if (!blob) {
+        throw new Error('This painting is no longer stored.');
     }
-
-    //--
-    app.fileData.load(projectID, __callback);
+    await this.loadStorageData(blob);
 };
 
 Device.prototype.reset = function (canvasWidth, canvasHeight, bgColor) {
@@ -272,170 +270,33 @@ Device.prototype.reset = function (canvasWidth, canvasHeight, bgColor) {
     this.updateTransform(cvTransform);
 };
 
-Device.prototype.readStorageInfo = function (data, callback) {
+// Decodes a project file (v1, or v0 from older versions) and makes it the open document.
+Device.prototype.loadStorageData = async function (data) {
     //--
-    function errorHandler(e) {
-        console.log('Error', e);
-        callback(null);
+    var project = await decodeProject(data);
+    var meta = project.meta;
+    this.reset(meta.width, meta.height, meta.bgColor);
+    this.projectCreated = meta.created;
+    for (var i = 0; i < project.layers.length; ++i) {
+        var layer = project.layers[i];
+        this.layerPanel.newLayer(layer.opacity, layer.blendMode, layer.visible, layer.locked, layer.pixels, false);
     }
-
-    //--
-    var reader = new FileReader();
-    reader.onerror = errorHandler;
-    data.chunk = data.slice || data.webkitSlice || data.mozSlice || data.mzSlice;
-    var headerBlob = data.chunk(0, 10 * 4, 'application/octet-stream');
-    reader.onload = function (event) {
-        //--
-        var header = new Uint32Array(event.target.result);
-        var nameBlob = data.chunk(10 * 4, header[6], 'text/plain');
-        reader.onload = function (event) {
-            //--
-            var name = event.target.result;
-            var thumbBlob = data.chunk(header[6], header[7], 'image/png');
-            reader.onload = function (event) {
-                //--
-                var dateNum = header[5];
-                var info = {
-                    name:   name,
-                    date:   new Date((dateNum >>> 16) & 0xffff, (dateNum >>> 8) & 0xff, dateNum & 0xff),
-                    width:  header[1],
-                    height: header[2],
-                    url:    event.target.result
-                };
-                //--
-                callback(info);
-            };
-            reader.readAsDataURL(thumbBlob);
-        };
-        reader.readAsText(nameBlob);
-    };
-    reader.readAsArrayBuffer(headerBlob);
+    this.present(0, 0, meta.width, meta.height);
+    this.isCanvasDirty = false;
 };
 
-Device.prototype.loadStorageData = function (data, callback) {
-    //--
-    var that = this;
-
-    //--
-    function errorHandler(e) {
-        console.log('Error', e);
-        callback(false);
-    }
-
-    //--
-    var reader = new FileReader();
-    reader.onerror = errorHandler;
-    data.chunk = data.slice || data.webkitSlice || data.mozSlice || data.mzSlice;
-    var headerBlob = data.chunk(0, 10 * 4, 'application/octet-stream');
-    reader.onload = function (event) {
-        //--
-        var header = new Uint32Array(event.target.result);
-        var layersBlob = data.chunk(header[7], header[8], 'application/octet-stream');
-        reader.onload = function (event) {
-            //--
-            var layersView = new DataView(event.target.result);
-            var canvasWidth  = header[1];
-            var canvasHeight = header[2];
-            var bgColor      = header[3];
-            var numLayers    = header[4];
-
-            //--
-            that.reset(canvasWidth, canvasHeight, bgColor);
-
-            //--
-            var canvasSize = canvasWidth * canvasHeight;
-            for (var i = 0, l = 0; l < numLayers; ++l) {
-                //--
-                var visible = layersView.getUint32(i);
-                i += 4;
-                var locked = layersView.getUint32(i);
-                i += 4;
-                var opacity = layersView.getUint32(i);
-                i += 4;
-                var blendMode = layersView.getUint32(i);
-                i += 4;
-                //--
-                var colorBuffer = new Uint32Array(canvasSize);
-                for (var j = 0; j < canvasSize; ++j, i += 4) {
-                    colorBuffer[j] = layersView.getUint32(i);
-                }
-                //--
-                that.layerPanel.newLayer(opacity, blendMode, visible ? true : false, locked ? true : false, colorBuffer, false);
-            }
-
-            //--
-            that.present(0, 0, canvasWidth, canvasHeight);
-
-            //--
-            callback(true);
-        };
-        reader.readAsArrayBuffer(layersBlob);
-    };
-    reader.readAsArrayBuffer(headerBlob);
-};
-
+// Encodes the open document as a v1 project file. Returns a Promise<Blob>.
 Device.prototype.createStorageData = function (name) {
     //--
-    var layer_header_size = 4 * 4;
-    var canvasSize = this.canvasWidth * this.canvasHeight;
-    var layerSize  = layer_header_size + canvasSize * 4;
-    var layersData = new ArrayBuffer(this.layers.length * layerSize);
-
-    //--
-    var layers = this.layers;
-    var layersView = new DataView(layersData);
-    for (var i = 0, l = 0, n = layers.length; l < n; ++l) {
-        //--
-        var layer = layers[l];
-
-        //--
-        layersView.setUint32(i, layer.visible ? 1 : 0);
-        i += 4;
-        layersView.setUint32(i, layer.locked ? 1 : 0);
-        i += 4;
-        layersView.setUint32(i, layer.opacity);
-        i += 4;
-        layersView.setUint32(i, layer.blendMode);
-        i += 4;
-
-        //--
-        var colorBuffer = layer.colorBuffer;
-        for (var j = 0; j < canvasSize; ++j, i += 4) {
-            layersView.setUint32(i, colorBuffer[j]);
-        }
-    }
-
-    //--
     var url = utils.generateThumbNail(this.canvas, Globals.GALLERY_THUMBNAIL_SIZE, 'image/png');
-
-    //--
-    var nameBlob   = new Blob([name], {type: 'text/plain'});
-    var thumbBlob  = utils.dataURItoBlob(url);
-    var layersBlob = new Blob([layersData], {type: 'application/octet-stream'});
-
-    //--
-    var date  = new Date();
-    var dateNum = date.getDate() | (date.getMonth() << 8) | (date.getFullYear() << 16);
-
-    //--
-    var header = new Uint32Array(10);
-    header[0] = 0;                  // version
-    header[1] = this.canvasWidth;   // width
-    header[2] = this.canvasHeight;  // height
-    header[3] = this.bgColor;       // bgColor
-    header[4] = this.layers.length; // num Layers
-    header[5] = dateNum;            // date
-    header[6] = 10 * 4 + nameBlob.size;      // name end
-    header[7] = header[6] + thumbBlob.size;  // thumbNail end
-    header[8] = header[7] + layersBlob.size; // layers end
-    header[9] = header[8] + 10 * 4;          // object end
-
-    //--
-    var headerBlob = new Blob([header], {type: 'application/octet-stream'});
-    var data = new Blob([headerBlob, nameBlob, thumbBlob, layersBlob]);
-
-    //--
-    return data;
+    return encodeProject({
+        name:    name,
+        width:   this.canvasWidth,
+        height:  this.canvasHeight,
+        bgColor: this.bgColor,
+        created: this.projectCreated,
+        layers:  this.layers
+    }, utils.dataURItoBlob(url));
 };
 
 Device.prototype.setInputCallback = function (callback) {
@@ -447,12 +308,6 @@ Device.prototype.setInputCallback = function (callback) {
     } else {
         this.__onTouch = function (event) { that.onTouch(event); }
     }
-};
-
-Device.prototype.toggleSaved = function () {
-    var isCanvasDirty = this.isCanvasDirty;
-    this.isCanvasDirty = false;
-    return !isCanvasDirty;
 };
 
 Device.prototype.getCanvas = function () {
@@ -1418,6 +1273,9 @@ Device.prototype.drawImage = function (url, onDone) {
 
         //--
         // a new layer: never overwrites (or bypasses the lock of) existing work; undo removes it
+        if (!that.layerPanel.canAddLayer()) {
+            return;
+        }
         that.layerPanel.newLayer(0x10000, BlendMode.NORMAL, true, false, colorBuffer, true);
         that.present(0, 0, dstWidth, dstHeight);
         that.isCanvasDirty = true;

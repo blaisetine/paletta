@@ -279,6 +279,7 @@ History.prototype.__trim = function (maxRemovable) {
 
 History.prototype.__move = function (index) {
     //--
+    app.device.isCanvasDirty = true;
     var change = this.changes[index];
     switch (change.type) {
     case RecordType.LAYER_NEW:

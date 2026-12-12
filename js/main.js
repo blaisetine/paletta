@@ -18,6 +18,8 @@ import { BrushTool, CleanBrushTool, EraserTool, EyeDropperTool, OpacityTool, Pen
 import { Playback } from './playback.js';
 import { Reference } from './reference.js';
 import { Settings } from './settings.js';
+import { ProjectStore } from './storage.js';
+import { toast, describeError } from './toast.js';
 import { Toolbar } from './toolbar.js';
 
 // The application object is a property of the global object: modules look it up as `app` at run time.
@@ -44,11 +46,8 @@ var Application = function () {
     this.dropbox      = new Dropbox();
     this.reference    = new Reference();
 
-    if (window.requestFileSystem || window.webkitRequestFileSystem) {
-        this.fileData = new utils.FileData();
-    } else {
-        this.fileData = new utils.FileDataDB("Paletta", "Projects");
-    }
+    this.storage      = new ProjectStore({onBlocked: function (blocked) { blockedToast(blocked); }});
+    this.started      = false;
 
     this.gallery      = new Gallery();
     this.brushTool    = new BrushTool();
@@ -66,9 +65,60 @@ var Application = function () {
     this.popUpWindowMaxZIndex = 0;
 };
 
-Application.prototype.start = function () {
+// A toast while an old Paletta tab keeps the database from upgrading.
+var blockedNotice = null;
+function blockedToast(blocked) {
+    if (blocked && !blockedNotice) {
+        blockedNotice = toast('Close other Paletta tabs or windows to finish updating.', {timeout: 0});
+    } else if (!blocked && blockedNotice) {
+        blockedNotice.close();
+        blockedNotice = null;
+    }
+}
+
+// Opens the painting store and brings over paintings saved by older versions. The app still
+// runs (without saving) when the browser offers no storage.
+Application.prototype.openStorage = async function () {
+    //--
+    try {
+        await this.storage.open();
+    } catch (e) {
+        toast(describeError(e), {kind: 'error', timeout: 0});
+        return;
+    }
+    try {
+        var report = await this.storage.migrate();
+        if (report.unreadable) {
+            toast(report.unreadable + ' paintings from an older version could not be read.', {kind: 'error'});
+        }
+    } catch (e) {
+        toast('Paintings from an older version could not be brought over yet (' + describeError(e) +
+              '). Paletta will try again next time.', {kind: 'error', timeout: 0});
+    }
+    this.requestPersistence();
+};
+
+// Asks the browser to keep the paintings; once, says what a refusal means.
+Application.prototype.requestPersistence = async function () {
+    //--
+    try {
+        if (await this.storage.requestPersistence() || await this.storage.getSetting('persistNoticeShown')) {
+            return;
+        }
+        await this.storage.setSetting('persistNoticeShown', true);
+        toast('This browser may clear stored paintings after a while. Use Export \u2192 project to keep backups.',
+              {timeout: 10000});
+    } catch (e) {
+        // not worth bothering the user about
+    }
+};
+
+Application.prototype.start = async function () {
     //--
     var that = this;
+
+    //--
+    await this.openStorage();
 
     //--
     this.initTrace();
@@ -78,7 +128,6 @@ Application.prototype.start = function () {
     this.facebook.init();
     this.deviantArt.init();
     this.dropbox.init();
-    this.fileData.init();
 
     //--
     this.device.init();
@@ -97,6 +146,7 @@ Application.prototype.start = function () {
     if (this.playback.enabled) {
         this.playback.run();
     }
+    this.started = true;
 };
 
 Application.prototype.onResize = function () {
@@ -205,7 +255,10 @@ function main() {
     if (window.PhoneGap) {
         document.addEventListener("deviceready", function () { app.start(); }, false);
     } else {
-        app.start();
+        app.start().catch(function (e) {
+            console.error(e);
+            toast(describeError(e), {kind: 'error', timeout: 0});
+        });
     }
 }
 

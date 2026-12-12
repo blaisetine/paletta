@@ -2,8 +2,6 @@
 
 export { Touch, TouchEvent } from './touch.js';
 export { matrix } from './matrix.js';
-export { FileData } from './fileData.js';
-export { FileDataDB } from './fileDataDB.js';
 
 function ceilE(value) {
     var ivalue = Math.ceil(value);

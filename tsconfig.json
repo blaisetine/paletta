@@ -12,5 +12,5 @@
     "skipLibCheck": true
   },
   "include": ["js/**/*.js", "types/**/*.d.ts"],
-  "exclude": ["js/indexedDB.js", "js/logger.js"]
+  "exclude": ["js/logger.js"]
 }

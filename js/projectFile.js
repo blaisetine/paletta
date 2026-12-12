@@ -20,6 +20,9 @@ import { BlendMode } from './blendOps.js';
 const MAGIC = 0x41544c50;           // "PLTA" read as a little-endian u32
 const VERSION = 1;
 const LAYR_HEADER = 16;
+// The app adds at most Globals.MAX_LAYERS; files may hold more (v0 had no cap and must re-save),
+// up to this allocation guard.
+const FILE_MAX_LAYERS = 4 * Globals.MAX_LAYERS;
 
 const COMPRESS_NONE = 0, COMPRESS_DEFLATE = 1;
 const FILTER_NONE = 0, FILTER_DELTA = 1;
@@ -35,7 +38,7 @@ class ProjectFileError extends Error {
 /**
  * @typedef {{opacity: number, blendMode: number, visible: boolean, locked: boolean, pixels: Uint32Array}} LayerData
  * @typedef {{name: string, width: number, height: number, bgColor: number, created: number, modified: number}} ProjectMeta
- * @typedef {{name: string, width: number, height: number, modified: number, thumb: Blob | null}} ProjectInfo
+ * @typedef {{name: string, width: number, height: number, created: number, modified: number, thumb: Blob | null}} ProjectInfo
  * @typedef {Uint8Array<ArrayBuffer>} Bytes
  */
 
@@ -285,7 +288,7 @@ async function decodeProject(blob) {
         if (type === 'META') meta = parseMeta(payload);
         else if (type === 'THMB') thumb = new Blob([payload], { type: 'image/png' });
         else if (type === 'LAYR') {
-            if (layerPayloads.length === Globals.MAX_LAYERS) throw new ProjectFileError('The painting has too many layers.');
+            if (layerPayloads.length === FILE_MAX_LAYERS) throw new ProjectFileError('The painting has too many layers.');
             layerPayloads.push(payload);
         }
     });
@@ -332,7 +335,7 @@ async function readProjectInfo(blob) {
         else if (type === 'THMB') thumb = new Blob([payload], { type: 'image/png' });
     });
     const m = /** @type {ProjectMeta} */ (/** @type {unknown} */ (meta));
-    return { name: m.name, width: m.width, height: m.height, modified: m.modified, thumb };
+    return { name: m.name, width: m.width, height: m.height, created: m.created, modified: m.modified, thumb };
 }
 
 // --- v0 ---
@@ -382,7 +385,7 @@ async function readInfoV0(blob) {
     const h = new Uint32Array(await blob.slice(0, 40).arrayBuffer());
     checkV0Header(h, blob.size);
     const name = new TextDecoder().decode(await blob.slice(40, h[6]).arrayBuffer());
-    return { name, width: h[1], height: h[2], modified: v0Date(h), thumb: blob.slice(h[6], h[7], 'image/png') };
+    return { name, width: h[1], height: h[2], created: v0Date(h), modified: v0Date(h), thumb: blob.slice(h[6], h[7], 'image/png') };
 }
 
 export { encodeProject, decodeProject, readProjectInfo, ProjectFileError, crc32 };

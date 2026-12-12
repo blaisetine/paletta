@@ -10,7 +10,7 @@ test.describe('input', () => {
     page.on('pageerror', (e) => errors.push('pageerror: ' + e.message));
     page.on('console', (m) => { if (m.type() === 'error') errors.push('console: ' + m.text()); });
     await page.goto('index.html');
-    await page.waitForFunction(() => window.app && window.app.device && window.app.device.canvas);
+    await page.waitForFunction(() => window.app && window.app.started);
     await page.evaluate(() => {
       app.gallery.open();
       app.gallery.__newProject();

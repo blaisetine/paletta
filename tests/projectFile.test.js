@@ -66,6 +66,13 @@ describe('project file v1', () => {
     expectSame(await decodeProject(encodeProjectV0(p, PNG)), p);
   });
 
+  it('more layers than the app adds still round-trip (a migrated v0 painting re-saves); past the guard is refused', async () => {
+    const make = (n) => ({ name: 'many', width: 2, height: 2, bgColor: 0xffffffff, layers: Array.from({ length: n }, () => randomLayer(2, 2)) });
+    const p = make(65);
+    expectSame(await decodeProject(await encodeProject(p, null)), p);
+    await expect(decodeProject(await encodeProject(make(257), null))).rejects.toThrow(/too many layers/);
+  });
+
   it('a file without a thumbnail lists with thumb null', async () => {
     const p = randomProject();
     expect((await readProjectInfo(await encodeProject(p, null))).thumb).toBe(null);

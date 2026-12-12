@@ -33,6 +33,7 @@
                 <input id="gallery-width" type="number" min="1" max="2048" value="0">
                 <input id="gallery-height" type="number" min="1" max="2048" value="0">
                 <input id="gallery-create-btn" class="button" type="submit" value="Create">
+                <label id="gallery-import-btn" class="button">Import<input id="gallery-import-file" type="file" hidden></label>
             </div>
             <div id="gallery-edit" style="display:none">
                 <input id="gallery-open-btn" class="button" type="submit" value="Open">
@@ -44,6 +45,7 @@
                 <input id="gallery-export-facebook-btn" class="button" type="submit" value="facebook">
                 <input id="gallery-export-dropbox-btn" class="button" type="submit" value="dropbox">
                 <input id="gallery-export-gallery-btn" class="button" type="submit" value="gallery">
+                <input id="gallery-export-project-btn" class="button" type="submit" value="project">
             </div>
             <div id="gallery-files"><div id="gallery-files-newProject" class="fileItem"><div class="img"></div></div></div>
             <div id="gallery-footer">© 2022 Blaise Tine</div>
@@ -114,7 +116,6 @@
         </div>
     </div>
     <div id="fb-root"></div>
-    <script type="text/javascript" src="js/indexedDB.js"></script>
     <script type="module" src="js/main.js"></script>
 </body>
 </html>
