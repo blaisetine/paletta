@@ -66,7 +66,7 @@ Playback.prototype.run = function () {
             app.device.cleanBrush();
             break;
         case "beginStroke":
-            app.device.beginStroke(cmd.pageX, cmd.pageY, cmd.pressure);
+            app.device.beginStroke(cmd.pageX, cmd.pageY, cmd.pressure, cmd.pointerType);
             break;
         case "moveStroke":
             app.device.moveStroke(cmd.pageX, cmd.pageY, cmd.pressure);

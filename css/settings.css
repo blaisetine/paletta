@@ -3,4 +3,38 @@
 
 #settings {
     position: absolute;
+    left: 80px;
+    top: 20px;
+    width: 220px;
+    padding: 8px 12px 12px;
+    border-radius: 5px;
+    color: white;
+    font: 14px/1.4 sans-serif;
+}
+
+#settings-close {
+    position: absolute;
+    background: url('../img/close.png') no-repeat center center;
+    right: 5px;
+    top: 5px;
+    width: 9px;
+    height: 7px;
+    cursor: default;
+}
+
+.settings-title {
+    font-weight: bold;
+    margin-bottom: 6px;
+}
+
+#settings fieldset {
+    border: 1px solid #8a8a8a;
+    border-radius: 4px;
+    margin: 0 0 8px;
+    padding: 4px 8px 6px;
+}
+
+#settings label {
+    display: block;
+    cursor: pointer;
 }

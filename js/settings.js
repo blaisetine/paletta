@@ -18,18 +18,73 @@ var Globals = {
     MAX_LAYERS:             64,   // a 2048² painting at the cap holds 1 GiB of layers
 };
 
-//--
+// Pen pressure curves: pressure p gives p^gamma of the stated size and opacity.
+var PEN_CURVES = { soft: 0.5, medium: 1, firm: 2 };
+
+// The settings panel. Each option applies to the app at once and is remembered (app.preferences).
 var Settings = function () {
     //--
+    this.panel = null;
+    this.values = { 'pen.curve': 'soft', 'pen.size': true, 'pen.opacity': true };
 };
 
 Settings.prototype.init = function () {
     //--
+    var that = this;
+    this.panel = document.getElementById('settings');
+    document.getElementById('settings-close').addEventListener('click', function () { app.toolbar.close(that); }, false);
+    this.panel.querySelectorAll('input[name="settings-pen-curve"]').forEach(function (input) {
+        input.addEventListener('change', function () { if (input.checked) that.set('pen.curve', input.value); }, false);
+    });
+    document.getElementById('settings-pen-size').addEventListener('change', function (e) { that.set('pen.size', e.target.checked); }, false);
+    document.getElementById('settings-pen-opacity').addEventListener('change', function (e) { that.set('pen.opacity', e.target.checked); }, false);
+    this.__apply();
+};
+
+// Applies remembered values (already validated by app.preferences) without writing them back.
+Settings.prototype.restore = function (values) {
+    //--
+    for (var key in this.values) {
+        if (values[key] !== undefined) {
+            this.values[key] = values[key];
+        }
+    }
+    this.__apply();
+};
+
+Settings.prototype.set = function (key, value) {
+    //--
+    this.values[key] = value;
+    this.__apply();
+    if (app.preferences) {
+        app.preferences.save(key, value);
+    }
+};
+
+Settings.prototype.__apply = function () {
+    //--
+    var v = this.values;
+    app.device.penCurve = PEN_CURVES[v['pen.curve']];
+    app.device.pressureSize = v['pen.size'];
+    app.device.pressureOpacity = v['pen.opacity'];
+    if (this.panel) {
+        this.panel.querySelectorAll('input[name="settings-pen-curve"]').forEach(function (input) { input.checked = (input.value == v['pen.curve']); });
+        document.getElementById('settings-pen-size').checked = v['pen.size'];
+        document.getElementById('settings-pen-opacity').checked = v['pen.opacity'];
+    }
 };
 
 Settings.prototype.open = function () {
     //--
-    return false;
-};   
+    app.moveToTopWindow(this.panel);
+    this.panel.style.display = 'block';
+    return true;
+};
 
-export { Globals, Settings };
+Settings.prototype.close = function () {
+    //--
+    this.panel.style.display = 'none';
+    app.moveToBottomWindow(this.panel);
+};
+
+export { Globals, Settings, PEN_CURVES };

@@ -142,6 +142,9 @@ var Device = function () {
     //--
     this.pressureOpacity = true;
     this.pressureSize = true;
+    this.penCurve = 0.5;        // pen pressure p gives p^penCurve of the stated size and opacity
+    this.strokePen = false;     // the current stroke comes from a pen
+    this.penPressure = 1;       // the pen's last non-zero pressure
     this.dabSpacing = true;     // space pencil and eraser dabs (tests turn it off to compare with 1 px steps)
     this.dabCarry = 0;          // px travelled since the last spaced dab
     this.dabDirection = null;   // unit direction of the last spaced segment
@@ -468,7 +471,8 @@ Device.prototype.setBrushSize = function (paintTool, size) {
     app.trace('{"id":"setBrushSize","paintTool":' + paintTool + ',"size":' + size + '}');
     
     //--
-    var scaled_size = Math.ceil(size * window.devicePixelRatio);
+    // the brush buffers were made for the DPR at start; a later zoom must not index past them
+    var scaled_size = Math.min(Math.ceil(size * window.devicePixelRatio), this.maxBrushSize);
     this.toolSizes[paintTool] = size;
     if (app.preferences) {
         app.preferences.save('tool.sizes', Array.from(this.toolSizes, function (s) { return s === undefined ? null : s; }));
@@ -634,17 +638,31 @@ Device.prototype.drawPoint = function (x, y, brushSize, opacity) {
     this.__dirtyFrame(x0, y0, x1, y1);
 };
 
-Device.prototype.calcOpacity = function (pressure) {
+// The pressure curve's output for a sample: a pen follows its pressure (a sample at 0, such as at
+// lift-off, keeps the previous one); mouse and touch draw at the stated size and opacity.
+Device.prototype.__pressure = function (force) {
+    //--
+    if (!this.strokePen) {
+        return 1;
+    }
+    if (force > 0) {
+        this.penPressure = Math.min(force, 1);
+    }
+    return Math.pow(this.penPressure, this.penCurve);
+};
+
+// Opacity in Q15 for a curve output f in [0, 1].
+Device.prototype.calcOpacity = function (f) {
     //--
     var opacity = Math.round((this.opacity << 15) / 100);
     if (this.pressureOpacity) {
-        opacity = Math.min((opacity * pressure) >>> (16-1), 0x8000);
+        opacity = Math.round(opacity * f);
     }
-    //console.log("opacity="+opacity);
     return opacity;
 };
 
-Device.prototype.calcBrushSize = function (pressure) {
+// Dab size in canvas px for a curve output f in [0, 1].
+Device.prototype.calcBrushSize = function (f) {
     //--
     var brushSize;
     switch (this.paintTool) {
@@ -659,12 +677,12 @@ Device.prototype.calcBrushSize = function (pressure) {
         break;
     }
     if (this.pressureSize) {
-        brushSize = Math.max(1, Math.min((brushSize * pressure) >>> 15, this.maxBrushSize));
+        brushSize = Math.round(brushSize * f);
     }
+    brushSize = Math.max(1, Math.min(brushSize, this.maxBrushSize));
     if (this.paintTool == PaintTool.BRUSH && this.resetBrushColor) {
         this.__cleanBrush(brushSize);
     }
-    //console.log("brushSize="+brushSize);
     return brushSize;
 };
 
@@ -1240,9 +1258,10 @@ Device.prototype.present = function (x0, y0, x1, y1) {
     this.context.putImageData(this.displayImage, 0, 0, x0, y0, x1 - x0, y1 - y0);
 };
 
-Device.prototype.beginStroke = function (pageX, pageY, pressure) {
+Device.prototype.beginStroke = function (pageX, pageY, pressure, pointerType) {
     //--
-    app.trace('{"id":"beginStroke","pageX":' + pageX + ',"pageY":' + pageY + ',"pressure":'+ pressure + '}');
+    app.trace('{"id":"beginStroke","pageX":' + pageX + ',"pageY":' + pageY + ',"pressure":'+ pressure +
+              ',"pointerType":"' + pointerType + '"}');
 
     //--
     var coords = this.toCanvasCoords(pageX, pageY);
@@ -1250,9 +1269,11 @@ Device.prototype.beginStroke = function (pageX, pageY, pressure) {
     this.prevCoords.y = Math.round(coords.y * 0x10000);
 
     //--
-    var pressure = Math.round(pressure * 0x10000);
-    this.prevBrushSize = this.calcBrushSize(pressure);
-    this.prevOpacity = this.calcOpacity(pressure);
+    this.strokePen = (pointerType == 'pen');
+    this.penPressure = (pressure > 0) ? Math.min(pressure, 1) : 0.5;   // some pens report 0 at touch-down
+    var f = this.__pressure(pressure);
+    this.prevBrushSize = this.calcBrushSize(f);
+    this.prevOpacity = this.calcOpacity(f);
 
     //--
     // a stroke whose END never arrived (the long-press eyedropper takes the input) is committed
@@ -1287,8 +1308,8 @@ Device.prototype.moveStroke = function (pageX, pageY, pressure) {
 
 Device.prototype.__moveTo = function (canvasX, canvasY, pressure) {
     //--
-    var p = Math.round(pressure * 0x10000);
-    this.drawLine(Math.round(canvasX * 0x10000), Math.round(canvasY * 0x10000), this.calcBrushSize(p), this.calcOpacity(p));
+    var f = this.__pressure(pressure);
+    this.drawLine(Math.round(canvasX * 0x10000), Math.round(canvasY * 0x10000), this.calcBrushSize(f), this.calcOpacity(f));
 };
 
 // Marks the 32×32 tiles of a drawn rect for the next flush.
@@ -1337,7 +1358,7 @@ Device.prototype.__queueSamples = function (samples) {
         var s = samples[i];
         var coords = this.toCanvasCoords(s.pageX, s.pageY);
         this.sampleQueue.push({pageX: s.pageX, pageY: s.pageY, x: coords.x, y: coords.y,
-                               pressure: s.force ? s.force : 0.5});
+                               pressure: s.force});
     }
     if (!this.frameRequest && this.sampleQueue.length) {
         var raf = window.requestAnimationFrame || function (cb) { return setTimeout(cb, 16); };
@@ -1577,8 +1598,7 @@ Device.prototype.onTouch = function (event) {
         }
         //--
         if (this.isLayerWriteEnabled) {
-            var pressure = touchPos.force ? touchPos.force : 0.5;
-            this.beginStroke(touchPos.pageX, touchPos.pageY, pressure);
+            this.beginStroke(touchPos.pageX, touchPos.pageY, touchPos.force, event.pointerType);
         }
         //--
         this.eyeDropperTimeoutID = setTimeout(function () { that.openEyeDropper(touchPos); },

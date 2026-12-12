@@ -28,6 +28,9 @@ const VALID = {
     'reference.size': (v) => v && inRange(v.width, 1, 10000) && inRange(v.height, 1, 10000),
     'reference.view': (v) => v && isNum(v.tx) && isNum(v.ty) && isNum(v.s) && v.s > 0 && isNum(v.r),
     'note.standalone': (v) => v === true,
+    'pen.curve': (v) => v === 'soft' || v === 'medium' || v === 'firm',
+    'pen.size': (v) => typeof v === 'boolean',
+    'pen.opacity': (v) => typeof v === 'boolean',
 };
 
 class Preferences {

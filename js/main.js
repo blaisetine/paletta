@@ -227,6 +227,7 @@ Application.prototype.restorePreferences = async function () {
     if (v['swatches']) {
         this.colorPicker.setSwatches(v['swatches']);
     }
+    this.settings.restore(v);
     if (v['reference.image'] || v['reference.size']) {
         this.reference.restore(v['reference.image'], v['reference.size'], v['reference.view']);
     }

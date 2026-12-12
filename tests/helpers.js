@@ -30,9 +30,10 @@ export function makeDevice(dpr, W, H) {
   return { device, history, layer, blendOps, doc };
 }
 
-export function stroke(device, tool, size, pts, pressure) {
+// A stroke from a pen (pressure applies) unless another pointer type is given.
+export function stroke(device, tool, size, pts, pressure, pointerType = 'pen') {
   device.setPaintTool(tool); device.setBrushSize(tool, size);
-  device.beginStroke(pts[0][0], pts[0][1], pressure ? pressure(0) : 0.5);
+  device.beginStroke(pts[0][0], pts[0][1], pressure ? pressure(0) : 0.5, pointerType);
   pts.slice(1).forEach(([x, y], i) => device.moveStroke(x, y, pressure ? pressure(i + 1) : 0.5));
   device.endStroke();
 }
