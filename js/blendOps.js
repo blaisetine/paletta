@@ -149,6 +149,9 @@ function generate(mode, merge) {
 const NAMES = ['normal', 'multiply', 'screen', 'overlay', 'darken', 'lighten', 'colorDodge', 'colorBurn',
                'hardLight', 'softLight', 'difference', 'exclude'];
 const ABBREVIATIONS = ['N', 'M', 'Sc', 'O', 'D', 'L', 'Cd', 'Cb', 'Hl', 'Sl', 'Df', 'Ex'];
+// as the layer panel shows them
+const LABELS = ['Normal', 'Multiply', 'Screen', 'Overlay', 'Darken', 'Lighten', 'Color dodge', 'Color burn',
+                'Hard light', 'Soft light', 'Difference', 'Exclusion'];
 
 class BlendOps {
     constructor() {
@@ -177,6 +180,9 @@ class BlendOps {
 
     /** @param {number} blendMode */
     getBlendModeName(blendMode) { return NAMES[blendMode] || ''; }
+
+    /** @param {number} blendMode */
+    getBlendModeLabel(blendMode) { return LABELS[blendMode] || ''; }
 }
 
 export { BlendMode, BlendOps };

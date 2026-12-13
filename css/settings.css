@@ -5,26 +5,20 @@
     position: absolute;
     left: 80px;
     top: 20px;
-    width: 220px;
-    padding: 8px 12px 12px;
+    width: 244px;
     border-radius: 5px;
     color: white;
     font: 14px/1.4 sans-serif;
+    display: flex;
+    flex-direction: column;
 }
 
-#settings-close {
-    position: absolute;
-    background: url('../img/close.png') no-repeat center center;
-    right: 5px;
-    top: 5px;
-    width: 9px;
-    height: 7px;
-    cursor: default;
+#settings .panel-header {
+    flex: none;
 }
 
-.settings-title {
-    font-weight: bold;
-    margin-bottom: 6px;
+#settings .panel-body {
+    padding: 8px 12px 4px;
 }
 
 #settings fieldset {

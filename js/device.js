@@ -7,7 +7,7 @@ import { BlendMode } from './blendOps.js';
 import { PaintTool } from './paintTools.js';
 import { Globals } from './settings.js';
 import { encodeProject, decodeProject } from './projectFile.js';
-import { mixPaint, mixLight } from './pigment.js';
+import { mixPaintF, mixLightF } from './pigment.js';
 
 //--
 var TouchEvent = utils.TouchEvent;
@@ -25,6 +25,74 @@ function coverageBlend(mask, xfrac, yfrac) {
     var r1 = (((mask >>> 16) & 0xff) * xfrac + ((mask >>> 24) & 0xff) * (0x10000 - xfrac) + 0x8000) >> 16;
     return (r0 * yfrac + r1 * (0x10000 - yfrac) + 0x8000) >> 16;
 }
+
+// Moves the brush colour c[i..i+2] (continuous R, G, B codes) towards the 24-bit colour `to` by the
+// pickup weight t. The mix runs from the rounded colour, so the pigment memo still hits; the part
+// below a code shrinks by (1 - t), which makes a small move exact.
+var MIXED = new Float64Array(3);
+function pickUp(c, i, to, t, mixF) {
+    var r = c[i], g = c[i + 1], b = c[i + 2];
+    var r8 = (r + 0.5) | 0, g8 = (g + 0.5) | 0, b8 = (b + 0.5) | 0;
+    mixF((b8 << 16) | (g8 << 8) | r8, to, t, MIXED);
+    var keep = 1 - t;
+    c[i]     = Math.min(255, Math.max(0, MIXED[0] + (r - r8) * keep));
+    c[i + 1] = Math.min(255, Math.max(0, MIXED[1] + (g - g8) * keep));
+    c[i + 2] = Math.min(255, Math.max(0, MIXED[2] + (b - b8) * keep));
+}
+
+// The brush footprint grown from sw² to dw² cells (nearest), N values per cell, rows `stride` cells
+// apart: utils.bitBlt32_nearest's mapping.
+function resizeNearestN(dst, dw, src, sw, stride, N) {
+    var a = Math.round((sw << 16) / dw), b = a >> 1;
+    for (var y = 0; y < dw; ++y) {
+        var row = ((a * y + b) >> 16) * stride;
+        for (var x = 0; x < dw; ++x) {
+            var d = (x + y * stride) * N, s = (((a * x + b) >> 16) + row) * N;
+            for (var i = 0; i < N; ++i) {
+                dst[d + i] = src[s + i];
+            }
+        }
+    }
+}
+
+// The brush footprint shrunk from sw² to dw² cells, each cell blended with its 8 neighbours weighted
+// by the new brush mask `aBuffer` (row length awidth): utils.resize32_abuffer's filter, unrounded.
+// N values per cell; the first three are 8-bit codes, a fourth (the knife's amount) is in [0, 1].
+function resizeAbufferN(dst, dw, src, sw, stride, aBuffer, awidth, N) {
+    var ONE = 0x10000;
+    var k = Math.round((sw << 16) / dw), o = k >> 1;
+    var s1 = sw - 1, d1 = dw - 1;
+    for (var y = 0; y < dw; ++y) {
+        var yi = (k * y + o) >> 16;
+        var srow0 = Math.max(0, Math.min(yi - 1, s1)) * stride;
+        var srow1 = Math.max(0, Math.min(yi, s1)) * stride;
+        var srow2 = Math.max(0, Math.min(yi + 1, s1)) * stride;
+        var arow0 = Math.max(0, Math.min(y - 1, d1)) * awidth;
+        var arow1 = Math.max(0, Math.min(y, d1)) * awidth;
+        var arow2 = Math.max(0, Math.min(y + 1, d1)) * awidth;
+        for (var x = 0; x < dw; ++x) {
+            var ax0 = Math.max(0, Math.min(x - 1, d1)), ax1 = Math.max(0, Math.min(x, d1)), ax2 = Math.max(0, Math.min(x + 1, d1));
+            var a00 = aBuffer[ax0 + arow0], a10 = aBuffer[ax1 + arow0], a20 = aBuffer[ax2 + arow0];
+            var a01 = aBuffer[ax0 + arow1], a11 = aBuffer[ax1 + arow1], a21 = aBuffer[ax2 + arow1];
+            var a02 = aBuffer[ax0 + arow2], a12 = aBuffer[ax1 + arow2], a22 = aBuffer[ax2 + arow2];
+            var f = (a11 * 0x1010000 + 257) >>> 16;
+            var a = a00 + a10 + a20 + a01 + a21 + a02 + a12 + a22;
+            var g = a ? Math.round((ONE - f) / a) : 0;
+            var xi = (k * x + o) >> 16;
+            var sx0 = Math.max(0, Math.min(xi - 1, s1)), sx1 = Math.max(0, Math.min(xi, s1)), sx2 = Math.max(0, Math.min(xi + 1, s1));
+            var d = (x + y * stride) * N;
+            for (var i = 0; i < N; ++i) {
+                var ct = src[(sx0 + srow0) * N + i] * a00 + src[(sx1 + srow0) * N + i] * a10 + src[(sx2 + srow0) * N + i] * a20 +
+                         src[(sx0 + srow1) * N + i] * a01                                     + src[(sx2 + srow1) * N + i] * a21 +
+                         src[(sx0 + srow2) * N + i] * a02 + src[(sx1 + srow2) * N + i] * a12 + src[(sx2 + srow2) * N + i] * a22;
+                dst[d + i] = Math.min(i < 3 ? 255 : 1, (src[(sx1 + srow1) * N + i] * f + ct * g) / ONE);
+            }
+        }
+    }
+}
+
+// The palette knife's pickup per newly covered pixel (see __dab).
+var KNIFE_PICKUP = 0.05;
 
 // Straight colour (24-bit) of a premultiplied pixel with alpha a > 0.
 function unpremultiply(color, a) {
@@ -103,6 +171,11 @@ var Device = function () {
     this.brushBuffers = null;
     this.cbrushBuffer = null;
     this.cbrushBufferP = null;
+    this.cbrushSize = 0;        // the size the brush footprint state was last laid out for
+    this.knifeBuffer = null;    // the palette knife's footprint: R, G, B codes and an amount of paint in [0, 1]
+    this.knifeBufferP = null;
+    this.knifeSize = 0;
+    this.knifePickup = KNIFE_PICKUP;
     this.pickup = null;     // brush pickup state at beginStroke, restored by cancelStroke
     this.sampleQueue = [];  // pointer samples waiting for the next animation frame
     this.frameRequest = 0;
@@ -117,8 +190,9 @@ var Device = function () {
     this.brushWidth = 0;
     this.pencilWidth = 0;
     this.eraserWidth = 0;
+    this.knifeWidth = 0;
     this.toolSizes = [];    // CSS px per paint tool, as given to setBrushSize
-    this.opacity = 0;
+    this.toolOpacity = [];  // percent per paint tool (`opacity` is the current tool's)
     this.brushColor = 0x0;
     this.loading = Globals.DEFAULT_BRUSH_LOAD;
     this.maxBrushSize = utils.ceilE(Globals.MAX_BRUSH_SIZE * window.devicePixelRatio);
@@ -136,6 +210,14 @@ var Device = function () {
     this.projectCreated = 0;            // ms since epoch, kept across saves of an opened painting
     this.viewIsFit = false;             // the view is the automatic fit (it follows window resizes)
     this.__fitting = false;
+    this.fitRotation = 0;               // the automatic fit's rotation: quarter turns, see refit
+    this.rotateWithDevice = true;       // a device rotation turns the painting with it (Settings)
+    this.screenAngle = screenAngle();   // the screen orientation at the last refit
+    this.windowSize = {w: 0, h: 0};     // the window at the last fit or refit
+    this.stage = null;                  // the frame behind the canvas, see init
+    this.viewInfo = null;               // the zoom readout and fit button
+    this.gestureStart = {x: 0, y: 0};
+    this.pinchProbe = null;             // a late second finger, watched for a pinch, see __onRebaseline
     this.isCanvasRotated = false;
     this.resetBrushColor = false;
 
@@ -153,7 +235,7 @@ var Device = function () {
     this.pressureOpacity = true;
     this.pressureSize = true;
     this.mixing = 'paint';      // how the brush picks up colour: 'paint' (pigment) or 'light'
-    this.__mix = mixPaint;
+    this.__mix = mixPaintF;
     this.penCurve = 1;          // pen pressure p adds p^penCurve of the headroom above the stated size and opacity
     this.strokePen = false;     // the current stroke comes from a pen
     this.penPressure = 0;       // the pen's last non-zero pressure
@@ -181,8 +263,13 @@ Device.prototype.init = function () {
     this.context.globalCompositeOperation = 'copy';
 
     //--
-    app.touch.attach(this.canvas, TouchEvent.ALL | TouchEvent.MULTI | TouchEvent.CAPTURE,
-                     function (event) {that.__onTouch(event);});
+    // the stage fills the frame behind the canvas: pinches, pans and strokes may start beside it
+    this.stage = document.getElementById('stage');
+    var onTouch = function (event) {that.__onTouch(event);};
+    app.touch.attach(this.canvas, TouchEvent.ALL | TouchEvent.MULTI | TouchEvent.CAPTURE, onTouch);
+    app.touch.attach(this.stage, TouchEvent.ALL | TouchEvent.MULTI | TouchEvent.CAPTURE, onTouch);
+    this.viewInfo = document.getElementById('view-info');
+    this.viewInfo.addEventListener('click', function () {that.fitView();}, false);
 
     //--
     var viewport = document.getElementById('viewport');
@@ -197,8 +284,13 @@ Device.prototype.init = function () {
     this.initPaintTools();
 };
 
-// Canvas size, background, layers and the active layer are read from the document.
+// Canvas size, background, layers and the active layer are read from the document; `opacity` is the
+// current paint tool's (percent).
 Object.defineProperties(Device.prototype, {
+    opacity: {
+        get: function () { return this.getBrushOpacity(); },
+        set: function (v) { this.toolOpacity[this.paintTool] = v; },
+    },
     canvasWidth:      { get: function () { return this.doc.width; } },
     canvasHeight:     { get: function () { return this.doc.height; } },
     bgColor:          { get: function () { return this.doc.bgColor; } },
@@ -236,12 +328,19 @@ Device.prototype.initPaintTools = function () {
     }
 
     //--
-    var brushSize = this.maxBrushSize+1;
-    this.cbrushBuffer = new Uint32Array(brushSize * brushSize);
-    this.cbrushBufferP= new Uint32Array(brushSize * brushSize);
+    // the brush footprint's colours: R, G, B per cell as continuous 8-bit codes, so that small
+    // pickups add up instead of rounding away (only the deposit is rounded)
+    var cells = (this.maxBrushSize+1) * (this.maxBrushSize+1);
+    this.cbrushBuffer = new Float32Array(cells * 3);
+    this.cbrushBufferP= new Float32Array(cells * 3);
+    this.knifeBuffer  = new Float32Array(cells * 4);
+    this.knifeBufferP = new Float32Array(cells * 4);
     this.pickup = {
-        cbrushBuffer:  new Uint32Array(brushSize * brushSize),
-        cbrushBufferP: new Uint32Array(brushSize * brushSize),
+        cbrushBuffer:  new Float32Array(cells * 3),
+        cbrushBufferP: new Float32Array(cells * 3),
+        knifeBuffer:   new Float32Array(cells * 4),
+        knifeBufferP:  new Float32Array(cells * 4),
+        cbrushSize: 0, knifeSize: 0,
         last_x: 0, last_y: 0, last_frac: 0, last_brushSize: 0, resetBrushColor: false
     };
 
@@ -250,7 +349,10 @@ Device.prototype.initPaintTools = function () {
     this.setBrushSize(PaintTool.BRUSH, Globals.DEFAULT_BRUSH_SIZE);
     this.setBrushSize(PaintTool.PENCIL, Globals.DEFAULT_PENCIL_SIZE);
     this.setBrushSize(PaintTool.ERASER, Globals.DEFAULT_ERASER_SIZE);
-    this.setBrushOpacity(100);
+    this.setBrushSize(PaintTool.KNIFE, Globals.DEFAULT_KNIFE_SIZE);
+    [PaintTool.BRUSH, PaintTool.PENCIL, PaintTool.ERASER, PaintTool.KNIFE].forEach(function (tool) {
+        this.setBrushOpacity(100, tool);
+    }, this);
 };
 
 Device.prototype.createBrushBuffer = function (paintSize) {
@@ -329,6 +431,8 @@ Device.prototype.reset = function (canvasWidth, canvasHeight, bgColor) {
     this.doc.reset(canvasWidth, canvasHeight, bgColor);
 
     //--
+    this.fitRotation = 0;                       // a painting opens upright, whichever way the screen is
+    this.screenAngle = screenAngle();
     this.__applyFit();
 };
 
@@ -339,34 +443,116 @@ Device.prototype.__applyFit = function () {
     //--
     var w = this.canvasWidth, h = this.canvasHeight;
     var W = window.innerWidth, H = window.innerHeight, dpr = window.devicePixelRatio || 1;
-    var s = Math.min(W / w, H / h);
-    if (Math.abs(s * dpr - 1) * Math.max(w, h) <= 2) {
-        s = 1 / dpr;
-    }
-    // the transform scales about the canvas centre
-    var left = Math.round((W - w * s) / 2 * dpr) / dpr;
-    var top  = Math.round((H - h * s) / 2 * dpr) / dpr;
+    var s = this.__fitScale();
+    var turned = this.__quarterTurned();
+    var bw = (turned ? h : w) * s, bh = (turned ? w : h) * s;         // the box it covers on screen
+    // the transform scales and rotates about the canvas centre; the box corner is on a device pixel
+    var left = Math.round((W - bw) / 2 * dpr) / dpr;
+    var top  = Math.round((H - bh) / 2 * dpr) / dpr;
     this.__fitting = true;
-    this.updateTransform({ tx: left - w * (1 - s) / 2, ty: top - h * (1 - s) / 2, s: s, r: 0 });
+    this.updateTransform({ tx: left + (bw - w) / 2, ty: top + (bh - h) / 2, s: s, r: this.fitRotation });
     this.__fitting = false;
+    this.windowSize = {w: W, h: H};
+};
+
+// The fit is turned a quarter (or three quarters): the canvas's width runs up the screen.
+Device.prototype.__quarterTurned = function () {
+    //--
+    return Math.round(this.fitRotation / (Math.PI / 2)) % 2 != 0;
+};
+
+Device.prototype.__fitScale = function () {
+    //--
+    var turned = this.__quarterTurned(), dpr = window.devicePixelRatio || 1;
+    var w = turned ? this.canvasHeight : this.canvasWidth, h = turned ? this.canvasWidth : this.canvasHeight;
+    var s = Math.min(window.innerWidth / w, window.innerHeight / h);
+    return (Math.abs(s * dpr - 1) * Math.max(w, h) <= 2) ? 1 / dpr : s;
+};
+
+// Back to the automatic fit (the fit button, Ctrl/Cmd+0, a double tap of the hand tool or of two fingers).
+Device.prototype.fitView = function () {
+    //--
+    if (this.canvasWidth) {
+        this.__applyFit();
+    }
+};
+
+// Zoom limits: from half the fit (or 1/8 when the fit is larger) to 4x or 8 device pixels a canvas
+// pixel, so the fit is always reachable and zooming out from it never jumps.
+Device.prototype.scaleLimits = function () {
+    //--
+    var dpr = window.devicePixelRatio || 1;
+    return { min: Math.min(this.__fitScale(), 0.25) * 0.5, max: Math.max(4, 8 / dpr) };
+};
+
+// A view the user moved: at least VIEW_MARGIN px of the canvas's bounding box stays in the window, so
+// a painting can never be lost off-screen.
+var VIEW_MARGIN = 64;
+
+Device.prototype.setView = function (cvTransform) {
+    //--
+    var w = this.canvasWidth, h = this.canvasHeight, s = cvTransform.s;
+    var cos = Math.abs(Math.cos(cvTransform.r)), sin = Math.abs(Math.sin(cvTransform.r));
+    var hx = s * (cos * w + sin * h) / 2, hy = s * (sin * w + cos * h) / 2;
+    var mx = Math.min(VIEW_MARGIN, 2 * hx), my = Math.min(VIEW_MARGIN, 2 * hy);
+    var c0x = this.canvas.offsetLeft + w / 2, c0y = this.canvas.offsetTop + h / 2;
+    var cx = Math.min(Math.max(c0x + cvTransform.tx, mx - hx), window.innerWidth - mx + hx);
+    var cy = Math.min(Math.max(c0y + cvTransform.ty, my - hy), window.innerHeight - my + hy);
+    cvTransform.tx = cx - c0x;
+    cvTransform.ty = cy - c0y;
+    this.updateTransform(cvTransform);
 };
 
 // After a window resize or rotation: the automatic fit follows the window; a view the user zoomed
 // or moved keeps its scale and rotation, with the canvas centre pulled back into the window.
+//
+// When the screen turns (a phone rotated to landscape) and rotateWithDevice is on, the painting turns
+// the other way, so it stays put on the device, as large as before: the fit gains a quarter turn, and
+// a user's view is turned about the window centre.
 Device.prototype.refit = function () {
     //--
+    var angle = screenAngle();
+    var turn = ((angle - this.screenAngle) % 360 + 540) % 360 - 180;       // -90, 90 or 180 degrees
+    this.screenAngle = angle;                   // a turn without a painting open changes nothing
     if (!this.cvTransform || !this.canvasWidth) {
         return;
     }
+    var a = (this.rotateWithDevice && turn) ? -turn * Math.PI / 180 : 0;
+    var t = this.cvTransform;
+    var W = window.innerWidth, H = window.innerHeight;
     if (this.viewIsFit) {
+        this.fitRotation = normalizeQuarter(this.fitRotation + a);
         this.__applyFit();
         return;
     }
-    var t = this.cvTransform;
-    var cx = Math.min(Math.max(t.tx + this.canvasWidth / 2, 0), window.innerWidth);
-    var cy = Math.min(Math.max(t.ty + this.canvasHeight / 2, 0), window.innerHeight);
-    this.updateTransform({tx: cx - this.canvasWidth / 2, ty: cy - this.canvasHeight / 2, s: t.s, r: t.r});
+    var c0x = this.canvas.offsetLeft + this.canvasWidth / 2, c0y = this.canvas.offsetTop + this.canvasHeight / 2;
+    var cx = c0x + t.tx, cy = c0y + t.ty;
+    if (a) {
+        var dx = cx - this.windowSize.w / 2, dy = cy - this.windowSize.h / 2, cos = Math.cos(a), sin = Math.sin(a);
+        cx = W / 2 + dx * cos - dy * sin;
+        cy = H / 2 + dx * sin + dy * cos;
+    }
+    cx = Math.min(Math.max(cx, 0), W);
+    cy = Math.min(Math.max(cy, 0), H);
+    this.windowSize = {w: W, h: H};
+    this.updateTransform({tx: cx - c0x, ty: cy - c0y, s: t.s, r: t.r + a});
 };
+
+// The screen's orientation in degrees (0, 90, 180, 270), from the Screen Orientation API or iOS's
+// window.orientation; 0 where neither exists.
+function screenAngle() {
+    //--
+    var o = (typeof screen !== 'undefined') && screen.orientation;
+    var angle = (o && typeof o.angle === 'number') ? o.angle
+              : (typeof window !== 'undefined' && typeof window.orientation === 'number') ? window.orientation : 0;
+    return ((angle % 360) + 360) % 360;
+}
+
+function normalizeQuarter(r) {
+    //--
+    var q = ((Math.round(r / (Math.PI / 2)) % 4) + 4) % 4;
+    return (q > 2 ? q - 4 : q) * (Math.PI / 2);        // 0, ±90° or 180°
+}
 
 // Decodes a project file (v1, or v0 from older versions) and makes it the open document.
 Device.prototype.loadStorageData = async function (data) {
@@ -442,6 +628,9 @@ Device.prototype.setPaintTool = function (paintTool) {
     case PaintTool.ERASER:
         this.__draw = this.__erase;
         break;
+    case PaintTool.KNIFE:
+        this.__draw = this.__drawKnife;
+        break;
     }
     this.paintTool = paintTool;
 };
@@ -466,22 +655,39 @@ Device.prototype.setBrushColor = function (color) {
 Device.prototype.setMixing = function (mode) {
     //--
     this.mixing = (mode == 'light') ? 'light' : 'paint';
-    this.__mix = (this.mixing == 'light') ? mixLight : mixPaint;
+    this.__mix = (this.mixing == 'light') ? mixLightF : mixPaintF;
 };
 
-Device.prototype.getBrushOpacity = function () {
+// How much of the paint under the brush it takes up per newly covered pixel, in percent.
+Device.prototype.setBlending = function (percent) {
     //--
-    return this.opacity;
+    this.loading = Math.round(Math.max(0, Math.min(percent, 100)) * 0x10000 / 100);
 };
 
-Device.prototype.setBrushOpacity = function (opacity) {
+// Each painting tool keeps its own opacity, like its size; a tool defaults to the current one.
+Device.prototype.getBrushOpacity = function (paintTool) {
     //--
-    app.trace('{"id":"setBrushOpacity","opacity":' + opacity + '}');
+    var v = this.toolOpacity[(paintTool === undefined) ? this.paintTool : paintTool];
+    return (v === undefined) ? 100 : v;
+};
+
+Device.prototype.setBrushOpacity = function (opacity, paintTool) {
     //--
-    this.opacity = opacity;
+    var tool = (paintTool === undefined) ? this.paintTool : paintTool;
+    app.trace('{"id":"setBrushOpacity","opacity":' + opacity + ',"paintTool":' + tool + '}');
+    //--
+    this.toolOpacity[tool] = opacity;
     if (app.preferences) {
-        app.preferences.save('tool.opacity', opacity);
+        app.preferences.save('tool.opacity', Array.from(this.toolOpacity, function (v) { return v === undefined ? null : v; }));
     }
+};
+
+// The on-screen diameter (CSS px) of a dab of `size`: the canvas px it covers, at the view's scale.
+Device.prototype.dabScreenDiameter = function (size) {
+    //--
+    var dpr = window.devicePixelRatio || 1;
+    var s = this.cvTransform ? this.cvTransform.s : 1 / dpr;
+    return Math.min(Math.ceil(size * dpr), this.maxBrushSize) * s;
 };
 
 Device.prototype.getBrushSize = function (paintTool) {
@@ -510,6 +716,9 @@ Device.prototype.setBrushSize = function (paintTool, size) {
     case PaintTool.ERASER:
         this.eraserWidth = scaled_size;
         break;
+    case PaintTool.KNIFE:
+        this.knifeWidth = scaled_size;
+        break;
     }
 };
 
@@ -534,7 +743,8 @@ Device.prototype.drawLine = function (cx, cy, brushSize, opacity) {
 
     //--
     var __deltaXY = __deltaX | __deltaY;
-    var spacing = (this.dabSpacing && this.paintTool != PaintTool.BRUSH) ? dabSpacing(Math.min(brushSize, pBrushSize)) : 1;
+    var spaced = this.paintTool != PaintTool.BRUSH && this.paintTool != PaintTool.KNIFE;     // the brush and knife carry paint pixel by pixel
+    var spacing = (this.dabSpacing && spaced) ? dabSpacing(Math.min(brushSize, pBrushSize)) : 1;
     if (spacing > 1) {
         this.__drawSpaced(px, py, cx, cy, pBrushSize, pOpacity, brushSize, opacity, spacing);
     } else if (__deltaXY == 0x10000 || __deltaXY == 0) {
@@ -700,6 +910,9 @@ Device.prototype.calcBrushSize = function (f) {
     case PaintTool.ERASER:
         brushSize = this.eraserWidth;
         break;
+    case PaintTool.KNIFE:
+        brushSize = this.knifeWidth;
+        break;
     }
     if (this.pressureSize) {
         brushSize = Math.round(brushSize + (Math.min(2 * brushSize, this.maxBrushSize) - brushSize) * f);
@@ -720,12 +933,16 @@ Device.prototype.cleanBrush = function () {
 
 Device.prototype.__cleanBrush = function (brushSize) {
     //--
-    var brushColor   = 0xff000000 | this.brushColor;
+    var brushColor   = this.brushColor;
+    var r = brushColor & 0xff, g = (brushColor >> 8) & 0xff, b = (brushColor >> 16) & 0xff;
     var cbrushBuffer = this.cbrushBufferP;
-    for (var i = 0, n = cbrushBuffer.length; i < n; ++i) {
-        cbrushBuffer[i] = brushColor;
+    for (var i = 0, n = cbrushBuffer.length; i < n; i += 3) {
+        cbrushBuffer[i] = r;
+        cbrushBuffer[i + 1] = g;
+        cbrushBuffer[i + 2] = b;
     }
     this.last_brushSize = brushSize;
+    this.cbrushSize = brushSize;
     app.cleanBrushTool.isDirty(false);
     this.resetBrushColor = false;
 };
@@ -738,8 +955,8 @@ Device.prototype.__onBrushStrokeStart = function (cbrushBuffer, brushWidth, stri
     var mix = this.__mix;
     //--
     for (var r = 0, rowEnd = brushWidth; r < brushWidth; ++r, rowEnd += stride) {
-        for (var i = rowEnd - brushWidth; i < rowEnd; ++i) {
-            cbrushBuffer[i] = 0xff000000 | mix(cbrushBuffer[i] & 0xffffff, brushColor, 0.5);
+        for (var i = (rowEnd - brushWidth) * 3, e = rowEnd * 3; i < e; i += 3) {
+            pickUp(cbrushBuffer, i, brushColor, 0.5, mix);
         }
     }
     //--
@@ -747,8 +964,19 @@ Device.prototype.__onBrushStrokeStart = function (cbrushBuffer, brushWidth, stri
 };
 
 Device.prototype.__drawBrush = function (cx, cy, brushSize, opacity) {
+    this.__dab(cx, cy, brushSize, opacity, false);
+};
+
+Device.prototype.__drawKnife = function (cx, cy, brushSize, opacity) {
+    this.__dab(cx, cy, brushSize, opacity, true);
+};
+
+// One dab of the brush or of the palette knife. Both carry colour in the footprint, take up the paint
+// under newly covered pixels and lay down what they carry. The brush starts loaded with its colour and
+// lays it opaque; the knife starts empty, also carries an amount of paint (its alpha), and lays down
+// only that: it moves paint without adding any.
+Device.prototype.__dab = function (cx, cy, brushSize, opacity, knife) {
     //--
-    //console.log('cx='+cx.toString(16)+',cy='+cy.toString(16));
     var colorBuffer   = this.colorBuffer;
     var stencilBuffer = this.stencilBuffer;
     var stagingBuffer = this.stagingBuffer;
@@ -756,12 +984,26 @@ Device.prototype.__drawBrush = function (cx, cy, brushSize, opacity) {
     var aaBuffer      = this.aaBuffer;
     var loading       = this.loading;
     var mix           = this.__mix;
+    var pk            = this.knifePickup;
+    var S             = knife ? 4 : 3;   // values per footprint cell
 
     //--
-    var cbrushBuffer  = this.cbrushBuffer;
-    var cbrushBufferP = this.cbrushBufferP;
-    this.cbrushBufferP= cbrushBuffer;
-    this.cbrushBuffer = cbrushBufferP;
+    var cbrushBuffer, cbrushBufferP, psw;
+    if (knife) {
+        cbrushBuffer  = this.knifeBuffer;
+        cbrushBufferP = this.knifeBufferP;
+        this.knifeBufferP = cbrushBuffer;
+        this.knifeBuffer  = cbrushBufferP;
+        psw = this.knifeSize + 1;
+        this.knifeSize = brushSize;
+    } else {
+        cbrushBuffer  = this.cbrushBuffer;
+        cbrushBufferP = this.cbrushBufferP;
+        this.cbrushBufferP= cbrushBuffer;
+        this.cbrushBuffer = cbrushBufferP;
+        psw = this.cbrushSize + 1;
+        this.cbrushSize = brushSize;
+    }
 
     //--
     var canvasWidth = this.canvasWidth;
@@ -792,33 +1034,30 @@ Device.prototype.__drawBrush = function (cx, cy, brushSize, opacity) {
     var pbrushBuffer = this.brushBuffers[pbrushWidth-2];
 
     //--
-    if (brushWidth != pbrushWidth) {
-        if (brushWidth > pbrushWidth) {
-            utils.bitBlt32_nearest(
-                cbrushBuffer, maxBrushSize, maxBrushSize, 0, 0, brushWidth, brushWidth,
-                cbrushBufferP, maxBrushSize, maxBrushSize, 0, 0, pbrushWidth, pbrushWidth
-            );
+    if (knife && this.isStrokeStart) {
+        cbrushBuffer.fill(0);                       // the knife starts empty
+    } else if (brushWidth != psw) {
+        if (brushWidth > psw) {
+            resizeNearestN(cbrushBuffer, brushWidth, cbrushBufferP, psw, maxBrushSize, S);
         } else {
-            utils.resize32_abuffer(
-                cbrushBuffer, maxBrushSize, maxBrushSize, 0, 0, brushWidth, brushWidth,
-                cbrushBufferP, maxBrushSize, maxBrushSize, 0, 0, pbrushWidth, pbrushWidth,
-                brushBuffer, brushWidth+1
-            );
+            resizeAbufferN(cbrushBuffer, brushWidth, cbrushBufferP, psw, maxBrushSize, brushBuffer, brushWidth+1, S);
         }
     } else if (brushWidth * 2 > maxBrushSize) {
         cbrushBuffer.set(cbrushBufferP);
     } else {
         // only the brushWidth² corner is read before it is written again
-        for (var r = 0, rowEnd = brushWidth; r < brushWidth; ++r, rowEnd += maxBrushSize) {
-            for (var i = rowEnd - brushWidth; i < rowEnd; ++i) {
-                cbrushBuffer[i] = cbrushBufferP[i];
-            }
+        for (var r = 0, rowStart = 0; r < brushWidth; ++r, rowStart += maxBrushSize * S) {
+            cbrushBuffer.set(cbrushBufferP.subarray(rowStart, rowStart + brushWidth * S), rowStart);
         }
     }
 
     //--
     if (this.isStrokeStart) {
-        this.__onBrushStrokeStart(cbrushBuffer, brushWidth, maxBrushSize);
+        if (knife) {
+            this.isStrokeStart = false;
+        } else {
+            this.__onBrushStrokeStart(cbrushBuffer, brushWidth, maxBrushSize);
+        }
         deltaX = -2147483647;  //-MAX_INT32
     }
 
@@ -885,8 +1124,15 @@ Device.prototype.__drawBrush = function (cx, cy, brushSize, opacity) {
             var oo = aaBuffer[dstIndex];
             var aa, bb;
 
+            var ci = srcIndex * S;
             if (x >= is && x < ie) {
-                cbrushBuffer[srcIndex] = cbrushBufferP[x + pRow];
+                var pi = (x + pRow) * S;
+                cbrushBuffer[ci] = cbrushBufferP[pi];
+                cbrushBuffer[ci + 1] = cbrushBufferP[pi + 1];
+                cbrushBuffer[ci + 2] = cbrushBufferP[pi + 2];
+                if (knife) {
+                    cbrushBuffer[ci + 3] = cbrushBufferP[pi + 3];
+                }
                 if (opacity <= oo) {
                     continue;
                 }
@@ -906,8 +1152,13 @@ Device.prototype.__drawBrush = function (cx, cy, brushSize, opacity) {
                 if ((px < pbrushWidth) && (py < pbrushWidth)) {
                     bb = coverageMask(pbrushBuffer, px, py, pbrushWidth);
                     if (bb != 0) {
-                        var pIndex = px + py * maxBrushSize;
-                        cbrushBuffer[srcIndex] = cbrushBufferP[pIndex];
+                        var pIndex = (px + py * maxBrushSize) * S;
+                        cbrushBuffer[ci] = cbrushBufferP[pIndex];
+                        cbrushBuffer[ci + 1] = cbrushBufferP[pIndex + 1];
+                        cbrushBuffer[ci + 2] = cbrushBufferP[pIndex + 2];
+                        if (knife) {
+                            cbrushBuffer[ci + 3] = cbrushBufferP[pIndex + 3];
+                        }
                         bb = coverageBlend(bb, (last_frac & 0xffff), (last_frac >>> 16));
                         if (aa <= bb) {
                             if (aa == 0 || opacity <= oo) {
@@ -925,49 +1176,44 @@ Device.prototype.__drawBrush = function (cx, cy, brushSize, opacity) {
 
             oo = Math.max(oo, opacity);
 
-            // Get the brush color
-            var brushColor  = cbrushBuffer[srcIndex];
-            var brushColorB = (brushColor >> 16) & 0xff;
-            var brushColorG = (brushColor >> 8) & 0xff;
-            var brushColorR = brushColor & 0xff;
-
             if (bb == 0) {
-                //--
-                var dstColor = brushColor;
-
                 // Stencil test
                 var stencilIndex = stcIndex >> 5;
                 var stencilBit  = 1 << (stcIndex & 0x1f);
                 var stencilMask = stencilBuffer[stencilIndex];
                 if ((stencilMask & stencilBit) == 0) {
                     stencilBuffer[stencilIndex] = stencilMask | stencilBit;
-                    dstColor = colorBuffer[dstIndex];
+                    var dstColor = colorBuffer[dstIndex];
                     stagingBuffer[dstIndex] = dstColor; // stroke starting destination color
                     oo = opacity;
-                }
 
-                // Pick up the colour under the brush, weighted by its alpha (the canvas is
-                // premultiplied); a pixel already painted by this stroke holds the brush colour
-                if (dstColor !== brushColor) {
+                    // Pick up the colour under the brush, weighted by its alpha (the canvas is
+                    // premultiplied); a pixel already painted by this stroke is not picked up again
                     var dstColorA = dstColor >>> 24; // Unsigned shift!
-                    if (dstColorA != 0) {
-                        var under = (dstColorA == 255) ? (dstColor & 0xffffff) : unpremultiply(dstColor, dstColorA);
-                        var mixed = mix(brushColor & 0xffffff, under, dstColorA * loading / 16711680);
-                        brushColor  = (0xff000000 | mixed) >>> 0;
-                        brushColorB = (mixed >> 16) & 0xff;
-                        brushColorG = (mixed >> 8) & 0xff;
-                        brushColorR = mixed & 0xff;
+                    var under = (dstColorA == 255) ? (dstColor & 0xffffff) : (dstColorA != 0) ? unpremultiply(dstColor, dstColorA) : 0;
+                    if (knife) {
+                        // the knife's amount is a running blend of the alphas it crosses; its colour
+                        // follows, weighted by amount
+                        var m = cbrushBuffer[ci + 3] * (1 - pk) + pk * dstColorA / 255;
+                        if (dstColorA != 0) {
+                            pickUp(cbrushBuffer, ci, under, pk * dstColorA / 255 / m, mix);
+                        }
+                        cbrushBuffer[ci + 3] = m;
+                    } else if (dstColorA != 0) {
+                        pickUp(cbrushBuffer, ci, under, dstColorA * loading / 16711680, mix);
                     }
                 }
-
-                // Update buffers
-                cbrushBuffer[srcIndex] = brushColor;
 
                 // To fixed16
                 aa = (aa * 0x1010000 + 257) >>> 16;
             }
 
             aaBuffer[dstIndex] = oo;
+
+            // The brush color, rounded for the deposit
+            var brushColorR = (cbrushBuffer[ci] + 0.5) | 0;
+            var brushColorG = (cbrushBuffer[ci + 1] + 0.5) | 0;
+            var brushColorB = (cbrushBuffer[ci + 2] + 0.5) | 0;
 
             // Get stroke starting destination color
             var _dstColor  = stagingBuffer[dstIndex];
@@ -977,11 +1223,28 @@ Device.prototype.__drawBrush = function (cx, cy, brushSize, opacity) {
             var _dstColorR = _dstColor & 0xff;
 
             // Apply brush opacity
-            var _invAlpha  = 0x8000 - oo;
-            var _outColorA = (        255 * oo + _dstColorA * _invAlpha + 0x4000) >> 15;
-            var _outColorB = (brushColorB * oo + _dstColorB * _invAlpha + 0x4000) >> 15;
-            var _outColorG = (brushColorG * oo + _dstColorG * _invAlpha + 0x4000) >> 15;
-            var _outColorR = (brushColorR * oo + _dstColorR * _invAlpha + 0x4000) >> 15;
+            var _outColorA, _outColorB, _outColorG, _outColorR;
+            if (knife) {
+                // the carried paint (amount m) laid over the stroke-start pixel by the opacity; the
+                // knife never lowers the alpha, so dragging an empty knife over paint leaves it be
+                var o = oo / 0x8000, keep = 1 - o, wK = cbrushBuffer[ci + 3] * o;
+                var dA = _dstColorA / 255, sum = wK + dA * keep;
+                if (sum > 0) {
+                    var outA = Math.max(dA, sum), k = outA / sum;
+                    _outColorA = (outA * 255 + 0.5) | 0;
+                    _outColorB = ((brushColorB * wK + _dstColorB * keep) * k + 0.5) | 0;
+                    _outColorG = ((brushColorG * wK + _dstColorG * keep) * k + 0.5) | 0;
+                    _outColorR = ((brushColorR * wK + _dstColorR * keep) * k + 0.5) | 0;
+                } else {
+                    _outColorA = _dstColorA; _outColorB = _dstColorB; _outColorG = _dstColorG; _outColorR = _dstColorR;
+                }
+            } else {
+                var _invAlpha  = 0x8000 - oo;
+                _outColorA = (        255 * oo + _dstColorA * _invAlpha + 0x4000) >> 15;
+                _outColorB = (brushColorB * oo + _dstColorB * _invAlpha + 0x4000) >> 15;
+                _outColorG = (brushColorG * oo + _dstColorG * _invAlpha + 0x4000) >> 15;
+                _outColorR = (brushColorR * oo + _dstColorR * _invAlpha + 0x4000) >> 15;
+            }
 
             // Get destination color
             var dstColor  = colorBuffer[dstIndex];
@@ -1299,6 +1562,10 @@ Device.prototype.beginStroke = function (pageX, pageY, pressure, pointerType) {
     var pickup = this.pickup;
     pickup.cbrushBuffer.set(this.cbrushBuffer);
     pickup.cbrushBufferP.set(this.cbrushBufferP);
+    pickup.knifeBuffer.set(this.knifeBuffer);
+    pickup.knifeBufferP.set(this.knifeBufferP);
+    pickup.cbrushSize = this.cbrushSize;
+    pickup.knifeSize = this.knifeSize;
     pickup.last_x = this.last_x;
     pickup.last_y = this.last_y;
     pickup.last_frac = this.last_frac;
@@ -1540,6 +1807,10 @@ Device.prototype.cancelStroke = function () {
     var pickup = this.pickup;
     this.cbrushBuffer.set(pickup.cbrushBuffer);
     this.cbrushBufferP.set(pickup.cbrushBufferP);
+    this.knifeBuffer.set(pickup.knifeBuffer);
+    this.knifeBufferP.set(pickup.knifeBufferP);
+    this.cbrushSize = pickup.cbrushSize;
+    this.knifeSize = pickup.knifeSize;
     this.last_x = pickup.last_x;
     this.last_y = pickup.last_y;
     this.last_frac = pickup.last_frac;
@@ -1575,8 +1846,14 @@ Device.prototype.toCanvasCoords = function (pageX, pageY) {
     return this.screenToCanvas.transformPoint(pageX, pageY);
 };
 
-// A second finger within this time of a one-finger touch turns the gesture into a pinch.
+// A second finger turns a one-finger touch into a pinch when it lands within PINCH_HANDOFF_MS, while
+// the stroke is still shorter than PINCH_SHORT_PX, or when within PINCH_PROBE_MS the new finger moves
+// and the fingers spread or close, both by more than PINCH_SPREAD_PX (the partial stroke is undone).
+// A finger that rests while the other paints is not a pinch.
 var PINCH_HANDOFF_MS = 250;
+var PINCH_SHORT_PX   = 8;
+var PINCH_SPREAD_PX  = 12;
+var PINCH_PROBE_MS   = 150;
 
 Device.prototype.onTouch = function (event) {
     //--
@@ -1599,7 +1876,9 @@ Device.prototype.onTouch = function (event) {
         var touchPos = event.touches[0];
         this.gestureTouch = (event.pointerType == 'touch');
         this.gestureTime = event.timeStamp;
+        this.gestureStart = {x: touchPos.pageX, y: touchPos.pageY};
         this.gestureEnded = false;
+        this.pinchProbe = null;
         //--
         if (this.handTool.enabled) {
             this.handTool.bind(this);
@@ -1616,11 +1895,16 @@ Device.prototype.onTouch = function (event) {
             this.beginStroke(touchPos.pageX, touchPos.pageY, touchPos.force, event.pointerType);
         }
         //--
-        this.eyeDropperTimeoutID = setTimeout(function () { that.openEyeDropper(touchPos); },
-                                              Globals.EYEDROPPER_TIMEOUT);
+        if (event.target === this.canvas) {         // a long press beside the canvas would pick black
+            this.eyeDropperTimeoutID = setTimeout(function () { that.openEyeDropper(touchPos); },
+                                                  Globals.EYEDROPPER_TIMEOUT);
+        }
         break;
     case TouchEvent.MOVE:
         //--
+        if (this.pinchProbe && this.__probePinch(event)) {
+            return;
+        }
         if (!this.gestureEnded && this.recorder.active) {
             this.__queueSamples(event.samples);
         }
@@ -1648,12 +1932,16 @@ Device.prototype.__onRebaseline = function (event) {
     if (this.gestureEnded) {
         return;
     }
-    if (event.touches.length >= 2 && this.gestureTouch
-     && (event.timeStamp - this.gestureTime) < PINCH_HANDOFF_MS) {
-        this.cancelStroke();
-        this.handTool.bind(this, {transient: true});
-        this.handTool.onTouch(event);
-        return;
+    this.pinchProbe = null;
+    if (event.touches.length == 2 && this.gestureTouch && !event.primaryChanged) {
+        var p = event.touches[0];
+        var moved = utils.distance(this.gestureStart.x, this.gestureStart.y, p.pageX, p.pageY);
+        if ((event.timeStamp - this.gestureTime) < PINCH_HANDOFF_MS || moved < PINCH_SHORT_PX) {
+            this.__startPinch(event);
+            return;
+        }
+        var q = event.touches[1];
+        this.pinchProbe = {time: event.timeStamp, distance: this.__fingerDistance(event.touches), x: q.pageX, y: q.pageY};
     }
     if (event.primaryChanged && this.recorder.active) {
         // the painting finger lifted while another stays down: the stroke ends here
@@ -1662,26 +1950,75 @@ Device.prototype.__onRebaseline = function (event) {
     }
 };
 
+Device.prototype.__fingerDistance = function (touches) {
+    //--
+    return utils.distance(touches[0].pageX, touches[0].pageY, touches[1].pageX, touches[1].pageY);
+};
+
+Device.prototype.__startPinch = function (event) {
+    //--
+    this.pinchProbe = null;
+    this.cancelStroke();
+    this.handTool.bind(this, {transient: true});
+    this.handTool.onTouch(event);
+};
+
+// A late second finger: true once it moves into a pinch, which then takes over.
+Device.prototype.__probePinch = function (event) {
+    //--
+    var probe = this.pinchProbe, touches = event.touches;
+    if (event.timeStamp - probe.time > PINCH_PROBE_MS || touches.length < 2) {
+        this.pinchProbe = null;
+        return false;
+    }
+    if (utils.distance(probe.x, probe.y, touches[1].pageX, touches[1].pageY) <= PINCH_SPREAD_PX
+     || Math.abs(this.__fingerDistance(touches) - probe.distance) <= PINCH_SPREAD_PX) {
+        return false;
+    }
+    this.__startPinch({etype: TouchEvent.START, touches: event.touches, timeStamp: event.timeStamp,
+                       stopPropagation: function () {}});
+    return true;
+};
+
+// Wheel and trackpad: scrolling pans (Shift: horizontally), Ctrl/Cmd zooms (a trackpad pinch arrives
+// as Ctrl+wheel), R rotates; with the hand tool the wheel zooms. A wheel notch zooms by WHEEL_ZOOM.
+var WHEEL_ZOOM = 1.1;
+
 Device.prototype.__onWheel = function (event) {
     //--
-    var onCanvas = (event.target === this.canvas) || (event.target && event.target.id == 'mainframe');
+    var onCanvas = (event.target === this.canvas) || (event.target === this.stage);
     var zoom = event.ctrlKey || event.metaKey;          // Chrome/Firefox send trackpad pinch as ctrl+wheel
     if (zoom) {
         event.preventDefault();                         // never zoom the page
     }
-    if (!onCanvas || !(zoom || this.handTool.enabled)) {
+    if (!onCanvas || !this.canvasWidth) {
         return;
     }
     event.preventDefault();
-    var deltaY = event.deltaY * ((event.deltaMode == 1) ? 16 : (event.deltaMode == 2) ? window.innerHeight : 1);
-    if (zoom) {
-        this.handTool.transformAt(this, event.clientX, event.clientY, Math.exp(-Math.max(-50, Math.min(50, deltaY)) / 100), 0);
-    } else if (this.handTool.rotateKey) {
-        this.handTool.transformAt(this, event.clientX, event.clientY, 1, ((deltaY > 0) ? -1 : 1) * (Math.PI / 36));
+    var unit = (event.deltaMode == 1) ? 16 : (event.deltaMode == 2) ? window.innerHeight : 1;
+    var dx = event.deltaX * unit, dy = event.deltaY * unit;
+    if (this.handTool.rotateKey) {
+        this.handTool.transformAt(this, event.clientX, event.clientY, 1, ((dy > 0) ? -1 : 1) * (Math.PI / 36));
+    } else if (zoom || this.handTool.enabled) {
+        this.handTool.transformAt(this, event.clientX, event.clientY, wheelZoom(event, dy), 0);
     } else {
-        this.handTool.transformAt(this, event.clientX, event.clientY, Math.pow(1.05, -deltaY / 100), 0);
+        if (event.shiftKey && !dx) {
+            dx = dy; dy = 0;
+        }
+        var t = this.cvTransform;
+        this.setView({tx: t.tx - dx, ty: t.ty - dy, s: t.s, r: t.r});
     }
 };
+
+// A mouse wheel notch (100 px, 3 lines or a page) zooms by WHEEL_ZOOM; trackpad pinch deltas are
+// small and continuous, with Chrome's scale = exp(-deltaY / 100), so they follow the fingers.
+function wheelZoom(event, dy) {
+    //--
+    var notches = (event.deltaMode == 1) ? event.deltaY / 3
+                : (event.deltaMode == 2) ? event.deltaY
+                : (Math.abs(dy) >= 50 && Number.isInteger(dy)) ? dy / 100 : 0;
+    return notches ? Math.pow(WHEEL_ZOOM, -notches) : Math.exp(-dy / 100);
+}
 
 // Safari trackpad pinch/rotate.
 Device.prototype.__onGesture = function (event) {
@@ -1714,8 +2051,24 @@ Device.prototype.updateTransform = function (cvTransform) {
     //--
     this.cvTransform = cvTransform;
     this.positionChanged = true;
-    // any transform but the automatic fit is the user's view (hand tool, wheel, gestures, palm restore)
+    // any transform but the automatic fit is the user's view (hand tool, wheel, gestures)
     this.viewIsFit = !!this.__fitting;
+    this.__showViewInfo();
+};
+
+// The zoom and angle of a user's view, on a button that returns to the fit.
+Device.prototype.__showViewInfo = function () {
+    //--
+    var info = this.viewInfo;
+    if (!info) {
+        return;
+    }
+    info.hidden = this.viewIsFit;
+    if (!this.viewIsFit) {
+        var t = this.cvTransform, dpr = window.devicePixelRatio || 1;
+        var deg = Math.round(((t.r * 180 / Math.PI) % 360 + 540) % 360 - 180);
+        info.textContent = Math.round(t.s * dpr * 100) + '%' + (deg ? ' · ' + deg + '°' : '') + ' · Fit';
+    }
 };
 
 export { Device };

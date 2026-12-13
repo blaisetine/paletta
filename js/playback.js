@@ -57,7 +57,7 @@ Playback.prototype.run = function () {
             app.device.setBrushColor(cmd.color);
             break;
         case "setBrushOpacity":
-            app.device.setBrushOpacity(cmd.opacity);
+            app.device.setBrushOpacity(cmd.opacity, cmd.paintTool);
             break;
         case "setBrushSize":
             app.device.setBrushSize(cmd.paintTool, cmd.size);

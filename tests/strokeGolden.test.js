@@ -19,13 +19,15 @@ function fnv(pixels) {
 
 // Strokes of 1–64 (×dpr) px that wander across and off the canvas, with constant, ramping or random
 // pressure (pressure changes size and opacity within a stroke), colour changes and brush cleaning.
-export function battery(tool, dpr, setup) {
+export function battery(tool, dpr, setup, ground) {
   let seed = 7919 * (tool + 1) + dpr * 101;
   const rnd = (n) => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return (seed >>> 8) % n; };   // the low bits of this LCG cycle fast
   const { device, layer } = makeDevice(dpr, W, H);
   if (setup) setup(device);
+  device.setPaintTool(tool);                                   // each tool has its own opacity: set this one's
   device.opacity = 100;
   layer.colorBuffer.fill(0xff3060c0);                          // an opaque ground for the brush to pick up
+  if (ground) ground(layer.colorBuffer);
   const hashes = [];
   for (let k = 0; k < STROKES; k++) {
     if (tool === PaintTool.ERASER) layer.colorBuffer.fill(0xff3060c0);   // else the layer is soon all erased
@@ -58,13 +60,17 @@ for (const [tool, name] of [[PaintTool.BRUSH, 'brush'], [PaintTool.PENCIL, 'penc
   for (const dpr of [1, 2]) CASES.push({ key: `${name}@${dpr}`, tool, dpr });
 }
 for (const dpr of [1, 2]) CASES.push({ key: `brushLight@${dpr}`, tool: PaintTool.BRUSH, dpr, mixing: 'light' });   // brush@ is Paint, the default
+// the knife only moves paint, so it needs a varied ground: vertical stripes of colour and of blank canvas
+const STRIPES = [0xff1e14dc, 0xff00d7ff, 0xffc83c1e, 0, 0x80406080];
+const stripes = (px) => { for (let i = 0; i < px.length; i++) px[i] = STRIPES[Math.floor((i % W) / 20) % STRIPES.length]; };
+for (const dpr of [1, 2]) CASES.push({ key: `knife@${dpr}`, tool: PaintTool.KNIFE, dpr, ground: stripes });
 
 describe('stroke goldens', () => {
   const golden = fs.existsSync(FIXTURE) ? JSON.parse(fs.readFileSync(FIXTURE, 'utf8')) : {};
   if (process.env.UPDATE_GOLDEN) {
     it('rewrites the fixture', () => {
       const out = {};
-      for (const c of CASES) out[c.key] = battery(c.tool, c.dpr, (d) => { d.dabSpacing = false; if (c.mixing) d.setMixing(c.mixing); });
+      for (const c of CASES) out[c.key] = battery(c.tool, c.dpr, (d) => { d.dabSpacing = false; if (c.mixing) d.setMixing(c.mixing); }, c.ground);
       fs.writeFileSync(FIXTURE, JSON.stringify(out, null, 0) + '\n');
     });
     return;
@@ -72,7 +78,7 @@ describe('stroke goldens', () => {
   for (const c of CASES) {
     it(`${c.key}: every stroke matches`, () => {
       expect(golden[c.key], 'fixture present').toBeDefined();
-      const hashes = battery(c.tool, c.dpr, (d) => { d.dabSpacing = false; if (c.mixing) d.setMixing(c.mixing); });   // spacing is compared below
+      const hashes = battery(c.tool, c.dpr, (d) => { d.dabSpacing = false; if (c.mixing) d.setMixing(c.mixing); }, c.ground);   // spacing is compared below
       const first = hashes.findIndex((h, i) => h !== golden[c.key][i]);
       expect(first, `first differing stroke`).toBe(-1);
     });
@@ -98,7 +104,7 @@ describe('pencil and eraser spacing (3.1)', () => {
           for (let i = 0; i < n; i++) { pts.push([x + rnd(100) / 100, y + rnd(100) / 100]); x += rnd(61) - 30; y += rnd(61) - 30; }
           const ramp = k & 1, p0 = (1 + rnd(100)) / 100;
           const pressure = ramp ? (i) => Math.min(1, p0 + i * 0.07) : () => 0.5;
-          for (const { device } of [ref, spaced]) { device.setBrushColor(color); device.opacity = opacity; stroke(device, tool, size, pts, pressure); }
+          for (const { device } of [ref, spaced]) { device.setBrushColor(color); device.setPaintTool(tool); device.opacity = opacity; stroke(device, tool, size, pts, pressure); }
           const a = ref.layer.colorBuffer, b = spaced.layer.colorBuffer, st = stats[ramp];
           for (let i = 0; i < a.length; i++) {
             if (a[i] === 0xff3060c0 && b[i] === 0xff3060c0) continue;

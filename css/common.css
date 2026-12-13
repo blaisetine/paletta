@@ -13,27 +13,41 @@ body {
 }
 
 .button {
-	/*font-family: Arial, Helvetica, sans-serif;
-	font-size: 14px;
-	padding: 10px 10px;
-	background: -moz-linear-gradient(top,#ffffff 0%,#b5b5b5);
-	background: -webkit-gradient(linear, left top, left bottom,from(#ffffff),to(#b5b5b5));
-	border-radius: 1px;
-	border: 1px solid #949494;
-	box-shadow:	0px 3px 3px rgba(000,000,000,0.5), inset 0px 0px 2px rgba(255,255,255,1);
-	text-shadow: 0px -1px 0px rgba(000,000,000,0.2), 0px 1px 0px rgba(255,255,255,1);*/
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	box-sizing: border-box;
+	min-height: 44px;
+	padding: 0 14px;
+	border: 1px solid #6a6a6a;
+	border-radius: 8px;
+	background: #3a3a3a;
+	color: #ffffff;
+	font: 15px sans-serif;
+	cursor: pointer;
 }
 
-/*input[class="button"]:enabled {
-	color: #050505;
+.button.primary {
+	background: #5b7a2a;
+	border-color: #83994c;
 }
 
-input[class="button"]:disabled {
-	color: #B5B5B5;
-}*/
+.button:active {
+	background: #555555;
+}
+
+.button:disabled {
+	color: #9a9a9a;
+	cursor: default;
+}
 
 .inputtext {
-	border-style: none;
+	box-sizing: border-box;
+	min-height: 44px;
+	padding: 0 8px;
+	border: none;
+	border-radius: 6px;
+	font: 16px sans-serif;      /* 16 px: iOS does not zoom in on focus */
 }
 
 .linebreak {

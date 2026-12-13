@@ -10,8 +10,9 @@ import { HandTool } from './handTool.js';
 import { History, HistoryNext, HistoryPrev } from './history.js';
 import { ImageTool } from './imageTool.js';
 import { Info } from './info.js';
+import { PanelManager } from './panels.js';
 import { LayerPanel } from './layers.js';
-import { BrushTool, CleanBrushTool, EraserTool, EyeDropperTool, OpacityTool, PencilTool } from './paintTools.js';
+import { BrushTool, CleanBrushTool, EraserTool, EyeDropperTool, OpacityTool, PaintTool, PaletteKnifeTool, PencilTool } from './paintTools.js';
 import { Playback } from './playback.js';
 import { Reference } from './reference.js';
 import { Settings } from './settings.js';
@@ -19,11 +20,10 @@ import { Preferences } from './preferences.js';
 import { ProjectStore } from './storage.js';
 import { toast, describeError } from './toast.js';
 import { Toolbar } from './toolbar.js';
+import { ToolPopover } from './toolPopover.js';
+import { ValuePreview } from './valuePreview.js';
 
 // The application object is a property of the global object: modules look it up as `app` at run time.
-//--
-var POPUP_ZINDEX = 3;
-
 //--
 var Application = function () {
     //--
@@ -31,6 +31,7 @@ var Application = function () {
     this.logger       = null;//new Worker('src/logger.js');
     this.playback     = new Playback(new URLSearchParams(window.location.search).get('playback'));
     this.touch        = new utils.Touch();
+    this.panels       = new PanelManager();
     this.document     = new PaintDocument();
     this.device       = new Device();
     this.toolbar      = new Toolbar();
@@ -49,6 +50,7 @@ var Application = function () {
     this.brushTool    = new BrushTool();
     this.pencilTool   = new PencilTool();
     this.eraserTool   = new EraserTool();
+    this.paletteKnifeTool = new PaletteKnifeTool();
     this.eyeDropperTool = new EyeDropperTool();
     this.opacityTool  = new OpacityTool();
     this.cleanBrushTool = new CleanBrushTool();
@@ -56,9 +58,8 @@ var Application = function () {
     this.historyPrev  = new HistoryPrev();
     this.historyNext  = new HistoryNext();        
     this.info         = new Info();
-
-    this.popUpWindows = [];
-    this.popUpWindowMaxZIndex = 0;
+    this.valuePreview = new ValuePreview();
+    this.toolPopover  = new ToolPopover();
 };
 
 // A toast while an old Paletta tab keeps the database from upgrading.
@@ -178,7 +179,10 @@ Application.prototype.start = async function () {
 
     //--
     this.device.init();
+    this.panels.init();
     this.toolbar.init();
+    this.valuePreview.init();
+    this.toolPopover.init();
     this.eyeDropper.init();
     this.history.init();
     await this.restorePreferences();
@@ -196,6 +200,9 @@ Application.prototype.start = async function () {
     }
     window.addEventListener('resize', onResize, false);
     window.addEventListener('orientationchange', onResize, false);
+    if (window.screen && screen.orientation && screen.orientation.addEventListener) {
+        screen.orientation.addEventListener('change', onResize, false);
+    }
 
     //--
     if (this.playback.enabled) {
@@ -210,6 +217,7 @@ Application.prototype.start = async function () {
 Application.prototype.restorePreferences = async function () {
     //--
     var v = await this.preferences.restore();
+    this.info.restore(v);
     var device = this.device;
     if (v['tool.sizes']) {
         v['tool.sizes'].forEach(function (size, tool) {
@@ -218,8 +226,17 @@ Application.prototype.restorePreferences = async function () {
             }
         });
     }
-    if (v['tool.opacity'] !== undefined) {
-        device.setBrushOpacity(v['tool.opacity']);
+    var opacity = v['tool.opacity'];
+    if (typeof opacity === 'number') {
+        [PaintTool.BRUSH, PaintTool.PENCIL, PaintTool.ERASER, PaintTool.KNIFE].forEach(function (tool) {
+            device.setBrushOpacity(opacity, tool);
+        });
+    } else if (opacity) {
+        opacity.forEach(function (o, tool) {
+            if (o !== null) {
+                device.setBrushOpacity(o, tool);
+            }
+        });
     }
     if (v['brush.color'] !== undefined) {
         this.colorPicker.setColor(v['brush.color']);      // the picker's display follows
@@ -228,6 +245,9 @@ Application.prototype.restorePreferences = async function () {
         this.colorPicker.setSwatches(v['swatches']);
     }
     this.settings.restore(v);
+    if (v['toolbar.order']) {
+        this.toolbar.restoreOrder(v['toolbar.order']);
+    }
     if (v['reference.image'] || v['reference.size']) {
         this.reference.restore(v['reference.image'], v['reference.size'], v['reference.view']);
     }
@@ -255,58 +275,9 @@ Application.prototype.noteStandaloneStorage = async function () {
 Application.prototype.onResize = function () {
     //--
     this.toolbar.onResize();
+    this.panels.onResize();
     this.device.refit();
     this.gallery.onResize();
-};
-
-Application.prototype.moveToTopWindow = function (popUpWindow) {
-    //--
-    if (popUpWindow.__zIndex == null) {
-        // register the popup window
-        var index = this.popUpWindows.length;
-        popUpWindow.style.left = (index * 16) + 'px';
-        popUpWindow.style.top = (index * 16) + 'px';
-        var zIndex = POPUP_ZINDEX + index;
-        popUpWindow.__zIndex = zIndex;
-        popUpWindow.style.zIndex = zIndex;
-        this.popUpWindowMaxZIndex = zIndex;
-        this.popUpWindows.push(popUpWindow);
-        return;
-    }
-
-    //--
-    if (popUpWindow.__zIndex == this.popUpWindowMaxZIndex) {
-        return;
-    }
-    //--
-    var popUpWindows = this.popUpWindows;
-    for (var i = 0, n = popUpWindows.length; i < n; ++i) {
-        var w = popUpWindows[i];
-        if (w.__zIndex > popUpWindow.__zIndex) {
-            w.__zIndex -= 1;
-            w.style.zIndex = w.__zIndex;
-        }
-    }
-    popUpWindow.__zIndex = this.popUpWindowMaxZIndex;
-    popUpWindow.style.zIndex = this.popUpWindowMaxZIndex;
-};
-
-Application.prototype.moveToBottomWindow = function (popUpWindow) {
-    //--
-    if (popUpWindow.__zIndex == POPUP_ZINDEX) {
-        return;
-    }
-    //--
-    var popUpWindows = this.popUpWindows;
-    for (var i = 0, n = popUpWindows.length; i < n; ++i) {
-        var w = popUpWindows[i];
-        if (w.__zIndex < popUpWindow.__zIndex) {
-            w.__zIndex += 1;
-            w.style.zIndex = w.__zIndex;
-        }
-    }
-    popUpWindow.__zIndex = POPUP_ZINDEX;
-    popUpWindow.style.zIndex = POPUP_ZINDEX;
 };
 
 Application.prototype.initTrace = function () {

@@ -1,0 +1,169 @@
+/* The tool popover (js/toolPopover.js) and the size / opacity preview (js/valuePreview.js). */
+
+#toolPopover {
+    position: absolute;
+    width: 380px;           /* the seven size presets in one row */
+    max-width: calc(100vw - 56px);
+    box-sizing: border-box;
+    border-radius: 5px;
+    color: #ffffff;
+    font: 14px/1.4 sans-serif;
+    display: flex;
+    flex-direction: column;
+}
+
+#toolPopover .panel-header {
+    flex: none;
+}
+
+#toolPopover .panel-body {
+    padding: 8px 12px 4px;
+}
+
+#toolPopover fieldset {
+    border: 1px solid #8a8a8a;
+    border-radius: 4px;
+    margin: 0 0 8px;
+    padding: 2px 8px 6px;
+}
+
+#toolPopover input[type=range] {
+    display: block;
+    width: 100%;
+    height: 44px;
+    margin: 0;
+    touch-action: none;
+}
+
+.toolPopover-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+}
+
+.toolPopover-row .inputtext {
+    width: 72px;
+    text-align: center;
+}
+
+.toolPopover-unit {
+    flex: 1;
+}
+
+.toolPopover-step,
+.toolPopover-preset {
+    min-width: 44px;
+    height: 44px;
+    padding: 0 6px;
+    border: 1px solid #6a6a6a;
+    border-radius: 8px;
+    background: #3a3a3a;
+    color: #ffffff;
+    font: 18px sans-serif;
+    cursor: pointer;
+}
+
+.toolPopover-step:active,
+.toolPopover-preset:active {
+    background: #555555;
+}
+
+.toolPopover-presets {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    margin-top: 6px;
+}
+
+.toolPopover-preset {
+    font-size: 14px;
+}
+
+.toolPopover-preset[aria-pressed="true"] {
+    background: #5b7a2a;
+    border-color: #83994c;
+}
+
+/* a dab on a checkerboard, centred, cut at the edge when larger */
+.value-swatch {
+    position: relative;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    overflow: hidden;
+    border-radius: 6px;
+    background-color: #ffffff;
+    background-image: linear-gradient(45deg, #c8c8c8 25%, transparent 25%, transparent 75%, #c8c8c8 75%),
+                      linear-gradient(45deg, #c8c8c8 25%, transparent 25%, transparent 75%, #c8c8c8 75%);
+    background-size: 16px 16px;
+    background-position: 0 0, 8px 8px;
+}
+
+#toolPopover .value-swatch {
+    height: 96px;
+    margin-bottom: 8px;
+}
+
+.value-dab {
+    flex: none;
+    box-sizing: border-box;
+    border-radius: 50%;
+}
+
+.value-dab.is-outline {
+    border: 2px solid #ffffff;
+    box-shadow: 0 0 0 1px #000000, inset 0 0 0 1px #000000;
+}
+
+#valuePreview {
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    transform: translate(-50%, -50%);
+    z-index: 22;            /* above the toolbar and the start button */
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 6px;
+    pointer-events: none;
+}
+
+#valuePreview[hidden] {
+    display: none;
+}
+
+#valuePreview .value-swatch {
+    box-shadow: 0 2px 10px rgba(0, 0, 0, 0.5);
+}
+
+.value-label {
+    padding: 4px 10px;
+    border-radius: 12px;
+    background: rgba(0, 0, 0, 0.75);
+    color: #ffffff;
+    font: 15px sans-serif;
+    white-space: nowrap;
+}
+
+/* as a sheet on a phone: tighter, so the presets still fit one row on a 390 px screen */
+#toolPopover.is-sheet {
+    max-width: calc(100vw - 50px);
+}
+
+#toolPopover.is-sheet .panel-body {
+    padding: 6px 8px 2px;
+}
+
+#toolPopover.is-sheet fieldset {
+    border: 0;
+    padding: 0;
+    margin-bottom: 4px;
+}
+
+#toolPopover.is-sheet .toolPopover-presets {
+    gap: 2px;
+}
+
+#toolPopover.is-sheet .value-swatch {
+    height: 64px;
+}

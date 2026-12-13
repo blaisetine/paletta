@@ -3,87 +3,12 @@
 
 #colorPicker {
 	position: absolute;
-	cursor: move;
 	background: #646464;
 	border-radius: 5px;
 	width:240px;
-	height:266px;
+	height:280px;
 	left: 20px;
 	top: 20px;
-}
-
-#colorPicker-close {
-    position: absolute;
-    cursor: default;
-    background: url('../img/close.png') no-repeat center center;
-    right: 5px;
-    top: 5px;
-    width: 9px;
-    height: 7px;
-}
-
-.colorPicker-tabs {
-    position: absolute;
-    cursor: default;
-    top: -16px;
-    left: 8px;
-    list-style: none;
-    height: 30px;
-    line-height: 26px;
-    padding: 0;
-}
-.colorPicker-tabs:before {
-    position: absolute;
-    content: " ";
-    width: 238px;
-    bottom: 0px;
-    left: -8px;
-    border-bottom: 1px solid #929292;
-    z-index: 1;
-}
-.colorPicker-tabs li {
-    position: relative;
-    display: inline-block;
-    border: 1px solid #4b4b4b;
-    background: #646464;
-    border-top-left-radius: 5px;
-    border-top-right-radius: 5px;
-    box-shadow: 0 2px 2px #808080, inset 0 1px 0 #D1D1D1;
-    margin: 0px -5px;
-    padding: 0px 10px;
-    z-index: 0;
-}
-.colorPicker-tabs li:before,
-.colorPicker-tabs li:after {
-    position: absolute;
-    border: 1px solid #929292;
-    bottom: -3px;
-    width: 5px;
-    height: 5px;
-    content: " ";
-}
-.colorPicker-tabs li:before {
-    left: -5px;
-    border-bottom-right-radius: 5px;
-    border-width: 0 1px 1px 0;
-    box-shadow: 2px 2px 0 #646464;
-}
-.colorPicker-tabs li:after {
-    right: -5px;
-    border-bottom-left-radius: 5px;
-    border-width: 0 0 1px 1px;
-    box-shadow: -2px 2px 0 #646464;
-}
-.colorPicker-tabs li.selected {
-    background: #808080;
-    border-bottom-color: #808080;
-    z-index: 1;
-}
-.colorPicker-tabs li.selected:before {
-    box-shadow: 2px 2px 0 #808080;
-}
-.colorPicker-tabs li.selected:after {
-    box-shadow: -2px 2px 0 #808080;
 }
 
 /***************************************************************/
@@ -91,7 +16,7 @@
 #colorPicker-colors {
     position: absolute;
     background: #808080;
-    top: 30px;
+    top: 44px;
     left: 1px;
     right: 1px;
     bottom: 1px;
@@ -173,7 +98,7 @@
     position: absolute;
     cursor: default;
     background: #808080;
-    top: 30px;
+    top: 44px;
     left: 1px;
     right: 1px;
     bottom: 1px;

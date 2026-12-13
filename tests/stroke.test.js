@@ -46,6 +46,79 @@ describe('repeated taps', () => {
   });
 });
 
+describe('smearing', () => {
+  // a red block (x < 100) on white; a clean white brush drags from inside the red out across the white
+  const smear = (mixing, size) => {
+    const W = 400, H = 60;
+    const { device, layer } = makeDevice(1, W, H);
+    device.setMixing(mixing);
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) layer.colorBuffer[x + y * W] = x < 100 ? 0xff0000ff : 0xffffffff;
+    device.setBrushColor(0xffffff); device.cleanBrush(); device.opacity = 100;
+    const pts = []; for (let x = 60; x <= 380; x += 4) pts.push([x, 30]);
+    stroke(device, PaintTool.BRUSH, size, pts, null, 'mouse');
+    return { device, g: (x) => (layer.colorBuffer[x + 30 * W] >> 8) & 0xff };
+  };
+
+  it('the brush carries the red out and then clears to the canvas white (no stuck tint)', () => {
+    for (const mixing of ['paint', 'light']) for (const size of [24, 48]) {
+      const { g } = smear(mixing, size);
+      expect(g(130), `${mixing} ${size}`).toBeLessThan(220);      // red carried past the block
+      expect(g(370), `${mixing} ${size}`).toBeGreaterThanOrEqual(254);
+    }
+  });
+
+  it('a cancelled stroke puts the unrounded brush state back exactly', () => {
+    const { device } = smear('paint', 24);
+    const before = [Float32Array.from(device.cbrushBuffer), Float32Array.from(device.cbrushBufferP)];
+    device.setPaintTool(PaintTool.BRUSH);
+    device.beginStroke(30, 30, 0.5);                                      // across the red: the state changes
+    for (let x = 34; x < 160; x += 4) device.moveStroke(x, 30, 0.5);
+    device.cancelStroke();
+    expect(device.cbrushBuffer.every((v, i) => Object.is(v, before[0][i]))).toBe(true);
+    expect(device.cbrushBufferP.every((v, i) => Object.is(v, before[1][i]))).toBe(true);
+  });
+});
+
+describe('blending', () => {
+  // a yellow brush dragged from blank canvas into an opaque blue band (x >= 100)
+  const intoBlue = (percent) => {
+    const W = 300, H = 40;
+    const { device, layer } = makeDevice(1, W, H);
+    device.setBlending(percent);
+    for (let y = 0; y < H; y++) for (let x = 100; x < W; x++) layer.colorBuffer[x + y * W] = 0xffc83c1e;   // (30, 60, 200)
+    device.setBrushColor(0xffdd00); device.cleanBrush(); device.opacity = 100;
+    const pts = []; for (let x = 20; x <= 280; x += 4) pts.push([x, 20]);
+    stroke(device, PaintTool.BRUSH, 24, pts, null, 'mouse');
+    return (x) => { const c = layer.colorBuffer[x + 20 * W]; return [c & 255, (c >> 8) & 255, (c >> 16) & 255]; };
+  };
+
+  it('Off: the brush lays its own colour over other paint', () => {
+    const at = intoBlue(0);
+    for (const x of [120, 200, 270]) expect(at(x), `x ${x}`).toEqual([0xff, 0xdd, 0x00]);
+  });
+
+  it('a higher setting takes on the paint it crosses sooner', () => {
+    // how far into the band the brush stays nearer its yellow than the band's blue
+    const dist = (c, d) => Math.hypot(c[0] - d[0], c[1] - d[1], c[2] - d[2]);
+    const reach = (percent) => { const at = intoBlue(percent); let x = 100; while (x < 290 && dist(at(x), [255, 221, 0]) < dist(at(x), [30, 60, 200])) x++; return x - 100; };
+    const low = reach(2.5), medium = reach(10), high = reach(25);
+    expect(low, `${low} ${medium} ${high}`).toBeGreaterThan(medium);
+    expect(medium, `${low} ${medium} ${high}`).toBeGreaterThan(high);
+    expect(high).toBeGreaterThan(0);
+  });
+
+  it('the setting maps to the pickup weight; the default is 2.5% (the weight before the setting)', () => {
+    const { device } = makeDevice(1, 8, 8);
+    expect(device.loading).toBe(1638);
+    device.setBlending(2.5);
+    expect(device.loading).toBe(1638);
+    device.setBlending(25);
+    expect(device.loading).toBe(16384);
+    device.setBlending(400);
+    expect(device.loading).toBe(65536);
+  });
+});
+
 describe('tile-diff undo (1.3)', () => {
   const W = 200, H = 150;
   const tools = [PaintTool.PENCIL, PaintTool.BRUSH, PaintTool.ERASER];

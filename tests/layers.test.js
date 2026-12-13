@@ -77,25 +77,29 @@ describe('layer panel and history (B1, B2, B6, B10, C1)', () => {
 });
 
 describe('BubbleCtrl (F1, B14)', () => {
-  it('layer controls get (scale, offset, max) and behave', () => {
+  it('the layer opacity drag moves from the current value by the signed travel from the press point', () => {
     const { lp } = setupPanel(2);
     const b = lp.selectLayerOpacity;
-    expect([b.scaleValue, b.offsetValue, b.maxValue]).toEqual([0.5, 0, 100]);
-    expect(lp.selectLayerBlendMode.maxValue).toBe(11);
+    expect([b.scaleValue, b.offsetValue, b.maxValue]).toEqual([0.4, 0, 100]);
+    expect(lp.selectLayerBlendMode).toBeUndefined();          // blend modes are picked from a list
     const set = [], shown = [];
     b.init((h) => { b.h = h; }, () => 50, (v) => set.push(v), (v) => shown.push(v));
     b.ctrl = { style: {} };
-    b.onTouch({ target: {} });
+    const move = (x) => ({ etype: TouchEvent.MOVE, touches: [{ pageX: x, pageY: 160 }] });
+    b.onTouch(move(100), { pageX: 100, pageY: 160 });       // no travel yet: the value stays
     b.h({ etype: TouchEvent.END });
     expect(set).toEqual([]);
-    expect(shown).toEqual([50]);            // preview reverted
+    expect(shown).toEqual([50, 50]);                          // shown, then the preview reverted
     shown.length = 0;
-    b.onTouch({ target: {} });
-    b.prevPos = { x: 0, y: 0 };
-    b.h({ etype: TouchEvent.MOVE, touches: [{ pageX: 120, pageY: 160 }] });
+    b.onTouch(move(112), { pageX: 100, pageY: 160 });       // the first move already counts from the press
+    b.h(move(150));
     b.h({ etype: TouchEvent.END });
-    expect(shown).toEqual([100]);
-    expect(set).toEqual([100]);
+    expect(shown).toEqual([55, 70]);                          // 50 + 0.4 * 12, then 50 + 0.4 * 50
+    expect(set).toEqual([70]);
+    set.length = 0;
+    b.onTouch(move(-1000), { pageX: 0, pageY: 0 });
+    b.h({ etype: TouchEvent.END });
+    expect(set).toEqual([0]);                                 // clamped
   });
 });
 

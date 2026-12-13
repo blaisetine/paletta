@@ -1,8 +1,8 @@
 // @ts-check
 /* Copyright 2014, Blaise Tine. */
 
-// Remembered settings: tool sizes, brush opacity and colour, swatches, and the reference panel's
-// image, size and view. Kept in the storage's `settings` store; each key is written at most every
+// Remembered settings: tool sizes, brush opacity and colour, swatches, the toolbar order, and the
+// reference panel's image, size and view. Kept in the storage's `settings` store; each key is written at most every
 // 500 ms. Nothing is written before restore() has run, so the defaults applied while the app starts
 // never overwrite what was remembered.
 
@@ -21,17 +21,23 @@ const HEX = /^#[0-9a-f]{6}$/i;
 /** @type {Record<string, (v: any) => boolean>} */
 const VALID = {
     'tool.sizes': (v) => Array.isArray(v) && v.length <= 8 && v.every((s) => s === null || inRange(s, 1, Globals.MAX_BRUSH_SIZE)),
-    'tool.opacity': (v) => inRange(v, 0, 100),
+    // per paint tool; a single number (older versions) is every tool's
+    'tool.opacity': (v) => inRange(v, 0, 100) || (Array.isArray(v) && v.length <= 8 && v.every((o) => o === null || inRange(o, 0, 100))),
     'brush.color': (v) => isInt(v, 0, 0xffffff),
+    'help.tab': (v) => typeof v === 'string' && /^[a-z]{1,16}$/.test(v),      // js/info.js checks it is a tab
+    'help.seen': (v) => typeof v === 'boolean',
     'swatches': (v) => Array.isArray(v) && v.length <= 64 && v.every((c) => c === '' || (typeof c === 'string' && HEX.test(c))),
     'reference.image': (v) => typeof Blob !== 'undefined' && v instanceof Blob && v.size > 0,
     'reference.size': (v) => v && inRange(v.width, 1, 10000) && inRange(v.height, 1, 10000),
     'reference.view': (v) => v && isNum(v.tx) && isNum(v.ty) && isNum(v.s) && v.s > 0 && isNum(v.r),
     'note.standalone': (v) => v === true,
     'brush.mixing': (v) => v === 'paint' || v === 'light',
+    'brush.blending': (v) => inRange(v, 0, 100),
     'pen.curve': (v) => v === 'soft' || v === 'medium' || v === 'firm',
     'pen.size': (v) => typeof v === 'boolean',
     'pen.opacity': (v) => typeof v === 'boolean',
+    'view.rotate': (v) => typeof v === 'boolean',
+    'toolbar.order': (v) => Array.isArray(v) && v.length <= 64 && v.every((id) => typeof id === 'string' && /^[A-Za-z]+$/.test(id)),
 };
 
 class Preferences {

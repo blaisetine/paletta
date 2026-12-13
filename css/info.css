@@ -1,6 +1,137 @@
-
 /* Copyright © 2012 Balafun Series. All Rights Reserved. */
 
-#info {
+/* The Help panel (js/info.js): tabs over pages of short text, with the toolbar's own icons inline. */
+
+#help {
     position: absolute;
+    width: 520px;
+    max-width: calc(100vw - 64px);
+    height: 560px;              /* the same for every tab: switching never moves the panel; the page scrolls */
+    max-height: calc(100% - 16px);
+    box-sizing: border-box;
+    border-radius: 5px;
+    color: #ffffff;
+    font: 15px/1.45 sans-serif;
+    display: flex;
+    flex-direction: column;
+}
+
+#help.is-sheet {
+    max-width: calc(100vw - 50px);
+    max-height: 85%;
+}
+
+#help .panel-header {
+    flex: none;
+}
+
+/* one row of tabs, scrolled sideways when it does not fit */
+#help-tabs {
+    flex: none;
+    display: flex;
+    overflow-x: auto;
+    touch-action: pan-x;
+    overscroll-behavior: contain;
+    scrollbar-width: none;
+    background: #4a4a4a;
+}
+
+#help-tabs::-webkit-scrollbar {
+    display: none;
+}
+
+.help-tab {
+    flex: none;
+    min-height: 44px;
+    padding: 0 12px;
+    border: 0;
+    border-bottom: 3px solid transparent;
+    background: transparent;
+    color: #d8d8d8;
+    font: bold 14px sans-serif;
+    white-space: nowrap;
+    cursor: pointer;
+}
+
+.help-tab[aria-selected="true"] {
+    border-bottom-color: #daff7f;
+    color: #ffffff;
+}
+
+#help-body {
+    padding: 4px 14px 10px;
+}
+
+.help-page ul {
+    margin: 8px 0;
+    padding: 0;
+    list-style: none;
+}
+
+.help-page li {
+    margin: 0 0 8px;
+}
+
+.help-page p {
+    margin: 8px 0;
+}
+
+.help-page a {
+    color: #daff7f;
+}
+
+.help-icon {
+    display: inline-block;
+    width: 26px;
+    height: 26px;
+    margin: -4px 2px -7px 0;
+    border-radius: 6px;
+    background-color: #daff7f;
+    background-size: contain;
+    background-repeat: no-repeat;
+    vertical-align: baseline;
+}
+
+.help-icon[data-icon="startButton"] { background-image: url('../img/start-button.png'); background-color: #3366cc; }
+.help-icon[data-icon="gallery"] { background-image: url('../img/gallery-button.png'); }
+.help-icon[data-icon="colorPicker"] { background-image: url('../img/colorPicker-button.png'); }
+.help-icon[data-icon="opacityTool"] { background-image: url('../img/opacity-button.png'); }
+.help-icon[data-icon="brushTool"] { background-image: url('../img/brush-button.png'); }
+.help-icon[data-icon="pencilTool"] { background-image: url('../img/pencil-button.png'); }
+.help-icon[data-icon="eraserTool"] { background-image: url('../img/eraser-button.png'); }
+.help-icon[data-icon="paletteKnifeTool"] { background-image: url('../img/palette-knife-button.png'); }
+.help-icon[data-icon="eyeDropperTool"] { background-image: url('../img/eyeDropper-button.png'); }
+.help-icon[data-icon="handTool"] { background-image: url('../img/handTool-button.png'); }
+.help-icon[data-icon="cleanBrush"] { background-image: url('../img/clean-button.png'); }
+.help-icon[data-icon="layers"] { background-image: url('../img/layers-button.png'); }
+.help-icon[data-icon="reference"] { background-image: url('../img/reference-button.png'); }
+.help-icon[data-icon="imageTool"] { background-image: url('../img/image-button.png'); }
+.help-icon[data-icon="historyPrev"] { background-image: url('../img/prev-button.png'); }
+.help-icon[data-icon="historyNext"] { background-image: url('../img/next-button.png'); }
+.help-icon[data-icon="settings"] { background-image: url('../img/settings-button.png'); }
+.help-icon[data-icon="info"] { background-image: url('../img/info-button.png'); }
+
+.help-keys {
+    margin: 8px 0;
+    border-collapse: collapse;
+}
+
+.help-keys th {
+    padding: 4px 14px 4px 0;
+    text-align: left;
+    white-space: nowrap;
+}
+
+.help-keys td {
+    padding: 4px 0;
+}
+
+.help-nav {
+    display: flex;
+    justify-content: space-between;
+    margin-top: 12px;
+}
+
+.help-step:disabled {
+    visibility: hidden;
 }

@@ -21,7 +21,6 @@ var ColorPicker = function () {
     this.swatchesTab = null;
     this.colors      = null;
     this.swatches    = null;
-    this.closeButton = null;
 
     //--
     this.valuePanelPos = null;
@@ -31,7 +30,6 @@ var ColorPicker = function () {
     this.colorHSV = null;
 
     //--
-    this.prevPos = {x:0, y:0};
     this.panelPositionChanged = true;
 };
 
@@ -52,7 +50,6 @@ ColorPicker.prototype.init = function () {
     this.swatchesTab = document.getElementById('colorPicker-tabs-swatches');
     this.colors      = document.getElementById('colorPicker-colors');
     this.swatches    = document.getElementById('colorPicker-swatches');
-    this.closeButton = document.getElementById('colorPicker-close');
 
     //--
     function __onColorChangeHandler(event) {
@@ -70,23 +67,20 @@ ColorPicker.prototype.init = function () {
     this.colorB.addEventListener('change', __onColorChangeHandler, false);
 
     //--
-    this.closeButton.addEventListener('click', function (event) { app.toolbar.close(that); }, false);
-
-    //--
     this.colorsTab.addEventListener('click',
         function (event) {
-            that.swatchesTab.className  = null;
+            that.swatchesTab.classList.remove('selected');
             that.swatches.style.display = 'none';
-            that.colorsTab.className    = 'selected';
+            that.colorsTab.classList.add('selected');
             that.colors.style.display   = 'block';
         }, false);
 
     //--
     this.swatchesTab.addEventListener('click',
         function (event) {
-            that.colorsTab.className    = null;
+            that.colorsTab.classList.remove('selected');
             that.colors.style.display   = 'none';
-            that.swatchesTab.className  = 'selected';
+            that.swatchesTab.classList.add('selected');
             that.swatches.style.display = 'block';
         }, false);
 
@@ -106,23 +100,21 @@ ColorPicker.prototype.init = function () {
     }
 
     //--
-    app.touch.attach(this.colorPicker, TouchEvent.START | TouchEvent.MOVE, function (event) {that.onTouchWindow(event);});
+    app.panels.register(this.colorPicker, this, {outside: 'compact', onMoved: function () { that.panelPositionChanged = true; }});
     app.touch.attach(this.valuePanel, TouchEvent.ALL, function (event) {that.onTouchValue(event);});
     app.touch.attach(this.huePanel, TouchEvent.ALL, function (event) {that.onTouchHue(event);});
 };
 
 ColorPicker.prototype.open = function () {
     //--
-    app.moveToTopWindow(this.colorPicker);
     this.setColor(app.device.getBrushColor());
-    this.colorPicker.style.display = 'block';
+    app.panels.open(this);
     return true;
 };
 
 ColorPicker.prototype.close = function () {
     //--
-    this.colorPicker.style.display = 'none';
-    app.moveToBottomWindow(this.colorPicker);
+    app.panels.close(this);
 };
 
 ColorPicker.prototype.getColor = function (event) {
@@ -254,29 +246,6 @@ ColorPicker.prototype.onTouchHue = function (event) {
     this.__updateRGBControls(rgb);
     this.__updateSampleControl(hex);
 
-    //--
-    event.stopPropagation();
-};
-
-ColorPicker.prototype.onTouchWindow = function (event) {
-    //--
-    switch (event.etype) {
-    case TouchEvent.START:
-        //--
-        app.moveToTopWindow(this.colorPicker);
-        var rect = this.colorPicker.getBoundingClientRect();
-        this.prevPos.x = rect.left - event.touches[0].pageX;
-        this.prevPos.y = rect.top - event.touches[0].pageY;
-        break;
-    case TouchEvent.MOVE:
-        //--
-        var left = this.prevPos.x + event.touches[0].pageX;
-        var top = this.prevPos.y + event.touches[0].pageY;
-        this.colorPicker.style.left = left + 'px';
-        this.colorPicker.style.top = top + 'px';
-        this.panelPositionChanged = true;
-        break;
-    }
     //--
     event.stopPropagation();
 };

@@ -36,6 +36,7 @@ var Gallery = function () {
     this.busy = false;
     this.touchHoldTimeoutID = null;
     this.menuVisible = false;
+    this.userOpen = false;          // the user asked for the painting being opened (Help may open once)
 };
 
 Gallery.prototype.init = function () {
@@ -77,11 +78,15 @@ Gallery.prototype.init = function () {
 
     //--
     var createButton = document.getElementById('gallery-create-btn');
-    createButton.addEventListener('click', function (event) { that.__newProject(); }, false);
+    createButton.addEventListener('click', function (event) { that.userOpen = true; that.__newProject(); }, false);
+    document.getElementById('gallery-menu-close').addEventListener('click', function () { that.__onSelectProject(null); }, false);
+    ['screen', 'portrait', 'landscape'].forEach(function (preset) {
+        document.getElementById('gallery-size-' + preset).addEventListener('click', function () { that.__presetSize(preset); }, false);
+    });
 
     //--
     var openButton = document.getElementById('gallery-open-btn');
-    openButton.addEventListener('click', function (event) { that.__openProject(); }, false);
+    openButton.addEventListener('click', function (event) { that.userOpen = true; that.__openProject(); }, false);
 
     //--
     var deleteButton = document.getElementById('gallery-delete-btn');
@@ -111,7 +116,8 @@ Gallery.prototype.init = function () {
     this.newProjBgColor.value = utils.rgb2hex(Globals.DEFAULT_CANVAS_COLOR);
     this.sizeTyped = false;
     this.onResize();
-    var typed = function () { that.sizeTyped = true; };
+    // a typed size stays until both fields are cleared; the default then follows the window again
+    var typed = function () { that.sizeTyped = !!(that.newProjWidth.value || that.newProjHeight.value); };
     this.newProjWidth.addEventListener('input', typed, false);
     this.newProjHeight.addEventListener('input', typed, false);
 
@@ -135,6 +141,7 @@ Gallery.prototype.init = function () {
 // Shows the gallery, asking to save unsaved work first; `after` runs once that is settled.
 Gallery.prototype.open = function (after) {
     //--
+    this.userOpen = false;
     this.mainframe.style.display = 'none';
     this.gallery.style.display = 'block';
     //--
@@ -157,6 +164,13 @@ Gallery.prototype.onResize = function () {
     this.newProjHeight.value = size.height;
 };
 
+// A typed width or height: a whole number of pixels within the limits; the default if it is not a number.
+function canvasDimension(value, fallback, min, max) {
+    //--
+    var n = Math.round(Number(value));
+    return (value === '' || !Number.isFinite(n)) ? fallback : Math.min(Math.max(n, min), max);
+}
+
 // The window in device pixels, scaled down uniformly to the largest canvas: a new painting is then
 // drawn 1:1 with the screen's pixels (the fit shows it at 1/devicePixelRatio).
 function defaultCanvasSize() {
@@ -178,6 +192,10 @@ Gallery.prototype.close = function () {
 
     //--
     app.toolbar.firstUse();
+    if (this.userOpen) {
+        this.userOpen = false;
+        app.info.openFirstTime();
+    }
 };
 
 // A gallery tile for a stored project record, or the "new project" tile when record is null.
@@ -232,12 +250,29 @@ Gallery.prototype.__makeProjectFile = function (project, record) {
     return project;
 };
 
+// The new-painting sizes: the screen's own (it then follows a rotation again), or it turned upright
+// or on its side.
+Gallery.prototype.__presetSize = function (preset) {
+    //--
+    var size = defaultCanvasSize();
+    var long = Math.max(size.width, size.height), short = Math.min(size.width, size.height);
+    var w = (preset == 'portrait') ? short : (preset == 'landscape') ? long : size.width;
+    var h = (preset == 'portrait') ? long : (preset == 'landscape') ? short : size.height;
+    this.newProjWidth.value = w;
+    this.newProjHeight.value = h;
+    this.sizeTyped = (preset != 'screen');
+};
+
+// The action bar shows above the paintings, which slide down by its height.
 Gallery.prototype.__onTouchHold = function (event) {
     //--
     var that = this;
 
     //--
     this.touchHoldTimeoutID = null;
+    if (this.active_menu) {
+        this.files.style.setProperty('--menu-height', this.active_menu.offsetHeight + 'px');
+    }
 
     //--
     function __webkitTransitionEndHandler(event) {
@@ -265,7 +300,10 @@ Gallery.prototype.__onSelectProject = function (project) {
             this.active_project = null;
             this.active_menu = this.menuNew;
         }
-        this.active_menu.style.display = 'block';
+        this.active_menu.style.display = '';
+        if (this.menuVisible) {
+            this.files.style.setProperty('--menu-height', this.active_menu.offsetHeight + 'px');
+        }
     } else {
         //--
         this.files.classList.remove('files-slidedown');
@@ -311,9 +349,10 @@ Gallery.prototype.__onThumbNailTouch = function (event) {
         }
         if (!this.menuVisible) {
             if (project.id) {
+                this.userOpen = true;
                 this.__openProject();
             } else {
-                this.__newProject();
+                this.__onTouchHold();       // the new-painting form: size, background, Create
             }
         }
         break;
@@ -344,10 +383,17 @@ Gallery.prototype.__newProject = function () {
 
     //--
     this.__unlessUnsaved(function () {
-        var width  = Math.min(Math.max(that.newProjWidth.value, Globals.MIN_CANVAS_WIDTH), Globals.MAX_CANVAS_WIDTH);
-        var height = Math.min(Math.max(that.newProjHeight.value, Globals.MIN_CANVAS_HEIGHT), Globals.MAX_CANVAS_HEIGHT);
+        var size   = defaultCanvasSize();
+        var width  = canvasDimension(that.newProjWidth.value, size.width, Globals.MIN_CANVAS_WIDTH, Globals.MAX_CANVAS_WIDTH);
+        var height = canvasDimension(that.newProjHeight.value, size.height, Globals.MIN_CANVAS_HEIGHT, Globals.MAX_CANVAS_HEIGHT);
         var color  = 0xff000000 | utils.rgba2bgra(utils.hex2rgb(that.newProjBgColor.value));
-        app.device.newProject(width, height, color);
+        try {
+            app.device.newProject(width, height, color);
+        } catch (e) {
+            app.device.isCanvasDirty = false;   // a half-made painting is not worth a save prompt
+            toast('Could not create the painting: ' + describeError(e), {kind: 'error'});
+            return;
+        }
         that.current = null;
 
         //--

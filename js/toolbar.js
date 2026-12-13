@@ -7,6 +7,8 @@ import { PaintTool } from './paintTools.js';
 
 //--
 var WIDGET_SIZE = 48;
+var MAX_COLUMNS = 3;        // a landscape phone: every tool in view, in up to 3 columns
+var PHONE_HEIGHT = 480;     // shorter than this in landscape: a phone on its side
 
 var Toolbar = function () {
     //--
@@ -37,6 +39,7 @@ Toolbar.prototype.init = function () {
     this.paintTools[PaintTool.BRUSH] = this.addWidget('brushTool', app.brushTool);
     this.paintTools[PaintTool.PENCIL] = this.addWidget('pencilTool', app.pencilTool);
     this.paintTools[PaintTool.ERASER] = this.addWidget('eraserTool', app.eraserTool);
+    this.paintTools[PaintTool.KNIFE] = this.addWidget('paletteKnifeTool', app.paletteKnifeTool);
     this.paintTools[PaintTool.EYEDROPPER] = this.addWidget('eyeDropperTool', app.eyeDropperTool);
     this.paintTools[PaintTool.HANDTOOL] = this.addWidget('handTool', app.handTool);
 
@@ -57,6 +60,8 @@ Toolbar.prototype.init = function () {
     this.pageSlider.init(page, "widget", WIDGET_SIZE);
     this.pageSlider.onClick = function (event, index) { that.onWidgetClick(event, index); };
     this.pageSlider.onTouch = function (event, index) { return that.onWidgetTouch(event, index); };
+    this.pageSlider.onMove = function () { app.preferences.save('toolbar.order', that.__order()); };
+    this.pageSlider.onScroll = function (offset, max) { that.__showOverflow(offset, max); };
 
     //--
     var widgets = this.widgets;
@@ -81,6 +86,34 @@ Toolbar.prototype.init = function () {
     this.selectPaintTool(PaintTool.BRUSH);
 };
 
+// The button ids from top to bottom.
+Toolbar.prototype.__order = function () {
+    //--
+    return this.pageSlider.items.map(function (item) { return item.id.slice('toolbar-'.length); });
+};
+
+// A remembered order: unknown ids are skipped, and a button it does not list (one added by a later
+// version) keeps its default slot.
+Toolbar.prototype.restoreOrder = function (ids) {
+    //--
+    var buttons = new Map(this.widgets.map(function (w) { return [w.buttonId, w.button]; }));
+    var order = ids.filter(function (id, i) { return buttons.has(id) && ids.indexOf(id) == i; })
+                   .map(function (id) { return buttons.get(id); });
+    this.widgets.forEach(function (w, i) {
+        if (order.indexOf(w.button) < 0) {
+            order.splice(Math.min(i, order.length), 0, w.button);
+        }
+    });
+    var items = this.pageSlider.items;
+    order.forEach(function (item, i) {
+        items[i] = item;
+        item.style.top = i * WIDGET_SIZE + 'px';
+    });
+    if (this.toolbar) {
+        this.onResize();
+    }
+};
+
 Toolbar.prototype.firstUse = function () {
     //--
     if (this.__firstUse) {
@@ -98,16 +131,19 @@ Toolbar.prototype.onWidgetTouch = function (event, index) {
     //--
     switch (event.target.id) {
     case 'toolbar-brushTool':
-        this.paintTools[PaintTool.BRUSH].object.onTouch(event);
+        this.paintTools[PaintTool.BRUSH].object.onTouch(event, this.pageSlider.touchStart());
         return true;
     case 'toolbar-pencilTool':
-        this.paintTools[PaintTool.PENCIL].object.onTouch(event);
+        this.paintTools[PaintTool.PENCIL].object.onTouch(event, this.pageSlider.touchStart());
         return true;
     case 'toolbar-eraserTool':
-        this.paintTools[PaintTool.ERASER].object.onTouch(event);
+        this.paintTools[PaintTool.ERASER].object.onTouch(event, this.pageSlider.touchStart());
+        return true;
+    case 'toolbar-paletteKnifeTool':
+        this.paintTools[PaintTool.KNIFE].object.onTouch(event, this.pageSlider.touchStart());
         return true;
     case 'toolbar-opacityTool':
-        this.opacityTool.object.onTouch(event);
+        this.opacityTool.object.onTouch(event, this.pageSlider.touchStart());
         return true;
     }
     //--
@@ -137,6 +173,9 @@ Toolbar.prototype.onWidgetClick = function (event, index) {
     case 'toolbar-eraserTool':
         this.paintTools[PaintTool.ERASER].object.onClick(event);
         break;
+    case 'toolbar-paletteKnifeTool':
+        this.paintTools[PaintTool.KNIFE].object.onClick(event);
+        break;
     case 'toolbar-opacityTool':
         this.opacityTool.object.onClick(event);
         break;
@@ -145,9 +184,7 @@ Toolbar.prototype.onWidgetClick = function (event, index) {
             this.__close(widget);
         } else {
             widget.opened = widget.object.open();
-            if (widget.opened) {
-                widget.button.style.backgroundColor = '#83994c';
-            }
+            widget.button.classList.toggle('is-open', widget.opened);
         }
         break;
     }
@@ -165,16 +202,30 @@ Toolbar.prototype.__widgetFromElement = function (element) {
     return null;
 };
 
+// One column, scrolled when it does not fit; on a phone on its side, as many columns (up to
+// MAX_COLUMNS) as it takes to show every tool. Reordering needs one column: larger screens keep it.
 Toolbar.prototype.onResize = function () {
     //--
     var toolbar = this.toolbar;
+    var slider  = this.pageSlider;
     var bottom  = toolbar.parentNode.getBoundingClientRect().bottom;
-    var top     = toolbar.getBoundingClientRect().top;
-    var viewportSize = Math.floor((bottom - top) / WIDGET_SIZE) * WIDGET_SIZE;
-    toolbar.style.height = Math.min(viewportSize, this.pageSlider.pageSize) + 'px';
+    var top     = parseFloat(getComputedStyle(toolbar).top) || 0;     // also while it is hidden
+    var rows    = Math.max(1, Math.floor((bottom - top) / WIDGET_SIZE));
+    var n       = slider.items.length;
+    var phoneOnSide = window.innerWidth > window.innerHeight && window.innerHeight < PHONE_HEIGHT;
+    var columns = (phoneOnSide && rows < n) ? Math.min(MAX_COLUMNS, Math.ceil(n / rows)) : 1;
+    slider.setColumns(columns);
+    toolbar.style.width = columns * WIDGET_SIZE + 'px';
+    slider.page.style.width = columns * WIDGET_SIZE + 'px';
+    toolbar.style.height = Math.min(rows * WIDGET_SIZE, slider.pageSize) + 'px';
+    this.__showOverflow(slider.scrollOffset, Math.max(0, slider.pageSize - rows * WIDGET_SIZE));
+};
 
+// A fade at the edge that hides more tools.
+Toolbar.prototype.__showOverflow = function (offset, max) {
     //--
-    this.pageSlider.positionChanged();
+    this.toolbar.classList.toggle('more-above', offset > 0);
+    this.toolbar.classList.toggle('more-below', offset < max);
 };
 
 Toolbar.prototype.toggle = function () {
@@ -185,6 +236,7 @@ Toolbar.prototype.toggle = function () {
     } else {
         this.toolbar.style.display = 'block';
         this.__visible = true;
+        this.onResize();                // the window may have changed while it was hidden
     }
 };
 
@@ -213,7 +265,7 @@ Toolbar.prototype.__close = function (widget) {
     //--
     widget.object.close();
     widget.opened = false;
-    widget.button.style.backgroundColor = '#daff7f';
+    widget.button.classList.remove('is-open');
 };
 
 Toolbar.prototype.disable = function (widget, disable) {
@@ -233,7 +285,7 @@ Toolbar.prototype.selectPaintTool = function (paintTool) {
     //--
     if (this.paintTool != -1) {
         //--
-        this.paintTools[this.paintTool].button.style.backgroundColor = '#daff7f';
+        this.paintTools[this.paintTool].button.classList.remove('is-selected');
 
         //--
         switch (this.paintTool) {
@@ -248,7 +300,7 @@ Toolbar.prototype.selectPaintTool = function (paintTool) {
         app.eyeDropper.close(); // need to this to handle auto-closing for the reference panel
     }
 
-    this.paintTools[paintTool].button.style.backgroundColor = '#83994c';
+    this.paintTools[paintTool].button.classList.add('is-selected');
 
     //--
     app.device.setPaintTool(paintTool);

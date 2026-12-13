@@ -18,11 +18,13 @@
     <link type="text/css" rel="stylesheet" href="css/common.css" />
     <link type="text/css" rel="stylesheet" href="css/colorPicker.css" />
     <link type="text/css" rel="stylesheet" href="css/toolbar.css" />
+    <link type="text/css" rel="stylesheet" href="css/toolPopover.css" />
     <link type="text/css" rel="stylesheet" href="css/gallery.css" />
     <link type="text/css" rel="stylesheet" href="css/layers.css" />
     <link type="text/css" rel="stylesheet" href="css/reference.css" />
     <link type="text/css" rel="stylesheet" href="css/settings.css" />
     <link type="text/css" rel="stylesheet" href="css/info.css" />
+    <link type="text/css" rel="stylesheet" href="css/panels.css" />
     <link type="text/css" rel="stylesheet" href="css/main.css" />
 </head>
 <body>
@@ -31,19 +33,25 @@
             <div id="gallery-header">
                 <div id="gallery-header-content"><div id="gallery-logo"></div></div>
             </div>
-            <div id="gallery-new" style="display:none">
-                <input id="gallery-color" type="color" value="#ffffff">
-                <input id="gallery-width" type="number" min="1" max="2048" value="0">
-                <input id="gallery-height" type="number" min="1" max="2048" value="0">
-                <input id="gallery-create-btn" class="button" type="submit" value="Create">
+            <div id="gallery-new" class="gallery-menu" style="display:none">
+                <label class="field">Width <input id="gallery-width" type="number" min="64" max="2048" step="1" value="0" inputmode="numeric"></label>
+                <label class="field">Height <input id="gallery-height" type="number" min="64" max="2048" step="1" value="0" inputmode="numeric"></label>
+                <label class="field">Background <input id="gallery-color" type="color" value="#ffffff"></label>
+                <span class="presets" role="group" aria-label="Size">
+                    <button id="gallery-size-screen" class="button" type="button">Screen</button>
+                    <button id="gallery-size-portrait" class="button" type="button">Portrait</button>
+                    <button id="gallery-size-landscape" class="button" type="button">Landscape</button>
+                </span>
+                <input id="gallery-create-btn" class="button primary" type="submit" value="Create">
                 <label id="gallery-import-btn" class="button">Import<input id="gallery-import-file" type="file" hidden></label>
+                <button id="gallery-menu-close" class="panel-close" type="button" aria-label="Close" title="Close">×</button>
             </div>
-            <div id="gallery-edit" style="display:none">
+            <div id="gallery-edit" class="gallery-menu" style="display:none">
                 <input id="gallery-open-btn" class="button" type="submit" value="Open">
                 <input id="gallery-delete-btn" class="button" type="submit" value="Erase">
                 <input id="gallery-export-btn" class="button" type="submit" value="Export">
             </div>
-            <div id="gallery-export" style="display:none">
+            <div id="gallery-export" class="gallery-menu" style="display:none">
                 <input id="gallery-export-share-btn" class="button" type="submit" value="Share" style="display:none">
                 <input id="gallery-export-gallery-btn" class="button" type="submit" value="Image">
                 <input id="gallery-export-project-btn" class="button" type="submit" value="Project">
@@ -52,56 +60,82 @@
             <div id="gallery-footer">© 2022 Blaise Tine</div>
         </div>
         <div id="mainframe" style="display:none">
+            <div id="stage"></div>
             <canvas id="canvas" width="0" height="0" class="canvas_draw">Sorry, your browser doesn't support canvas technology.</canvas>
+            <button id="view-info" hidden title="Fit the painting to the screen (Ctrl+0)"></button>
             <div id="startButton"></div>
             <div id="toolbar" style="display:none">
                 <div id="toolbar-page"></div>
             </div>
-            <div id="layers" style="display:none" class="control">
-                <div id="layers-header">
-                    <div id="layers-close"></div>
-                    <div id="layers-title">Layers</div>
-                    <div id="layers-add"></div>
-                    <div id="layers-duplicate"></div>
-                    <div id="layers-merge"></div>
-                    <div id="layers-delete"></div>
+            <div id="layers" style="display:none" class="control panel" role="dialog" aria-labelledby="layers-title">
+                <div id="layers-header" class="panel-header">
+                    <button id="layers-add" class="panel-action" aria-label="Add a layer" title="Add a layer"></button>
+                    <button id="layers-duplicate" class="panel-action" aria-label="Duplicate the layer" title="Duplicate the layer"></button>
+                    <button id="layers-merge" class="panel-action" aria-label="Merge down" title="Merge down"></button>
+                    <button id="layers-delete" class="panel-action" aria-label="Delete the layer" title="Delete the layer"></button>
+                    <span id="layers-title" class="panel-title">Layers</span>
+                    <button id="layers-close" class="panel-close" aria-label="Close" title="Close">×</button>
                 </div>
-                <div id="layers-container">
+                <div id="layers-container" role="listbox" aria-label="Layers">
                     <div id="layers-page"></div>
+                    <div id="layers-scrollbar" hidden></div>
                 </div>
+                <div id="layers-opacity" class="layers-popup" hidden role="dialog" aria-label="Layer opacity">
+                    <div id="layers-opacity-track" role="slider" aria-label="Opacity" aria-valuemin="0" aria-valuemax="100"><div id="layers-opacity-fill"></div></div>
+                    <span id="layers-opacity-value"></span>
+                </div>
+                <div id="layers-blend" class="layers-popup scroll-area" hidden role="menu" aria-label="Blend mode"></div>
             </div>
-            <div id="reference" style="display:none" class="control">
-                <input id="reference-file" type="file" accept="image/*" style="visibility:hidden;">
-                <input id="reference-file-browse-btn" class="button" type="button" value="Browse...">
-                <div id="reference-close"></div>
+            <div id="reference" style="display:none" class="control panel" role="dialog" aria-labelledby="reference-title">
+                <div class="panel-header">
+                    <input id="reference-file-browse-btn" class="button" type="button" value="Browse...">
+                    <span id="reference-title" class="panel-title">Reference</span>
+                    <button id="reference-close" class="panel-close" aria-label="Close" title="Close">×</button>
+                </div>
+                <input id="reference-file" type="file" accept="image/*">
                 <div id="reference-image">
                     <canvas id="reference-canvas"></canvas>
                 </div>
                 <div id="reference-resize"></div>
             </div>
-            <div id="settings" style="display:none" class="control">
-                <div id="settings-close"></div>
-                <div class="settings-title">Settings</div>
-                <fieldset id="settings-mixing">
-                    <legend>Brush colour mixing</legend>
-                    <label><input type="radio" name="settings-mixing" value="paint"> Paint (yellow + blue = green)</label>
-                    <label><input type="radio" name="settings-mixing" value="light"> Light</label>
-                </fieldset>
-                <fieldset id="settings-pen">
-                    <legend>Pen pressure</legend>
-                    <label><input type="radio" name="settings-pen-curve" value="soft"> Soft</label>
-                    <label><input type="radio" name="settings-pen-curve" value="medium"> Medium</label>
-                    <label><input type="radio" name="settings-pen-curve" value="firm"> Firm</label>
-                    <label><input type="checkbox" id="settings-pen-size"> Changes the size</label>
-                    <label><input type="checkbox" id="settings-pen-opacity"> Changes the opacity</label>
-                </fieldset>
+            <div id="settings" style="display:none" class="control panel" role="dialog" aria-labelledby="settings-title">
+                <div class="panel-header">
+                    <span id="settings-title" class="panel-title">Settings</span>
+                    <button id="settings-close" class="panel-close" aria-label="Close" title="Close">×</button>
+                </div>
+                <div class="panel-body">
+                    <fieldset id="settings-mixing">
+                        <legend>Brush colour mixing</legend>
+                        <label><input type="radio" name="settings-mixing" value="paint"> Paint (yellow + blue = green)</label>
+                        <label><input type="radio" name="settings-mixing" value="light"> Light</label>
+                    </fieldset>
+                    <fieldset id="settings-blending">
+                        <legend>Blending: paint the brush picks up</legend>
+                        <label><input type="radio" name="settings-blending" value="0"> Off: keeps its own colour</label>
+                        <label><input type="radio" name="settings-blending" value="2.5"> Low</label>
+                        <label><input type="radio" name="settings-blending" value="10"> Medium</label>
+                        <label><input type="radio" name="settings-blending" value="25"> High: takes on the paint it crosses</label>
+                    </fieldset>
+                    <fieldset id="settings-pen">
+                        <legend>Pen pressure</legend>
+                        <label><input type="radio" name="settings-pen-curve" value="soft"> Soft</label>
+                        <label><input type="radio" name="settings-pen-curve" value="medium"> Medium</label>
+                        <label><input type="radio" name="settings-pen-curve" value="firm"> Firm</label>
+                        <label><input type="checkbox" id="settings-pen-size"> Changes the size</label>
+                        <label><input type="checkbox" id="settings-pen-opacity"> Changes the opacity</label>
+                    </fieldset>
+                    <fieldset id="settings-view">
+                        <legend>Turning the device</legend>
+                        <label><input type="checkbox" id="settings-view-rotate"> The painting turns with it and stays as large</label>
+                    </fieldset>
+                </div>
             </div>
-            <div id="colorPicker" style="display:none" class="control">
-                <ul class="colorPicker-tabs">
-                    <li id="colorPicker-tabs-colors" class="selected">colors</li>
-                    <li id="colorPicker-tabs-swatches">swatches</li>
-                </ul>
-                <div id="colorPicker-close"></div>
+            <div id="colorPicker" style="display:none" class="control panel" role="dialog" aria-label="Colour">
+                <div class="panel-header">
+                    <button id="colorPicker-tabs-colors" class="panel-tab selected">Colours</button>
+                    <button id="colorPicker-tabs-swatches" class="panel-tab">Swatches</button>
+                    <button id="colorPicker-close" class="panel-close" aria-label="Close" title="Close">×</button>
+                </div>
                 <div id="colorPicker-colors">
                     <div id="colorPicker-valuePanel">
                         <div id="colorPicker-valueKnob"></div>
@@ -121,11 +155,153 @@
                 </div>
                 <div id="colorPicker-swatches" style="display:none"></div>
             </div>
+            <div id="toolPopover" style="display:none" class="control panel" role="dialog" aria-labelledby="toolPopover-title">
+                <div class="panel-header">
+                    <span id="toolPopover-title" class="panel-title">Brush</span>
+                    <button id="toolPopover-close" class="panel-close" aria-label="Close" title="Close">×</button>
+                </div>
+                <div class="panel-body">
+                    <div class="value-swatch"><div id="toolPopover-dab" class="value-dab"></div></div>
+                    <fieldset>
+                        <legend>Size</legend>
+                        <input id="toolPopover-size-slider" type="range" min="0" step="1" aria-label="Size">
+                        <div class="toolPopover-row">
+                            <button type="button" class="toolPopover-step" data-value="size" data-step="-1" aria-label="Smaller">−</button>
+                            <input id="toolPopover-size-value" class="inputtext" type="number" inputmode="numeric" min="1" step="1" aria-label="Size in px">
+                            <span class="toolPopover-unit">px</span>
+                            <button type="button" class="toolPopover-step" data-value="size" data-step="1" aria-label="Larger">+</button>
+                        </div>
+                        <div id="toolPopover-size-presets" class="toolPopover-presets"></div>
+                    </fieldset>
+                    <fieldset>
+                        <legend>Opacity</legend>
+                        <input id="toolPopover-opacity-slider" type="range" min="0" max="100" step="1" aria-label="Opacity">
+                        <div class="toolPopover-row">
+                            <button type="button" class="toolPopover-step" data-value="opacity" data-step="-1" aria-label="Less opaque">−</button>
+                            <input id="toolPopover-opacity-value" class="inputtext" type="number" inputmode="numeric" min="0" max="100" step="1" aria-label="Opacity in %">
+                            <span class="toolPopover-unit">%</span>
+                            <button type="button" class="toolPopover-step" data-value="opacity" data-step="1" aria-label="More opaque">+</button>
+                        </div>
+                        <div id="toolPopover-opacity-presets" class="toolPopover-presets"></div>
+                    </fieldset>
+                </div>
+            </div>
+            <div id="help" style="display:none" class="control panel" role="dialog" aria-labelledby="help-title">
+                <div class="panel-header">
+                    <span id="help-title" class="panel-title">Help</span>
+                    <button id="help-close" class="panel-close" aria-label="Close" title="Close">×</button>
+                </div>
+                <div id="help-tabs" role="tablist" aria-label="Help topics">
+                    <button id="help-tab-start" class="help-tab" role="tab" aria-controls="help-start" aria-selected="false" tabindex="-1">Getting started</button>
+                    <button id="help-tab-painting" class="help-tab" role="tab" aria-controls="help-painting" aria-selected="false" tabindex="-1">Painting</button>
+                    <button id="help-tab-colour" class="help-tab" role="tab" aria-controls="help-colour" aria-selected="false" tabindex="-1">Colour</button>
+                    <button id="help-tab-canvas" class="help-tab" role="tab" aria-controls="help-canvas" aria-selected="false" tabindex="-1">Moving around</button>
+                    <button id="help-tab-layers" class="help-tab" role="tab" aria-controls="help-layers" aria-selected="false" tabindex="-1">Layers</button>
+                    <button id="help-tab-reference" class="help-tab" role="tab" aria-controls="help-reference" aria-selected="false" tabindex="-1">Reference</button>
+                    <button id="help-tab-saving" class="help-tab" role="tab" aria-controls="help-saving" aria-selected="false" tabindex="-1">Saving</button>
+                    <button id="help-tab-shortcuts" class="help-tab" role="tab" aria-controls="help-shortcuts" aria-selected="false" tabindex="-1">Keys</button>
+                    <button id="help-tab-about" class="help-tab" role="tab" aria-controls="help-about" aria-selected="false" tabindex="-1">About</button>
+                </div>
+                <div id="help-body" class="panel-body">
+                    <section id="help-start" class="help-page" role="tabpanel" aria-labelledby="help-tab-start" hidden>
+<p>Paletta is for painting with a finger, a pen or a mouse.</p>
+<ul>
+<li><b>A new painting:</b> in the gallery, tap <b>+</b>. Pick a size (<b>Screen</b> fills the screen) and a background colour, then tap <b>Create</b>.</li>
+<li><b>Open a painting:</b> tap it. Touch and hold it for <b>Open</b>, <b>Erase</b> and <b>Export</b>.</li>
+<li><span class="help-icon" data-icon="startButton" role="img" aria-label="Start button"></span> The round button at the top left shows and hides the toolbar. Its colour is your brush colour.</li>
+<li><span class="help-icon" data-icon="gallery" role="img" aria-label="Gallery"></span> <b>Gallery:</b> back to your paintings. Paletta asks whether to save first.</li>
+<li><b>The toolbar:</b> drag it up and down when it is longer than the screen. To move a tool, hold it for a second, then slide it.</li>
+<li>You can rest one hand on the toolbar or a panel while you paint with the other.</li>
+<li><span class="help-icon" data-icon="info" role="img" aria-label="Help"></span> <b>Help:</b> this guide.</li>
+</ul>
+                    </section>
+                    <section id="help-painting" class="help-page" role="tabpanel" aria-labelledby="help-tab-painting" hidden>
+<ul>
+<li><span class="help-icon" data-icon="brushTool" role="img" aria-label="Brush"></span> <b>Brush:</b> paints, and picks up the wet paint it crosses, mixing it like real paint.</li>
+<li><span class="help-icon" data-icon="pencilTool" role="img" aria-label="Pencil"></span> <b>Pencil:</b> a hard, even line.</li>
+<li><span class="help-icon" data-icon="eraserTool" role="img" aria-label="Eraser"></span> <b>Eraser.</b></li>
+<li><span class="help-icon" data-icon="paletteKnifeTool" role="img" aria-label="Palette knife"></span> <b>Palette knife:</b> smears the paint that is already there, without adding any.</li>
+<li><b>Size:</b> slide sideways on the tool: right for bigger, left for smaller. Tap the selected tool again for exact numbers.</li>
+<li><span class="help-icon" data-icon="opacityTool" role="img" aria-label="Opacity"></span> <b>Opacity:</b> slide sideways on it, or tap it for exact numbers. Each tool keeps its own size and opacity.</li>
+<li><span class="help-icon" data-icon="cleanBrush" role="img" aria-label="Clean brush"></span> <b>Clean brush:</b> empties the paint the brush has picked up.</li>
+<li><span class="help-icon" data-icon="imageTool" role="img" aria-label="Picture"></span> <b>Picture:</b> puts a picture from your device on the painting.</li>
+<li><span class="help-icon" data-icon="historyPrev" role="img" aria-label="Undo"></span> <span class="help-icon" data-icon="historyNext" role="img" aria-label="Redo"></span> <b>Undo</b> and <b>redo</b>.</li>
+<li><span class="help-icon" data-icon="settings" role="img" aria-label="Settings"></span> <b>Settings:</b> how much paint the brush picks up (<b>Blending</b>), how colours mix, and what pen pressure changes.</li>
+</ul>
+                    </section>
+                    <section id="help-colour" class="help-page" role="tabpanel" aria-labelledby="help-tab-colour" hidden>
+<ul>
+<li><span class="help-icon" data-icon="colorPicker" role="img" aria-label="Colour"></span> <b>Colour:</b> drag in the square for light and dark, along the bar for the colour, or type the red, green and blue numbers.</li>
+<li><b>Swatches:</b> tap one to use it. To keep the colour you have, select the eyedropper <span class="help-icon" data-icon="eyeDropperTool" role="img" aria-label="Eyedropper"></span>, then tap a swatch.</li>
+<li><span class="help-icon" data-icon="eyeDropperTool" role="img" aria-label="Eyedropper"></span> <b>Eyedropper:</b> select it and touch the painting to take a colour. With any tool, you can also touch and hold the painting for a second.</li>
+<li><b>Mixing</b> (in Settings): <b>Paint</b> mixes like paint (yellow and blue make green); <b>Light</b> mixes like light.</li>
+</ul>
+                    </section>
+                    <section id="help-canvas" class="help-page" role="tabpanel" aria-labelledby="help-tab-canvas" hidden>
+<ul>
+<li><b>Two fingers:</b> pinch to zoom, twist to turn, slide to move.</li>
+<li><span class="help-icon" data-icon="handTool" role="img" aria-label="Hand"></span> <b>Hand:</b> move the painting with one finger.</li>
+<li><b>Back to the whole painting:</b> double tap with two fingers (with one finger when the hand is selected). After you zoom or turn, the label at the bottom right shows the zoom: tap it to fit the painting to the screen.</li>
+<li><b>Mouse or trackpad:</b> the wheel moves the painting; <b>Ctrl</b> (<b>⌘</b> on a Mac) and the wheel zoom; <b>R</b> and the wheel turn it. With the hand selected, the wheel zooms.</li>
+<li>On a phone or tablet, the painting turns with the screen and stays as large. You can turn this off in Settings.</li>
+<li>With a pen, a hand resting on the screen does not paint.</li>
+</ul>
+                    </section>
+                    <section id="help-layers" class="help-page" role="tabpanel" aria-labelledby="help-tab-layers" hidden>
+<ul>
+<li><span class="help-icon" data-icon="layers" role="img" aria-label="Layers"></span> <b>Layers:</b> opens the layers panel. Its top bar adds, copies, merges down and deletes layers.</li>
+<li><b>Tap a layer</b> to paint on it.</li>
+<li>The <b>eye</b> shows or hides a layer. The <b>lock</b> stops painting on it.</li>
+<li><b>Opacity:</b> slide sideways on the round dial, or tap it for a slider.</li>
+<li><b>Blend mode:</b> tap its name, then pick one.</li>
+<li><b>Order:</b> drag a layer by its handle (≡) at the right, or touch and hold it, then drag.</li>
+</ul>
+                    </section>
+                    <section id="help-reference" class="help-page" role="tabpanel" aria-labelledby="help-tab-reference" hidden>
+<ul>
+<li><span class="help-icon" data-icon="reference" role="img" aria-label="Reference"></span> <b>Reference:</b> a picture to paint from, beside your painting.</li>
+<li>Tap <b>Browse…</b> to load a picture. Drag the panel by its top bar; drag its corner to make it bigger or smaller.</li>
+<li><b>Touch the picture</b> to take a colour from it.</li>
+<li>With the hand <span class="help-icon" data-icon="handTool" role="img" aria-label="Hand"></span> selected, move and zoom the picture.</li>
+</ul>
+                    </section>
+                    <section id="help-saving" class="help-page" role="tabpanel" aria-labelledby="help-tab-saving" hidden>
+<ul>
+<li>Paintings are kept in this browser, on this device.</li>
+<li><b>Export:</b> in the gallery, touch and hold a painting, then <b>Export</b>. <b>Image</b> saves a picture (PNG). <b>Project</b> saves a file you can bring back with <b>Import</b>: a backup. <b>Share</b> sends the picture to other apps, where the device offers it.</li>
+<li>The browser may clear stored paintings after a while: export the ones you want to keep.</li>
+<li><b>Without a connection:</b> install Paletta (<b>Add to Home Screen</b>, or <b>Install</b> in the browser menu). On an iPhone or iPad, the installed app keeps its own paintings, apart from Safari's.</li>
+</ul>
+                    </section>
+                    <section id="help-shortcuts" class="help-page" role="tabpanel" aria-labelledby="help-tab-shortcuts" hidden>
+<table class="help-keys">
+<tr><th>Esc</th><td>Close the panel on top</td></tr>
+<tr><th>[ &nbsp; ]</th><td>Smaller / bigger tool</td></tr>
+<tr><th>Shift + [ &nbsp; ]</th><td>Opacity 10 % less / more</td></tr>
+<tr><th>1 … 9, 0</th><td>Opacity 10 % … 90 %, 100 %</td></tr>
+<tr><th>Ctrl / ⌘ + 0</th><td>Fit the painting to the screen</td></tr>
+<tr><th>Wheel</th><td>Move the painting (Shift: sideways)</td></tr>
+<tr><th>Ctrl / ⌘ + wheel</th><td>Zoom</td></tr>
+<tr><th>R + wheel</th><td>Turn the painting</td></tr>
+<tr><th>← &nbsp; →</th><td>Help: the tab before / after</td></tr>
+</table>
+                    </section>
+                    <section id="help-about" class="help-page" role="tabpanel" aria-labelledby="help-tab-about" hidden>
+<p><b>Paletta</b>, a painting app by Blaise Tine.</p>
+<p>Version: <span id="help-version"></span></p>
+<p><a href="privacy.html" target="_blank" rel="noopener">Privacy</a> · <a href="https://github.com/blaisetine/paletta" target="_blank" rel="noopener">Source code</a></p>
+                    </section>
+                </div>
+            </div>
+            <div id="valuePreview" hidden aria-live="polite">
+                <div class="value-swatch"><div class="value-dab"></div></div>
+                <div class="value-label"></div>
+            </div>
             <div id="eyeDropper" style="display:none"></div>
         </div>
         <div id="dialog-overlay" style="display:none"></div>
         <div id="save" style="display:none" class="dialog">
-            <div id="save-close"></div>
+            <button id="save-close" class="panel-close" aria-label="Close" title="Close">×</button>
             <p>Save Project?</p>
             <input id="save-name" type="text" class="inputtext" maxlength="32">
             <div class="linebreak"></div>

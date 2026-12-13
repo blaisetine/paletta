@@ -70,15 +70,11 @@ Reference.prototype.init = function () {
     browseButton.addEventListener('click', function () { file.click(); }, false);
 
     //--
-    var closeButton = document.getElementById('reference-close');
-    closeButton.addEventListener('click', function (event) { app.toolbar.close(that); }, false);
-
-    //--
     var resizeButton = document.getElementById('reference-resize');
     app.touch.attach(resizeButton, TouchEvent.START | TouchEvent.MOVE | TouchEvent.END, function (event) {that.__onResize(event);});
 
     //--
-    app.touch.attach(this.reference, TouchEvent.ALL, function (event) {that.__onWindowTouch(event);});
+    app.panels.register(this.reference, this, {onMoved: function () { that.positionChanged = true; }});
 
     //--
     app.touch.attach(this.canvas, TouchEvent.ALL, function (event) {that.__onTouch(event);});
@@ -89,8 +85,7 @@ Reference.prototype.init = function () {
 
 Reference.prototype.open = function () {
     //--
-    app.moveToTopWindow(this.reference);
-    this.reference.style.display = 'block';
+    app.panels.open(this);
     //--
     if (this.onSizeChanged) {
         this.__onSizeChanged();
@@ -100,8 +95,7 @@ Reference.prototype.open = function () {
 
 Reference.prototype.close = function () {
     //--
-    this.reference.style.display = 'none';
-    app.moveToBottomWindow(this.reference);
+    app.panels.close(this);
 };
 
 Reference.prototype.setInputCallback = function (callback) {
@@ -246,32 +240,6 @@ Reference.prototype.__onCanvasTouch = function (event) {
     case TouchEvent.END:
     case TouchEvent.CANCEL:
         //--
-        break;
-    }
-    event.stopPropagation();
-};
-
-Reference.prototype.__onWindowTouch = function (event) {
-    //--
-    switch (event.etype) {
-    case TouchEvent.START:
-        //--
-        app.moveToTopWindow(this.reference);
-        var rect = this.reference.getBoundingClientRect();
-        this.prevPos.x = rect.left - event.touches[0].pageX;
-        this.prevPos.y = rect.top - event.touches[0].pageY;
-        break;
-    case TouchEvent.MOVE:
-        //--
-        var left = this.prevPos.x + event.touches[0].pageX;
-        var top = this.prevPos.y + event.touches[0].pageY;
-        this.reference.style.left = left + 'px';
-        this.reference.style.top = top + 'px';
-        break;
-    case TouchEvent.END:
-    case TouchEvent.CANCEL:
-        //--
-        this.positionChanged = true;
         break;
     }
     event.stopPropagation();

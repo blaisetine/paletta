@@ -49,6 +49,17 @@ export function fakeElement(tag) {
   e.addEventListener = (t, f) => { (e.listeners[t] = e.listeners[t] || []).push(f); };
   e.removeEventListener = (t, f) => { e.listeners[t] = (e.listeners[t] || []).filter((g) => g !== f); };
   e.dispatch = (t, ev) => { for (const f of e.listeners[t] || []) f(ev); };
+  const classes = () => e.className.split(/\s+/).filter(Boolean);
+  e.classList = {
+    contains: (c) => classes().includes(c),
+    add: (c) => { if (!classes().includes(c)) e.className = [...classes(), c].join(' '); },
+    remove: (c) => { e.className = classes().filter((k) => k !== c).join(' '); },
+    toggle: (c, force) => {
+      const on = force === undefined ? !classes().includes(c) : !!force;
+      if (on) e.classList.add(c); else e.classList.remove(c);
+      return on;
+    },
+  };
   e.setAttribute = (k, v) => { e[k] = v; };
   e.getAttribute = (k) => e[k];
   e.getBoundingClientRect = () => ({ left: 0, top: 0, right: e.width, bottom: e.height, width: e.width, height: e.height });

@@ -123,6 +123,7 @@ function ksOf(color) {
 
 // The pair being mixed, set up once per solve.
 let ka = new Float64Array(N), kb = ka;                  // paint: K/S of each colour
+const kaOwn = new Float64Array(N);                      // a's K/S when b's evicted it from the cache
 const la = new Float64Array(3), lb = new Float64Array(3);  // light: linear values
 const point = new Float64Array(3);
 
@@ -133,7 +134,14 @@ const point = new Float64Array(3);
 
 /** @type {Model} */
 const paintModel = {
-    prepare(a, b) { ka = ksOf(a); kb = ksOf(b); },
+    prepare(a, b) {
+        ka = ksOf(a);
+        kb = ksOf(b);
+        if (ka === kb) {                    // a and b share a cache slot: the row now holds b
+            kubelkaMunk(SRGB_TO_LINEAR[a & 0xff], SRGB_TO_LINEAR[(a >> 8) & 0xff], SRGB_TO_LINEAR[(a >> 16) & 0xff], kaOwn);
+            ka = kaOwn;
+        }
+    },
     at(s) {
         let lr = 0, lg = 0, lbl = 0;
         for (let i = 0; i < N; ++i) {
@@ -215,5 +223,63 @@ export function mixPaint(a, b, t) { return mix(paintModel, paintMemo, a, b, t); 
  * @param {number} a @param {number} b @param {number} t
  */
 export function mixLight(a, b, t) { return mix(lightModel, lightMemo, a, b, t); }
+
+/**
+ * The same move as solve, as continuous codes in out[0..2] (R, G, B), not rounded. A move of less
+ * than the solve's tolerance follows the straight line in code space, where the path is straight.
+ * @param {Model} model @param {number} a @param {number} b @param {number} t @param {Float64Array} out
+ */
+function solveF(model, a, b, t, out) {
+    const ar = a & 0xff, ag = (a >> 8) & 0xff, ab = (a >> 16) & 0xff;
+    const dr = (b & 0xff) - ar, dg = ((b >> 8) & 0xff) - ag, db = ((b >> 16) & 0xff) - ab;
+    const invD = 1 / Math.sqrt(dr * dr + dg * dg + db * db), tol = TOLERANCE * invD;
+    if (t < tol) {
+        out[0] = ar + t * dr; out[1] = ag + t * dg; out[2] = ab + t * db;
+        return;
+    }
+    solve(model, a, b, t);
+    out[0] = codeValue(point[0]); out[1] = codeValue(point[1]); out[2] = codeValue(point[2]);
+}
+
+/** @param {number} slots */
+function makeMemoF(slots) {
+    return { a: new Int32Array(slots).fill(-1), b: new Int32Array(slots), t: new Float64Array(slots), c: new Float64Array(slots * 3) };
+}
+const paintMemoF = makeMemoF(MEMO_SLOTS), lightMemoF = makeMemoF(MEMO_SLOTS);
+
+/**
+ * @param {Model} model @param {ReturnType<typeof makeMemoF>} memo
+ * @param {number} a @param {number} b @param {number} t @param {Float64Array} out
+ */
+function mixF(model, memo, a, b, t, out) {
+    let c = a;
+    if (t >= 1) c = b;
+    if (c === b || t <= 0) {
+        out[0] = c & 0xff; out[1] = (c >> 8) & 0xff; out[2] = (c >> 16) & 0xff;
+        return;
+    }
+    const slot = (Math.imul(a, 0x9e3779b1) ^ Math.imul(b, 0x85ebca77) ^ Math.imul((t * 0x10000) | 0, 0xc2b2ae3d)) >>> 18;
+    const k = slot * 3, m = memo.c;
+    if (memo.a[slot] !== a || memo.b[slot] !== b || memo.t[slot] !== t) {
+        solveF(model, a, b, t, out);
+        memo.a[slot] = a; memo.b[slot] = b; memo.t[slot] = t;
+        m[k] = out[0]; m[k + 1] = out[1]; m[k + 2] = out[2];
+        return;
+    }
+    out[0] = m[k]; out[1] = m[k + 1]; out[2] = m[k + 2];
+}
+
+/**
+ * mixPaint as continuous codes in out[0..2] (R, G, B): the brush keeps its colour unrounded, so
+ * small pickups add up instead of rounding away.
+ * @param {number} a @param {number} b @param {number} t @param {Float64Array} out
+ */
+export function mixPaintF(a, b, t, out) { mixF(paintModel, paintMemoF, a, b, t, out); }
+
+/**
+ * mixLight as continuous codes in out[0..2] (R, G, B).
+ * @param {number} a @param {number} b @param {number} t @param {Float64Array} out
+ */
+export function mixLightF(a, b, t, out) { mixF(lightModel, lightMemoF, a, b, t, out); }
 
 export const __test = { codeValue, paintModel, lightModel, solve, point };
