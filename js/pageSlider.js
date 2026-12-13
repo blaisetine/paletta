@@ -6,7 +6,8 @@ import * as utils from './utils.js';
 var TouchEvent = utils.TouchEvent;
 
 //--
-var DRAG_TIMEOUT = 1000;    // 1 sec
+var DRAG_TIMEOUT = 1000;    // a hold this long lifts the item; moving it then reorders
+var TAP_SLOP     = 8;       // px a press may wander and still be a tap, however long it is held
 
 var PageSlider = function () {
     //--
@@ -163,6 +164,13 @@ PageSlider.prototype.__onTouch = function (event) {
     }        
     
     //--
+    // a press that has not left its slop is still a tap: its jitter neither scrolls nor ends the hold
+    if (event.etype == TouchEvent.MOVE && !this.moveEnabled
+     && Math.abs(event.touches[0].pageX - this.touchPosX) <= TAP_SLOP
+     && Math.abs(event.touches[0].pageY - this.touchStartY) <= TAP_SLOP) {
+        event.stopPropagation();
+        return;
+    }
     if (this.touchHoldTimeoutID) {
         window.clearTimeout(this.touchHoldTimeoutID);
         this.touchHoldTimeoutID = null;
@@ -229,6 +237,7 @@ PageSlider.prototype.__onTouch = function (event) {
     case TouchEvent.END:
     case TouchEvent.CANCEL:
         //--
+        var click = (event.etype == TouchEvent.END) && !this.moveEnabled && this.onClick;
         if (this.dragEnabled) {
             if (this.dragTransitionEnd) {
                 this.dragTransitionEnd(null);
@@ -237,6 +246,8 @@ PageSlider.prototype.__onTouch = function (event) {
             this.activeItem.style.opacity = null;
             if ((this.dragIndex != this.activeIndex) && this.onMove) {
                 this.onMove(this.dragIndex, this.activeIndex);
+            } else if (click) {
+                this.onClick(this.clickEvent, this.activeIndex);   // a slow tap: lifted, never moved
             }
         } else {
             if (this.scrollValue != -1) {
@@ -246,7 +257,7 @@ PageSlider.prototype.__onTouch = function (event) {
                 this.scrollValue = -1;
             } else {
                 //--
-                if (!this.moveEnabled && this.onClick) {
+                if (click) {
                     this.onClick(this.clickEvent, this.activeIndex);
                 }
             }

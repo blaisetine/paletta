@@ -226,6 +226,9 @@ Application.prototype.restorePreferences = async function () {
         this.colorPicker.setSwatches(v['swatches']);
     }
     this.settings.restore(v);
+    if (v['toolbar.order']) {
+        this.toolbar.restoreOrder(v['toolbar.order']);
+    }
     if (v['reference.image'] || v['reference.size']) {
         this.reference.restore(v['reference.image'], v['reference.size'], v['reference.view']);
     }

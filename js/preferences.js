@@ -1,8 +1,8 @@
 // @ts-check
 /* Copyright 2014, Blaise Tine. */
 
-// Remembered settings: tool sizes, brush opacity and colour, swatches, and the reference panel's
-// image, size and view. Kept in the storage's `settings` store; each key is written at most every
+// Remembered settings: tool sizes, brush opacity and colour, swatches, the toolbar order, and the
+// reference panel's image, size and view. Kept in the storage's `settings` store; each key is written at most every
 // 500 ms. Nothing is written before restore() has run, so the defaults applied while the app starts
 // never overwrite what was remembered.
 
@@ -33,6 +33,7 @@ const VALID = {
     'pen.curve': (v) => v === 'soft' || v === 'medium' || v === 'firm',
     'pen.size': (v) => typeof v === 'boolean',
     'pen.opacity': (v) => typeof v === 'boolean',
+    'toolbar.order': (v) => Array.isArray(v) && v.length <= 64 && v.every((id) => typeof id === 'string' && /^[A-Za-z]+$/.test(id)),
 };
 
 class Preferences {

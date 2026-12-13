@@ -58,6 +58,7 @@ Toolbar.prototype.init = function () {
     this.pageSlider.init(page, "widget", WIDGET_SIZE);
     this.pageSlider.onClick = function (event, index) { that.onWidgetClick(event, index); };
     this.pageSlider.onTouch = function (event, index) { return that.onWidgetTouch(event, index); };
+    this.pageSlider.onMove = function () { app.preferences.save('toolbar.order', that.__order()); };
 
     //--
     var widgets = this.widgets;
@@ -80,6 +81,31 @@ Toolbar.prototype.init = function () {
 
     //--
     this.selectPaintTool(PaintTool.BRUSH);
+};
+
+// The button ids from top to bottom.
+Toolbar.prototype.__order = function () {
+    //--
+    return this.pageSlider.items.map(function (item) { return item.id.slice('toolbar-'.length); });
+};
+
+// A remembered order: unknown ids are skipped, and a button it does not list (one added by a later
+// version) keeps its default slot.
+Toolbar.prototype.restoreOrder = function (ids) {
+    //--
+    var buttons = new Map(this.widgets.map(function (w) { return [w.buttonId, w.button]; }));
+    var order = ids.filter(function (id, i) { return buttons.has(id) && ids.indexOf(id) == i; })
+                   .map(function (id) { return buttons.get(id); });
+    this.widgets.forEach(function (w, i) {
+        if (order.indexOf(w.button) < 0) {
+            order.splice(Math.min(i, order.length), 0, w.button);
+        }
+    });
+    var items = this.pageSlider.items;
+    order.forEach(function (item, i) {
+        items[i] = item;
+        item.style.top = i * WIDGET_SIZE + 'px';
+    });
 };
 
 Toolbar.prototype.firstUse = function () {

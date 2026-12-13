@@ -1,9 +1,13 @@
 // @ts-check
 /* Copyright 2014, Blaise Tine. */
 
-// Pointer input: turns Pointer Events into one gesture at a time, delivered to the attached element
-// it started on as START / MOVE / END / CANCEL events with a `touches` list.
+// Pointer input: turns Pointer Events into gestures, delivered to the attached element each started
+// on as START / MOVE / END / CANCEL events with a `touches` list. Each element has at most one gesture
+// at a time, so a thumb resting on the toolbar or a panel does not keep the canvas from painting.
 //
+// - A MULTI gesture (a stroke or pinch on the canvas) takes every pointer while it lasts: other
+//   elements' gestures are cancelled when it starts (their pointers are captured, so their clicks
+//   never land), and later pointers anywhere join it or are rejected.
 // - Non-MULTI listeners see only the gesture's primary pointer; other pointers are ignored.
 // - MULTI listeners (the canvas) also get pointers that join or leave: each change is announced by a
 //   START with `rebaseline: true` and every contact in `touches` (primary first).
@@ -48,8 +52,10 @@ function capture(element, pointerId) {
 
 class TouchInput {
     constructor() {
-        /** @type {Gesture | null} */
-        this.gesture = null;
+        /** @type {Map<any, Gesture>} the gesture of each attached element */
+        this.gestures = new Map();
+        /** @type {Map<number, Gesture>} the gesture each pointer belongs to */
+        this.owners = new Map();
         this.numAttached = 0;
         this.penContacts = 0;
         this.penUntil = 0;
@@ -59,7 +65,7 @@ class TouchInput {
         this.onMove = (/** @type {PointerEvent} */ e) => this.__onMove(e);
         this.onUp = (/** @type {PointerEvent} */ e) => this.__onUp(e);
         this.onCancel = (/** @type {PointerEvent} */ e) => this.__onCancel(e);
-        this.onBlur = () => { if (this.gesture) this.__end(TouchEvent.CANCEL, {}); };
+        this.onBlur = () => { for (const g of [...this.gestures.values()]) this.__end(g, TouchEvent.CANCEL, {}); };
 
         const prevent = (/** @type {Event} */ e) => e.preventDefault();
         document.addEventListener('contextmenu', prevent, false);
@@ -68,6 +74,12 @@ class TouchInput {
         // iPadOS system gestures and Scribble may otherwise cancel Pencil strokes
         const viewport = document.getElementById('viewport');
         if (viewport) viewport.addEventListener('touchmove', prevent, { passive: false });
+    }
+
+    /** The MULTI gesture, when one is active. */
+    get gesture() {
+        for (const g of this.gestures.values()) if (g.multi) return g;
+        return null;
     }
 
     /** @param {number} timeStamp */
@@ -109,16 +121,18 @@ class TouchInput {
         });
     }
 
-    /** @param {number} type @param {object} extra */
-    __end(type, extra) {
-        const g = this.gesture;
-        this.gesture = null;
-        if (g) this.__dispatch(g, type, extra);
+    /** @param {Gesture} g @param {number} type @param {object} extra */
+    __end(g, type, extra) {
+        if (this.gestures.get(g.owner) !== g) return;
+        this.gestures.delete(g.owner);
+        for (const id of g.pointers.keys()) this.owners.delete(id);
+        this.__dispatch(g, type, extra);
     }
 
     /** @param {any} object @param {PointerEvent} e */
     __onDown(object, e) {
-        if (this.gesture) return;   // one gesture at a time; joins are handled in the capture phase
+        if (this.owners.has(e.pointerId) || this.gestures.has(object)) return;  // joined, or this element is busy
+        if (this.gesture) return;   // a stroke is on: the pointer joined it or was rejected in the capture phase
         const flags = object.__touch_flags;
         if (e.pointerType === 'touch' && (flags & TouchEvent.MULTI) && this.__penActive(e.timeStamp)) {
             return;                 // palm
@@ -133,7 +147,15 @@ class TouchInput {
             capture: !!(flags & TouchEvent.CAPTURE),
             pointerType: e.pointerType,
         };
-        this.gesture = g;
+        if (g.multi) {
+            // a stroke takes over: presses elsewhere end without a click
+            for (const other of [...this.gestures.values()]) {
+                for (const id of other.pointers.keys()) capture(object, id);
+                this.__end(other, TouchEvent.CANCEL, {});
+            }
+        }
+        this.gestures.set(object, g);
+        this.owners.set(e.pointerId, g);
         if (g.capture) capture(object, e.pointerId);
         this.__dispatch(g, TouchEvent.START, { native: e, samples: [{ pageX: e.pageX, pageY: e.pageY, force: e.pressure }] });
     }
@@ -142,9 +164,9 @@ class TouchInput {
     __onDownCapture(e) {
         if (e.pointerType === 'pen') this.penContacts++;
         const g = this.gesture;
-        if (!g || g.pointers.has(e.pointerId) || !g.multi) return;
+        if (!g || g.pointers.has(e.pointerId)) return;
         if (e.pointerType === 'pen' && g.pointerType === 'touch') {
-            this.__end(TouchEvent.CANCEL, { discard: true });   // palm first, then pen
+            this.__end(g, TouchEvent.CANCEL, { discard: true });    // palm first, then pen
             return;                                             // the element handler starts the pen gesture
         }
         if (g.capture) capture(g.owner, e.pointerId);           // its click must not reach a panel button
@@ -152,16 +174,17 @@ class TouchInput {
             return;                                             // rejected
         }
         g.pointers.set(e.pointerId, contact(e));
+        this.owners.set(e.pointerId, g);
         this.__dispatch(g, TouchEvent.START, { native: e, rebaseline: true });
     }
 
     /** @param {PointerEvent} e */
     __onMove(e) {
-        const g = this.gesture;
+        const g = this.owners.get(e.pointerId);
         const p = g && g.pointers.get(e.pointerId);
         if (!g || !p) return;
         if (e.buttons === 0 && (e.pointerType === 'mouse' || e.pointerType === 'pen')) {
-            this.__end(TouchEvent.CANCEL, {});                  // its pointerup was lost
+            this.__end(g, TouchEvent.CANCEL, {});               // its pointerup was lost
             return;
         }
         if (e.pageX === p.pageX && e.pageY === p.pageY && e.pressure === p.force) return;
@@ -178,15 +201,16 @@ class TouchInput {
     /** @param {PointerEvent} e */
     __onUp(e) {
         if (e.pointerType === 'pen') this.__penLifted(e);
-        const g = this.gesture;
+        const g = this.owners.get(e.pointerId);
         const p = g && g.pointers.get(e.pointerId);
         if (!g || !p) return;
         p.pageX = e.pageX; p.pageY = e.pageY;
         if (g.pointers.size === 1) {
-            this.__end(TouchEvent.END, { native: e, touches: [{ ...p }] });
+            this.__end(g, TouchEvent.END, { native: e, touches: [{ ...p }] });
             return;
         }
         g.pointers.delete(e.pointerId);
+        this.owners.delete(e.pointerId);
         let primaryChanged = false;
         if (e.pointerId === g.primaryId) {
             g.primaryId = g.pointers.keys().next().value;
@@ -198,8 +222,8 @@ class TouchInput {
     /** @param {PointerEvent} e */
     __onCancel(e) {
         if (e.type === 'pointercancel' && e.pointerType === 'pen') this.__penLifted(e);
-        const g = this.gesture;
-        if (g && g.pointers.has(e.pointerId)) this.__end(TouchEvent.CANCEL, { native: e });
+        const g = this.owners.get(e.pointerId);
+        if (g) this.__end(g, TouchEvent.CANCEL, { native: e });
     }
 
     /** @param {PointerEvent} e */
@@ -244,7 +268,11 @@ class TouchInput {
         object.removeEventListener('pointerdown', object.__pointerdown_handler, false);
         object.__pointerdown_handler = null;
         object.__touch_flags = null;
-        if (this.gesture && this.gesture.owner === object) this.gesture = null;
+        const g = this.gestures.get(object);
+        if (g) {
+            this.gestures.delete(object);
+            for (const id of g.pointers.keys()) this.owners.delete(id);
+        }
         if (--this.numAttached === 0) {
             document.removeEventListener('pointerdown', this.onDownCapture, true);
             document.removeEventListener('pointermove', this.onMove, false);

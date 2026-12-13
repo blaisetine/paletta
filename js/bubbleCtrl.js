@@ -5,6 +5,32 @@ import * as utils from './utils.js';
 //--
 var TouchEvent = utils.TouchEvent;
 
+// The start button shows the value of the size and opacity controls, all four sharing it: its resting
+// colour (the brush colour) is kept while any of them shows a value, and one timer ends a flash.
+var display = { restColor: null, timer: 0 };
+
+function showValue(ctrl, value) {
+    //--
+    window.clearTimeout(display.timer);
+    display.timer = 0;
+    if (display.restColor === null) {
+        display.restColor = ctrl.style.backgroundColor;
+    }
+    ctrl.style.backgroundColor = '#fff';
+    ctrl.innerHTML = value;
+}
+
+function hideValue(ctrl) {
+    //--
+    window.clearTimeout(display.timer);
+    display.timer = 0;
+    if (display.restColor !== null) {
+        ctrl.style.backgroundColor = display.restColor;
+        display.restColor = null;
+    }
+    ctrl.innerHTML = '';
+}
+
 //--
 var BubbleCtrl = function (scaleValue, offsetValue, maxValue) {
     //--
@@ -13,7 +39,6 @@ var BubbleCtrl = function (scaleValue, offsetValue, maxValue) {
     this.maxValue    = maxValue;
     //--
     this.ctrl = null;
-    this.orig_bgcolor = null;
     //--
     this.handlerCB  = null;
     this.getValueCB = null;
@@ -47,9 +72,7 @@ BubbleCtrl.prototype.onTouch = function (event) {
     this.button = event.target;
 
     //--
-    this.orig_bgcolor = this.ctrl.style.backgroundColor;
-    this.ctrl.style.backgroundColor = '#fff'
-    this.ctrl.innerHTML = this.originalValue;
+    showValue(this.ctrl, this.originalValue);
 
     //--
     this.handlerCB(function (event) {that.__onTouch(event);});
@@ -60,15 +83,8 @@ BubbleCtrl.prototype.onClick = function (event) {
     var that = this;
 
     //--
-    this.orig_bgcolor = this.ctrl.style.backgroundColor;
-    this.ctrl.style.backgroundColor = '#fff'
-    this.ctrl.innerHTML  = this.getValueCB();
-
-    //--
-    window.setTimeout(function () {
-        that.ctrl.innerHTML = '';
-        that.ctrl.style.backgroundColor = that.orig_bgcolor;
-    }, 300);
+    showValue(this.ctrl, this.getValueCB());
+    display.timer = window.setTimeout(function () { hideValue(that.ctrl); }, 300);
 };
 
 BubbleCtrl.prototype.__onTouch = function (event) {
@@ -103,8 +119,7 @@ BubbleCtrl.prototype.__onTouch = function (event) {
             this.displayCB(this.originalValue);   // revert the live preview
         }
         //--
-        this.ctrl.innerHTML = '';
-        this.ctrl.style.backgroundColor = this.orig_bgcolor;
+        hideValue(this.ctrl);
         this.handlerCB(null);
         break;
     }
