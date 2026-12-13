@@ -1,7 +1,7 @@
 // The computed brush masks equal 16×16-sample disc coverage (the unit tests' Canvas2D stand-in, which
 // the stroke goldens were recorded with) for every brush size a DPR-3 screen can use.
 import { describe, it, expect } from 'vitest';
-import { discMask } from '../js/brushMask.js';
+import { discMask } from '../js/rendering/brushMask.js';
 import { fake2DContext } from './setup/globals.js';
 
 function sampled(size) {

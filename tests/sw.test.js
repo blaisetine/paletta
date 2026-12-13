@@ -8,7 +8,7 @@ describe('service worker precache', () => {
 
   it('the walk finds the module graph, the styles, their images and the manifest icons', () => {
     const files = computeManifest().files.map(([f]) => f);
-    for (const f of ['index.html', 'js/main.js', 'js/storage.js', 'js/projectFile.js', 'js/blendOps.js', 'css/main.css',
+    for (const f of ['index.html', 'js/main.js', 'js/storage.js', 'js/projectFile.js', 'js/rendering/blendOps.js', 'css/main.css',
                      'img/start-button.png', 'manifest.webmanifest', 'icons/icon-192.png', 'icons/icon-512.png']) {
       expect(files).toContain(f);
     }

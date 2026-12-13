@@ -11,6 +11,7 @@ async function open(page, layers = 5) {
     app.gallery.open();
     app.gallery.__newProject();
     for (let i = 1; i < n; i++) app.layerPanel.addLayer(true);
+    app.layerPanel.layers.forEach((l, i) => { l.__div.dataset.created = i; });
     app.layerPanel.open();
     window.__touch = (type, id, el, x, y) => {
       const r = el.getBoundingClientRect();
@@ -32,7 +33,7 @@ async function open(page, layers = 5) {
   }, layers);
 }
 
-const row = (page, layer) => page.locator(`#layer-${layer}`);   // layer IDs follow creation order here
+const row = (page, layer) => page.locator(`[data-created="${layer}"]`);   // layer IDs are random: rows are tagged by creation order in open()
 
 test.describe('layer panel', () => {
   test.use({ viewport: { width: 820, height: 1180 }, deviceScaleFactor: 2, hasTouch: true, isMobile: true });
@@ -76,20 +77,21 @@ test.describe('layer panel', () => {
   test('the handle drags at once and keeps the document in step; elsewhere a 500 ms hold lifts the row', async ({ page }) => {
     await open(page);
     const top = await page.evaluate(() => app.layerPanel.layers.length - 1);
+    const id = await page.evaluate((top) => app.layerPanel.layers[top].ID, top);
     await page.evaluate((top) => __touch('pointerdown', 4, app.layerPanel.layers[top].__div.querySelector('.layer-handle')), top);
     for (let k = 1; k <= 12; k++) {
-      await page.evaluate(([top, k]) => {
-        const h = app.layerPanel.layers.find((l) => l.ID === top).__div.querySelector('.layer-handle');
+      await page.evaluate(([id, k]) => {
+        const h = app.layerPanel.layers.find((l) => l.ID === id).__div.querySelector('.layer-handle');
         const r = h.getBoundingClientRect();
         __touch('pointermove', 4, h, r.left + 22, app.layerPanel.pageSlider.touchStart().pageY + k * 20);
-      }, [top, k]);
+      }, [id, k]);
       await page.waitForTimeout(80);
     }
-    await page.evaluate((top) => __touch('pointerup', 4, app.layerPanel.layers.find((l) => l.ID === top).__div.querySelector('.layer-handle')), top);
-    const r = await page.evaluate((top) => ({
-      moved: app.layerPanel.layers.findIndex((l) => l.ID === top),
+    await page.evaluate((id) => __touch('pointerup', 4, app.layerPanel.layers.find((l) => l.ID === id).__div.querySelector('.layer-handle')), id);
+    const r = await page.evaluate((id) => ({
+      moved: app.layerPanel.layers.findIndex((l) => l.ID === id),
       inStep: app.layerPanel.pageSlider.items.every((el, i) => el === app.layerPanel.layers[app.layerPanel.layers.length - 1 - i].__div),
-    }), top);
+    }), id);
     expect(r.moved).toBeLessThan(top);
     expect(r.inStep).toBe(true);
 

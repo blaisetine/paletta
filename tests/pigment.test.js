@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
-import { mixPaint, mixLight, mixPaintF, mixLightF, toCode, MIN_REFLECTANCE, __test } from '../js/pigment.js';
-import * as tables from '../js/pigmentTables.js';
+import { mixPaint, mixLight, mixPaintF, mixLightF, toCode, MIN_REFLECTANCE, __test } from '../js/rendering/pigment.js';
+import * as tables from '../js/rendering/pigmentTables.js';
 import { computeTables } from '../scripts/pigment-tables.mjs';
 
 const pack = ([r, g, b]) => (b << 16) | (g << 8) | r;

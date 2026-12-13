@@ -1,6 +1,6 @@
 // The test Device, free of Node-only code so that a browser page can build the same one
 // (tests/browser/harness.html): the unit tests pass a fake canvas, the browser a real one.
-import { BlendOps } from '../js/blendOps.js';
+import { BlendOps } from '../js/rendering/blendOps.js';
 import { History } from '../js/history.js';
 import { Device } from '../js/device.js';
 import { PaintDocument } from '../js/document.js';

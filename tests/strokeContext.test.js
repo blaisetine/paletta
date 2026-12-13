@@ -3,7 +3,7 @@
 // stream in while the local painter paints, without either disturbing the other; and the write hook
 // sees every tile before a stroke changes it.
 import { describe, it, expect } from 'vitest';
-import { PaintTool } from '../js/paintTools.js';
+import { PaintTool } from '../js/tools/paintTools.js';
 import { makeDevice, stroke } from './helpers.js';
 import { StrokeEvent } from '../js/device.js';
 

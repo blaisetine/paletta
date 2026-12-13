@@ -1,4 +1,4 @@
-// Popup panels (js/panels.js): they open beside the toolbar, close easily, and stay inside the window.
+// Popup panels (js/ui/panels.js): they open beside the toolbar, close easily, and stay inside the window.
 import { test, expect } from '@playwright/test';
 
 async function boot(page) {

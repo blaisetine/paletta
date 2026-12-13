@@ -1,6 +1,6 @@
 // The palette knife (Device.__dab with knife = true): it moves paint and adds none.
 import { describe, it, expect } from 'vitest';
-import { PaintTool } from '../js/paintTools.js';
+import { PaintTool } from '../js/tools/paintTools.js';
 import { makeDevice, stroke } from './helpers.js';
 
 const W = 400, H = 60;

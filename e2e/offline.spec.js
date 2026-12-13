@@ -50,7 +50,7 @@ test.describe('offline', () => {
       }
       return { n: urls.length, bad };
     });
-    expect(icons).toEqual({ n: 18, bad: [] });
+    expect(icons).toEqual({ n: 19, bad: [] });
     await context.setOffline(false);
   });
 

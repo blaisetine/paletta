@@ -4,7 +4,7 @@
 // them in a random order. After all ops are numbered, both canvases must be pixel-identical.
 // Four known-bad controls: each must fail the convergence test.
 import { describe, it, expect } from 'vitest';
-import { PaintTool } from '../js/paintTools.js';
+import { PaintTool } from '../js/tools/paintTools.js';
 import { makeDevice, stroke } from './helpers.js';
 import { TileJournal } from '../js/collab/journal.js';
 import { SyncPeer, InMemoryHost } from '../js/collab/sync.js';

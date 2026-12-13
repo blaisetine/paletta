@@ -150,7 +150,7 @@ const pixelBytes = (pixels) => /** @type {Bytes} */ (new Uint8Array(pixels.buffe
 
 /**
  * @param {{name: string, width: number, height: number, bgColor: number, created?: number,
- *          layers: {opacity: number, blendMode: number, visible: boolean, locked: boolean, colorBuffer: Uint32Array, id?: number}[]}} project
+ *          layers: {opacity: number, blendMode: number, visible: boolean, locked: boolean, colorBuffer: Uint32Array, ID: number}[]}} project
  * @param {Blob | null} thumb PNG
  * @param {{compress?: boolean, filter?: boolean}} [options]
  * @returns {Promise<Blob>}
@@ -170,7 +170,7 @@ async function encodeProject(project, thumb, options = {}) {
 
     const meta = { name: project.name, width: project.width, height: project.height, bgColor: project.bgColor >>> 0,
                    created: project.created || now, modified: now, app: 'paletta',
-                   layerIDs: project.layers.map(l => (l.id || 0) >>> 0) };
+                   layerIDs: project.layers.map(l => l.ID >>> 0) };
     parts.push(...chunk('META', [new TextEncoder().encode(JSON.stringify(meta))]));
     if (thumb) {
         parts.push(...chunk('THMB', [new Uint8Array(await thumb.arrayBuffer())]));

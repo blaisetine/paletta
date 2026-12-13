@@ -1,4 +1,4 @@
-// Generates js/pigmentTables.js, the tables behind js/pigment.js:
+// Generates js/rendering/pigmentTables.js, the tables behind js/rendering/pigment.js:
 // - T: spectrum (36 bands, 380-730 nm) -> linear sRGB, from the analytic CIE 1931 colour-matching
 //   function fits of Wyman, Sloan and Shirley (JCGT 2013) and the sRGB matrix, rows scaled so that a
 //   perfect white reflector maps to (1,1,1);
@@ -7,7 +7,7 @@
 // - SRGB_TO_LINEAR and the rounding thresholds back to 8-bit codes.
 // The tables are generated once and committed, so every browser mixes from the same numbers
 // (Math.tanh, exp and pow differ in their last bits between engines).
-//   node scripts/pigment-tables.mjs           rewrite js/pigmentTables.js
+//   node scripts/pigment-tables.mjs           rewrite js/rendering/pigmentTables.js
 //   node scripts/pigment-tables.mjs --check   exit 1 if it is out of date
 import fs from 'node:fs';
 import path from 'node:path';
@@ -103,15 +103,15 @@ export function render(t) {
   ].join('\n');
 }
 
-const OUT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'js', 'pigmentTables.js');
+const OUT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'js', 'rendering', 'pigmentTables.js');
 if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.argv[1])) {
   const text = render(computeTables());
   if (process.argv.includes('--check')) {
     const current = fs.existsSync(OUT) ? fs.readFileSync(OUT, 'utf8') : '';
-    if (current !== text) { console.error('js/pigmentTables.js is out of date: run node scripts/pigment-tables.mjs'); process.exit(1); }
-    console.log('js/pigmentTables.js is up to date');
+    if (current !== text) { console.error('js/rendering/pigmentTables.js is out of date: run node scripts/pigment-tables.mjs'); process.exit(1); }
+    console.log('js/rendering/pigmentTables.js is up to date');
   } else {
     fs.writeFileSync(OUT, text);
-    console.log(`js/pigmentTables.js: ${BANDS} bands`);
+    console.log(`js/rendering/pigmentTables.js: ${BANDS} bands`);
   }
 }

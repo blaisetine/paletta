@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
-import { BubbleCtrl } from '../js/bubbleCtrl.js';
-import { sizeMap, sizeStep, valueTool, PaintTool } from '../js/paintTools.js';
-import { sizeToSlider, sliderToSize } from '../js/toolPopover.js';
+import { BubbleCtrl } from '../js/tools/bubbleCtrl.js';
+import { sizeMap, sizeStep, valueTool, PaintTool } from '../js/tools/paintTools.js';
+import { sizeToSlider, sliderToSize } from '../js/ui/toolPopover.js';
 import { Preferences } from '../js/preferences.js';
 import { TouchEvent } from '../js/utils.js';
 

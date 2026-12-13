@@ -1,7 +1,7 @@
 // The stroke goldens' battery, shared by the unit test (Node, fake canvas) and the browser
 // determinism test (e2e/determinism.spec.js, through tests/browser/harness.html): both must give
 // the fixture's hashes byte for byte.
-import { PaintTool } from '../js/paintTools.js';
+import { PaintTool } from '../js/tools/paintTools.js';
 import { stroke } from './makeDevice.js';
 
 export const W = 160, H = 120, STROKES = 75;

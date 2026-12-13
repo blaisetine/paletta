@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
-import { PaintTool } from '../js/paintTools.js';
-import { BlendOps } from '../js/blendOps.js';
+import { PaintTool } from '../js/tools/paintTools.js';
+import { BlendOps } from '../js/rendering/blendOps.js';
 import { makeDevice, stroke, stencilBits, eq } from './helpers.js';
 
 const scribble = (y) => {

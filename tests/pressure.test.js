@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { PaintTool } from '../js/paintTools.js';
+import { PaintTool } from '../js/tools/paintTools.js';
 import { PEN_CURVES } from '../js/settings.js';
 import { makeDevice, stroke } from './helpers.js';
 

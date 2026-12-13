@@ -1,7 +1,7 @@
 import { fakeElement } from './setup/globals.js';
 import { History } from '../js/history.js';
 import { Device } from '../js/device.js';
-import { LayerPanel } from '../js/layers.js';
+import { LayerPanel } from '../js/ui/layers.js';
 import { PaintDocument } from '../js/document.js';
 import { makeDeviceOn, stroke, noop } from './makeDevice.js';
 
