@@ -11,7 +11,7 @@ import { History, HistoryNext, HistoryPrev } from './history.js';
 import { ImageTool } from './tools/imageTool.js';
 import { Info } from './ui/info.js';
 import { PanelManager } from './ui/panels.js';
-import { LayerPanel } from './layers.js';
+import { LayerPanel } from './ui/layers.js';
 import { BrushTool, CleanBrushTool, EraserTool, EyeDropperTool, OpacityTool, PaintTool, PaletteKnifeTool, PencilTool } from './tools/paintTools.js';
 import { Playback } from './playback.js';
 import { Reference } from './reference.js';

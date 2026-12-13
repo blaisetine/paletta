@@ -1,12 +1,12 @@
 /* Copyright 2014, Blaise Tine. */
 
-import { computeOccupancy } from './tileUndo.js';
-import * as utils from './utils.js';
-import { BlendMode, BlendOps } from './rendering/blendOps.js';
-import { BubbleCtrl } from './tools/bubbleCtrl.js';
-import { PageSlider } from './ui/pageSlider.js';
-import { Globals } from './settings.js';
-import { toast } from './ui/toast.js';
+import { computeOccupancy } from '../tileUndo.js';
+import * as utils from '../utils.js';
+import { BlendMode, BlendOps } from '../rendering/blendOps.js';
+import { BubbleCtrl } from '../tools/bubbleCtrl.js';
+import { PageSlider } from './pageSlider.js';
+import { Globals } from '../settings.js';
+import { toast } from './toast.js';
 
 //--
 var TouchEvent = utils.TouchEvent;
