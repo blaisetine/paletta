@@ -40,24 +40,25 @@ function pickUp(c, i, to, t, mixF) {
     c[i + 2] = Math.min(255, Math.max(0, MIXED[2] + (b - b8) * keep));
 }
 
-// The brush footprint grown from sw² to dw² cells (nearest), 3 values per cell, rows `stride` cells
+// The brush footprint grown from sw² to dw² cells (nearest), N values per cell, rows `stride` cells
 // apart: utils.bitBlt32_nearest's mapping.
-function resizeNearest3(dst, dw, src, sw, stride) {
+function resizeNearestN(dst, dw, src, sw, stride, N) {
     var a = Math.round((sw << 16) / dw), b = a >> 1;
     for (var y = 0; y < dw; ++y) {
         var row = ((a * y + b) >> 16) * stride;
         for (var x = 0; x < dw; ++x) {
-            var d = (x + y * stride) * 3, s = (((a * x + b) >> 16) + row) * 3;
-            dst[d] = src[s];
-            dst[d + 1] = src[s + 1];
-            dst[d + 2] = src[s + 2];
+            var d = (x + y * stride) * N, s = (((a * x + b) >> 16) + row) * N;
+            for (var i = 0; i < N; ++i) {
+                dst[d + i] = src[s + i];
+            }
         }
     }
 }
 
 // The brush footprint shrunk from sw² to dw² cells, each cell blended with its 8 neighbours weighted
 // by the new brush mask `aBuffer` (row length awidth): utils.resize32_abuffer's filter, unrounded.
-function resizeAbuffer3(dst, dw, src, sw, stride, aBuffer, awidth) {
+// N values per cell; the first three are 8-bit codes, a fourth (the knife's amount) is in [0, 1].
+function resizeAbufferN(dst, dw, src, sw, stride, aBuffer, awidth, N) {
     var ONE = 0x10000;
     var k = Math.round((sw << 16) / dw), o = k >> 1;
     var s1 = sw - 1, d1 = dw - 1;
@@ -79,16 +80,19 @@ function resizeAbuffer3(dst, dw, src, sw, stride, aBuffer, awidth) {
             var g = a ? Math.round((ONE - f) / a) : 0;
             var xi = (k * x + o) >> 16;
             var sx0 = Math.max(0, Math.min(xi - 1, s1)), sx1 = Math.max(0, Math.min(xi, s1)), sx2 = Math.max(0, Math.min(xi + 1, s1));
-            var d = (x + y * stride) * 3;
-            for (var i = 0; i < 3; ++i) {
-                var ct = src[(sx0 + srow0) * 3 + i] * a00 + src[(sx1 + srow0) * 3 + i] * a10 + src[(sx2 + srow0) * 3 + i] * a20 +
-                         src[(sx0 + srow1) * 3 + i] * a01                                     + src[(sx2 + srow1) * 3 + i] * a21 +
-                         src[(sx0 + srow2) * 3 + i] * a02 + src[(sx1 + srow2) * 3 + i] * a12 + src[(sx2 + srow2) * 3 + i] * a22;
-                dst[d + i] = Math.min(255, (src[(sx1 + srow1) * 3 + i] * f + ct * g) / ONE);
+            var d = (x + y * stride) * N;
+            for (var i = 0; i < N; ++i) {
+                var ct = src[(sx0 + srow0) * N + i] * a00 + src[(sx1 + srow0) * N + i] * a10 + src[(sx2 + srow0) * N + i] * a20 +
+                         src[(sx0 + srow1) * N + i] * a01                                     + src[(sx2 + srow1) * N + i] * a21 +
+                         src[(sx0 + srow2) * N + i] * a02 + src[(sx1 + srow2) * N + i] * a12 + src[(sx2 + srow2) * N + i] * a22;
+                dst[d + i] = Math.min(i < 3 ? 255 : 1, (src[(sx1 + srow1) * N + i] * f + ct * g) / ONE);
             }
         }
     }
 }
+
+// The palette knife's pickup per newly covered pixel (see __dab).
+var KNIFE_PICKUP = 0.05;
 
 // Straight colour (24-bit) of a premultiplied pixel with alpha a > 0.
 function unpremultiply(color, a) {
@@ -167,6 +171,11 @@ var Device = function () {
     this.brushBuffers = null;
     this.cbrushBuffer = null;
     this.cbrushBufferP = null;
+    this.cbrushSize = 0;        // the size the brush footprint state was last laid out for
+    this.knifeBuffer = null;    // the palette knife's footprint: R, G, B codes and an amount of paint in [0, 1]
+    this.knifeBufferP = null;
+    this.knifeSize = 0;
+    this.knifePickup = KNIFE_PICKUP;
     this.pickup = null;     // brush pickup state at beginStroke, restored by cancelStroke
     this.sampleQueue = [];  // pointer samples waiting for the next animation frame
     this.frameRequest = 0;
@@ -181,6 +190,7 @@ var Device = function () {
     this.brushWidth = 0;
     this.pencilWidth = 0;
     this.eraserWidth = 0;
+    this.knifeWidth = 0;
     this.toolSizes = [];    // CSS px per paint tool, as given to setBrushSize
     this.opacity = 0;
     this.brushColor = 0x0;
@@ -305,9 +315,14 @@ Device.prototype.initPaintTools = function () {
     var cells = (this.maxBrushSize+1) * (this.maxBrushSize+1);
     this.cbrushBuffer = new Float32Array(cells * 3);
     this.cbrushBufferP= new Float32Array(cells * 3);
+    this.knifeBuffer  = new Float32Array(cells * 4);
+    this.knifeBufferP = new Float32Array(cells * 4);
     this.pickup = {
         cbrushBuffer:  new Float32Array(cells * 3),
         cbrushBufferP: new Float32Array(cells * 3),
+        knifeBuffer:   new Float32Array(cells * 4),
+        knifeBufferP:  new Float32Array(cells * 4),
+        cbrushSize: 0, knifeSize: 0,
         last_x: 0, last_y: 0, last_frac: 0, last_brushSize: 0, resetBrushColor: false
     };
 
@@ -316,6 +331,7 @@ Device.prototype.initPaintTools = function () {
     this.setBrushSize(PaintTool.BRUSH, Globals.DEFAULT_BRUSH_SIZE);
     this.setBrushSize(PaintTool.PENCIL, Globals.DEFAULT_PENCIL_SIZE);
     this.setBrushSize(PaintTool.ERASER, Globals.DEFAULT_ERASER_SIZE);
+    this.setBrushSize(PaintTool.KNIFE, Globals.DEFAULT_KNIFE_SIZE);
     this.setBrushOpacity(100);
 };
 
@@ -508,6 +524,9 @@ Device.prototype.setPaintTool = function (paintTool) {
     case PaintTool.ERASER:
         this.__draw = this.__erase;
         break;
+    case PaintTool.KNIFE:
+        this.__draw = this.__drawKnife;
+        break;
     }
     this.paintTool = paintTool;
 };
@@ -582,6 +601,9 @@ Device.prototype.setBrushSize = function (paintTool, size) {
     case PaintTool.ERASER:
         this.eraserWidth = scaled_size;
         break;
+    case PaintTool.KNIFE:
+        this.knifeWidth = scaled_size;
+        break;
     }
 };
 
@@ -606,7 +628,8 @@ Device.prototype.drawLine = function (cx, cy, brushSize, opacity) {
 
     //--
     var __deltaXY = __deltaX | __deltaY;
-    var spacing = (this.dabSpacing && this.paintTool != PaintTool.BRUSH) ? dabSpacing(Math.min(brushSize, pBrushSize)) : 1;
+    var spaced = this.paintTool != PaintTool.BRUSH && this.paintTool != PaintTool.KNIFE;     // the brush and knife carry paint pixel by pixel
+    var spacing = (this.dabSpacing && spaced) ? dabSpacing(Math.min(brushSize, pBrushSize)) : 1;
     if (spacing > 1) {
         this.__drawSpaced(px, py, cx, cy, pBrushSize, pOpacity, brushSize, opacity, spacing);
     } else if (__deltaXY == 0x10000 || __deltaXY == 0) {
@@ -772,6 +795,9 @@ Device.prototype.calcBrushSize = function (f) {
     case PaintTool.ERASER:
         brushSize = this.eraserWidth;
         break;
+    case PaintTool.KNIFE:
+        brushSize = this.knifeWidth;
+        break;
     }
     if (this.pressureSize) {
         brushSize = Math.round(brushSize + (Math.min(2 * brushSize, this.maxBrushSize) - brushSize) * f);
@@ -801,6 +827,7 @@ Device.prototype.__cleanBrush = function (brushSize) {
         cbrushBuffer[i + 2] = b;
     }
     this.last_brushSize = brushSize;
+    this.cbrushSize = brushSize;
     app.cleanBrushTool.isDirty(false);
     this.resetBrushColor = false;
 };
@@ -822,8 +849,19 @@ Device.prototype.__onBrushStrokeStart = function (cbrushBuffer, brushWidth, stri
 };
 
 Device.prototype.__drawBrush = function (cx, cy, brushSize, opacity) {
+    this.__dab(cx, cy, brushSize, opacity, false);
+};
+
+Device.prototype.__drawKnife = function (cx, cy, brushSize, opacity) {
+    this.__dab(cx, cy, brushSize, opacity, true);
+};
+
+// One dab of the brush or of the palette knife. Both carry colour in the footprint, take up the paint
+// under newly covered pixels and lay down what they carry. The brush starts loaded with its colour and
+// lays it opaque; the knife starts empty, also carries an amount of paint (its alpha), and lays down
+// only that: it moves paint without adding any.
+Device.prototype.__dab = function (cx, cy, brushSize, opacity, knife) {
     //--
-    //console.log('cx='+cx.toString(16)+',cy='+cy.toString(16));
     var colorBuffer   = this.colorBuffer;
     var stencilBuffer = this.stencilBuffer;
     var stagingBuffer = this.stagingBuffer;
@@ -831,12 +869,26 @@ Device.prototype.__drawBrush = function (cx, cy, brushSize, opacity) {
     var aaBuffer      = this.aaBuffer;
     var loading       = this.loading;
     var mix           = this.__mix;
+    var pk            = this.knifePickup;
+    var S             = knife ? 4 : 3;   // values per footprint cell
 
     //--
-    var cbrushBuffer  = this.cbrushBuffer;
-    var cbrushBufferP = this.cbrushBufferP;
-    this.cbrushBufferP= cbrushBuffer;
-    this.cbrushBuffer = cbrushBufferP;
+    var cbrushBuffer, cbrushBufferP, psw;
+    if (knife) {
+        cbrushBuffer  = this.knifeBuffer;
+        cbrushBufferP = this.knifeBufferP;
+        this.knifeBufferP = cbrushBuffer;
+        this.knifeBuffer  = cbrushBufferP;
+        psw = this.knifeSize + 1;
+        this.knifeSize = brushSize;
+    } else {
+        cbrushBuffer  = this.cbrushBuffer;
+        cbrushBufferP = this.cbrushBufferP;
+        this.cbrushBufferP= cbrushBuffer;
+        this.cbrushBuffer = cbrushBufferP;
+        psw = this.cbrushSize + 1;
+        this.cbrushSize = brushSize;
+    }
 
     //--
     var canvasWidth = this.canvasWidth;
@@ -867,24 +919,30 @@ Device.prototype.__drawBrush = function (cx, cy, brushSize, opacity) {
     var pbrushBuffer = this.brushBuffers[pbrushWidth-2];
 
     //--
-    if (brushWidth != pbrushWidth) {
-        if (brushWidth > pbrushWidth) {
-            resizeNearest3(cbrushBuffer, brushWidth, cbrushBufferP, pbrushWidth, maxBrushSize);
+    if (knife && this.isStrokeStart) {
+        cbrushBuffer.fill(0);                       // the knife starts empty
+    } else if (brushWidth != psw) {
+        if (brushWidth > psw) {
+            resizeNearestN(cbrushBuffer, brushWidth, cbrushBufferP, psw, maxBrushSize, S);
         } else {
-            resizeAbuffer3(cbrushBuffer, brushWidth, cbrushBufferP, pbrushWidth, maxBrushSize, brushBuffer, brushWidth+1);
+            resizeAbufferN(cbrushBuffer, brushWidth, cbrushBufferP, psw, maxBrushSize, brushBuffer, brushWidth+1, S);
         }
     } else if (brushWidth * 2 > maxBrushSize) {
         cbrushBuffer.set(cbrushBufferP);
     } else {
         // only the brushWidth² corner is read before it is written again
-        for (var r = 0, rowStart = 0; r < brushWidth; ++r, rowStart += maxBrushSize * 3) {
-            cbrushBuffer.set(cbrushBufferP.subarray(rowStart, rowStart + brushWidth * 3), rowStart);
+        for (var r = 0, rowStart = 0; r < brushWidth; ++r, rowStart += maxBrushSize * S) {
+            cbrushBuffer.set(cbrushBufferP.subarray(rowStart, rowStart + brushWidth * S), rowStart);
         }
     }
 
     //--
     if (this.isStrokeStart) {
-        this.__onBrushStrokeStart(cbrushBuffer, brushWidth, maxBrushSize);
+        if (knife) {
+            this.isStrokeStart = false;
+        } else {
+            this.__onBrushStrokeStart(cbrushBuffer, brushWidth, maxBrushSize);
+        }
         deltaX = -2147483647;  //-MAX_INT32
     }
 
@@ -951,12 +1009,15 @@ Device.prototype.__drawBrush = function (cx, cy, brushSize, opacity) {
             var oo = aaBuffer[dstIndex];
             var aa, bb;
 
-            var ci = srcIndex * 3;
+            var ci = srcIndex * S;
             if (x >= is && x < ie) {
-                var pi = (x + pRow) * 3;
+                var pi = (x + pRow) * S;
                 cbrushBuffer[ci] = cbrushBufferP[pi];
                 cbrushBuffer[ci + 1] = cbrushBufferP[pi + 1];
                 cbrushBuffer[ci + 2] = cbrushBufferP[pi + 2];
+                if (knife) {
+                    cbrushBuffer[ci + 3] = cbrushBufferP[pi + 3];
+                }
                 if (opacity <= oo) {
                     continue;
                 }
@@ -976,10 +1037,13 @@ Device.prototype.__drawBrush = function (cx, cy, brushSize, opacity) {
                 if ((px < pbrushWidth) && (py < pbrushWidth)) {
                     bb = coverageMask(pbrushBuffer, px, py, pbrushWidth);
                     if (bb != 0) {
-                        var pIndex = (px + py * maxBrushSize) * 3;
+                        var pIndex = (px + py * maxBrushSize) * S;
                         cbrushBuffer[ci] = cbrushBufferP[pIndex];
                         cbrushBuffer[ci + 1] = cbrushBufferP[pIndex + 1];
                         cbrushBuffer[ci + 2] = cbrushBufferP[pIndex + 2];
+                        if (knife) {
+                            cbrushBuffer[ci + 3] = cbrushBufferP[pIndex + 3];
+                        }
                         bb = coverageBlend(bb, (last_frac & 0xffff), (last_frac >>> 16));
                         if (aa <= bb) {
                             if (aa == 0 || opacity <= oo) {
@@ -1011,8 +1075,16 @@ Device.prototype.__drawBrush = function (cx, cy, brushSize, opacity) {
                     // Pick up the colour under the brush, weighted by its alpha (the canvas is
                     // premultiplied); a pixel already painted by this stroke is not picked up again
                     var dstColorA = dstColor >>> 24; // Unsigned shift!
-                    if (dstColorA != 0) {
-                        var under = (dstColorA == 255) ? (dstColor & 0xffffff) : unpremultiply(dstColor, dstColorA);
+                    var under = (dstColorA == 255) ? (dstColor & 0xffffff) : (dstColorA != 0) ? unpremultiply(dstColor, dstColorA) : 0;
+                    if (knife) {
+                        // the knife's amount is a running blend of the alphas it crosses; its colour
+                        // follows, weighted by amount
+                        var m = cbrushBuffer[ci + 3] * (1 - pk) + pk * dstColorA / 255;
+                        if (dstColorA != 0) {
+                            pickUp(cbrushBuffer, ci, under, pk * dstColorA / 255 / m, mix);
+                        }
+                        cbrushBuffer[ci + 3] = m;
+                    } else if (dstColorA != 0) {
                         pickUp(cbrushBuffer, ci, under, dstColorA * loading / 16711680, mix);
                     }
                 }
@@ -1036,11 +1108,28 @@ Device.prototype.__drawBrush = function (cx, cy, brushSize, opacity) {
             var _dstColorR = _dstColor & 0xff;
 
             // Apply brush opacity
-            var _invAlpha  = 0x8000 - oo;
-            var _outColorA = (        255 * oo + _dstColorA * _invAlpha + 0x4000) >> 15;
-            var _outColorB = (brushColorB * oo + _dstColorB * _invAlpha + 0x4000) >> 15;
-            var _outColorG = (brushColorG * oo + _dstColorG * _invAlpha + 0x4000) >> 15;
-            var _outColorR = (brushColorR * oo + _dstColorR * _invAlpha + 0x4000) >> 15;
+            var _outColorA, _outColorB, _outColorG, _outColorR;
+            if (knife) {
+                // the carried paint (amount m) laid over the stroke-start pixel by the opacity; the
+                // knife never lowers the alpha, so dragging an empty knife over paint leaves it be
+                var o = oo / 0x8000, keep = 1 - o, wK = cbrushBuffer[ci + 3] * o;
+                var dA = _dstColorA / 255, sum = wK + dA * keep;
+                if (sum > 0) {
+                    var outA = Math.max(dA, sum), k = outA / sum;
+                    _outColorA = (outA * 255 + 0.5) | 0;
+                    _outColorB = ((brushColorB * wK + _dstColorB * keep) * k + 0.5) | 0;
+                    _outColorG = ((brushColorG * wK + _dstColorG * keep) * k + 0.5) | 0;
+                    _outColorR = ((brushColorR * wK + _dstColorR * keep) * k + 0.5) | 0;
+                } else {
+                    _outColorA = _dstColorA; _outColorB = _dstColorB; _outColorG = _dstColorG; _outColorR = _dstColorR;
+                }
+            } else {
+                var _invAlpha  = 0x8000 - oo;
+                _outColorA = (        255 * oo + _dstColorA * _invAlpha + 0x4000) >> 15;
+                _outColorB = (brushColorB * oo + _dstColorB * _invAlpha + 0x4000) >> 15;
+                _outColorG = (brushColorG * oo + _dstColorG * _invAlpha + 0x4000) >> 15;
+                _outColorR = (brushColorR * oo + _dstColorR * _invAlpha + 0x4000) >> 15;
+            }
 
             // Get destination color
             var dstColor  = colorBuffer[dstIndex];
@@ -1358,6 +1447,10 @@ Device.prototype.beginStroke = function (pageX, pageY, pressure, pointerType) {
     var pickup = this.pickup;
     pickup.cbrushBuffer.set(this.cbrushBuffer);
     pickup.cbrushBufferP.set(this.cbrushBufferP);
+    pickup.knifeBuffer.set(this.knifeBuffer);
+    pickup.knifeBufferP.set(this.knifeBufferP);
+    pickup.cbrushSize = this.cbrushSize;
+    pickup.knifeSize = this.knifeSize;
     pickup.last_x = this.last_x;
     pickup.last_y = this.last_y;
     pickup.last_frac = this.last_frac;
@@ -1599,6 +1692,10 @@ Device.prototype.cancelStroke = function () {
     var pickup = this.pickup;
     this.cbrushBuffer.set(pickup.cbrushBuffer);
     this.cbrushBufferP.set(pickup.cbrushBufferP);
+    this.knifeBuffer.set(pickup.knifeBuffer);
+    this.knifeBufferP.set(pickup.knifeBufferP);
+    this.cbrushSize = pickup.cbrushSize;
+    this.knifeSize = pickup.knifeSize;
     this.last_x = pickup.last_x;
     this.last_y = pickup.last_y;
     this.last_frac = pickup.last_frac;

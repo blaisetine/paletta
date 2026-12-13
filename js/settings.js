@@ -10,6 +10,7 @@ var Globals = {
     DEFAULT_BRUSH_SIZE:     24,
     DEFAULT_PENCIL_SIZE:    4,
     DEFAULT_ERASER_SIZE:    32,
+    DEFAULT_KNIFE_SIZE:     32,
     DEFAULT_BRUSH_LOAD:     1638, // in fixed-point 16.16 format: Blending 2.5%
     DEFAULT_BRUSH_COLOR:    0x000000, // black
     EYEDROPPER_TIMEOUT:     1000,  // 1 sec

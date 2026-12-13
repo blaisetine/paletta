@@ -70,6 +70,11 @@
     background-image: url('../img/eraser-button.png');
 }
 
+#toolbar-paletteKnifeTool {
+    position: absolute;
+    background-image: url('../img/palette-knife-button.png');
+}
+
 #toolbar-eyeDropperTool {
     position: absolute;
     background-image: url('../img/eyeDropper-button.png');

@@ -12,7 +12,7 @@ import { ImageTool } from './imageTool.js';
 import { Info } from './info.js';
 import { PanelManager } from './panels.js';
 import { LayerPanel } from './layers.js';
-import { BrushTool, CleanBrushTool, EraserTool, EyeDropperTool, OpacityTool, PencilTool } from './paintTools.js';
+import { BrushTool, CleanBrushTool, EraserTool, EyeDropperTool, OpacityTool, PaletteKnifeTool, PencilTool } from './paintTools.js';
 import { Playback } from './playback.js';
 import { Reference } from './reference.js';
 import { Settings } from './settings.js';
@@ -48,6 +48,7 @@ var Application = function () {
     this.brushTool    = new BrushTool();
     this.pencilTool   = new PencilTool();
     this.eraserTool   = new EraserTool();
+    this.paletteKnifeTool = new PaletteKnifeTool();
     this.eyeDropperTool = new EyeDropperTool();
     this.opacityTool  = new OpacityTool();
     this.cleanBrushTool = new CleanBrushTool();

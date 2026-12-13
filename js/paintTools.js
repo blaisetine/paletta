@@ -10,7 +10,8 @@ var PaintTool = {
     ERASER:     2,
     EYEDROPPER: 3,
     HANDTOOL:   4,
-    MAXVALUE:   5,
+    KNIFE:      5,
+    MAXVALUE:   6,
 };
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -126,6 +127,20 @@ EraserTool.prototype.init = function () {
 
 ///////////////////////////////////////////////////////////////////////////////
 
+// The palette knife: smears the paint on the canvas without adding any (Device.__dab).
+var PaletteKnifeTool = function () {
+    //--
+    PaintToolBase.call(this, PaintTool.KNIFE);
+    //--
+    this.bubbleCtrl = new BubbleCtrl(1/4, 1, Globals.MAX_BRUSH_SIZE);
+};
+
+PaletteKnifeTool.prototype = new PaintToolBase();
+PaletteKnifeTool.prototype.constructor = PaletteKnifeTool;
+PaletteKnifeTool.prototype.init = EraserTool.prototype.init;
+
+///////////////////////////////////////////////////////////////////////////////
+
 var EyeDropperTool = function () {
     //--
     PaintToolBase.call(this, PaintTool.EYEDROPPER);
@@ -209,4 +224,4 @@ CleanBrushTool.prototype.isDirty = function (isDirty) {
     app.toolbar.disable(this.widget, !isDirty);
 };
 
-export { PaintTool, PaintToolBase, BrushTool, PencilTool, EraserTool, EyeDropperTool, OpacityTool, CleanBrushTool };
+export { PaintTool, PaintToolBase, BrushTool, PencilTool, EraserTool, PaletteKnifeTool, EyeDropperTool, OpacityTool, CleanBrushTool };

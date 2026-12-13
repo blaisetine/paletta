@@ -1,6 +1,6 @@
 // Stroke cost in the real app, in Chromium: rasterization (the dab loop) against the frame flush
 // (compositing and putImageData), per tool and brush size.
-//   node bench/stroke.mjs [WxH] [dpr] [--throttle N] [--ground layers|flat|noise] [--mixing paint|light] [--tools brush,pencil,eraser]
+//   node bench/stroke.mjs [WxH] [dpr] [--throttle N] [--ground layers|flat|noise] [--mixing paint|light] [--tools brush,pencil,eraser,knife]
 // --throttle slows the CPU N times (Chrome DevTools emulation), a rough stand-in for a tablet.
 // --ground: 'layers' paints over three translucent layers; 'flat' and 'noise' over an opaque
 // ground of one colour or of random colours (every brush pickup is then a new colour pair).
@@ -74,7 +74,7 @@ try {
             return { mean: frames.reduce((a, b) => a + b, 0) / frames.length, p95: sorted[Math.floor(frames.length * 0.95)],
                      max: sorted[sorted.length - 1], first: frames[0], flush: flushMs / frames.length };
         }
-        for (const [tool, name] of [[0, 'brush'], [1, 'pencil'], [2, 'eraser']]) {
+        for (const [tool, name] of [[0, 'brush'], [1, 'pencil'], [2, 'eraser'], [5, 'knife']]) {
             if (!tools.includes(name)) continue;
             for (const size of [4, 12, 32, 64]) {
                 stroke(tool, size);                          // warm-up

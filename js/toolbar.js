@@ -37,6 +37,7 @@ Toolbar.prototype.init = function () {
     this.paintTools[PaintTool.BRUSH] = this.addWidget('brushTool', app.brushTool);
     this.paintTools[PaintTool.PENCIL] = this.addWidget('pencilTool', app.pencilTool);
     this.paintTools[PaintTool.ERASER] = this.addWidget('eraserTool', app.eraserTool);
+    this.paintTools[PaintTool.KNIFE] = this.addWidget('paletteKnifeTool', app.paletteKnifeTool);
     this.paintTools[PaintTool.EYEDROPPER] = this.addWidget('eyeDropperTool', app.eyeDropperTool);
     this.paintTools[PaintTool.HANDTOOL] = this.addWidget('handTool', app.handTool);
 
@@ -106,6 +107,9 @@ Toolbar.prototype.onWidgetTouch = function (event, index) {
     case 'toolbar-eraserTool':
         this.paintTools[PaintTool.ERASER].object.onTouch(event);
         return true;
+    case 'toolbar-paletteKnifeTool':
+        this.paintTools[PaintTool.KNIFE].object.onTouch(event);
+        return true;
     case 'toolbar-opacityTool':
         this.opacityTool.object.onTouch(event);
         return true;
@@ -136,6 +140,9 @@ Toolbar.prototype.onWidgetClick = function (event, index) {
         break;
     case 'toolbar-eraserTool':
         this.paintTools[PaintTool.ERASER].object.onClick(event);
+        break;
+    case 'toolbar-paletteKnifeTool':
+        this.paintTools[PaintTool.KNIFE].object.onClick(event);
         break;
     case 'toolbar-opacityTool':
         this.opacityTool.object.onClick(event);
