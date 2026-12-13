@@ -8,6 +8,7 @@ import { PaintTool } from './paintTools.js';
 import { Globals } from './settings.js';
 import { encodeProject, decodeProject } from './projectFile.js';
 import { mixPaintF, mixLightF } from './pigment.js';
+import { discMask } from './brushMask.js';
 
 //--
 var TouchEvent = utils.TouchEvent;
@@ -360,33 +361,11 @@ Device.prototype.initPaintTools = function () {
     this.setBrushOpacity(Globals.DEFAULT_KNIFE_OPACITY, PaintTool.KNIFE);    // a soft blend; pen pressure pulls harder
 };
 
+// The brush disc's coverage, (paintSize + 2)² bytes: computed, not drawn, so that every browser
+// gets the same bytes.
 Device.prototype.createBrushBuffer = function (paintSize) {
     //--
-    var width  = paintSize + 2;
-    var height = paintSize + 2;
-
-    //--
-    var canvas = document.createElement('canvas');
-    canvas.width  = width;
-    canvas.height = height;
-    var ctx = canvas.getContext('2d');
-
-    //--
-    ctx.beginPath();
-    var radius = paintSize / 2;
-    ctx.arc(radius + 1, radius + 1, radius, 0, 2 * Math.PI);
-    ctx.closePath();
-    ctx.fill();
-
-    //--
-    var imgData = ctx.getImageData(0, 0, width, height);
-    var pixels  = imgData.data;
-    var paintBuffer = new Uint8Array(width * height);
-    for (var i = 0, n = paintBuffer.length; i < n; ++i) {
-        paintBuffer[i] = pixels[i*4+3];
-    }
-
-    return paintBuffer;
+    return discMask(paintSize);
 };
 
 Device.prototype.newProject = function (canvasWidth, canvasHeight, bgColor) {
