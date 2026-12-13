@@ -65,7 +65,7 @@ test.describe('settings', () => {
     expect(await page.evaluate(() => ({ brush: app.device.getBrushSize(0), opacity: app.device.getBrushOpacity(),
       color: app.device.getBrushColor() & 0xffffff, swatches: app.colorPicker.getSwatches().filter(Boolean).length,
       curve: app.device.penCurve, penSize: app.device.pressureSize, mixing: app.device.mixing })))
-      .toEqual({ brush: 24, opacity: 100, color: 0, swatches: 0, curve: 0.5, penSize: true, mixing: 'paint' });
+      .toEqual({ brush: 24, opacity: 100, color: 0, swatches: 0, curve: 1, penSize: true, mixing: 'paint' });   // the medium curve is the default
   });
 
   test('a resize refits the automatic view and keeps a zoomed one reachable; the new-painting size follows', async ({ page }) => {
@@ -113,13 +113,14 @@ test.describe('settings', () => {
     await page.evaluate(() => { app.gallery.open(); app.gallery.__newProject(); });
     await page.locator('#toolbar-settings').click();
     await expect(page.locator('#settings')).toBeVisible();
-    await expect(page.locator('input[name="settings-pen-curve"][value="soft"]')).toBeChecked();   // the default
-    await page.locator('#settings label', { hasText: 'Medium' }).click();
+    await expect(page.locator('input[name="settings-pen-curve"][value="medium"]')).toBeChecked();   // the default
+    await page.locator('#settings label', { hasText: 'Firm' }).click();
     await page.locator('#settings label', { hasText: 'Changes the opacity' }).click();
     await page.locator('#settings-close').click();
     await expect(page.locator('#settings')).toBeHidden();
 
-    // pen strokes at pressure 0.25 and 1: a quarter and the full size, both at full opacity
+    // the stated size is the least: on the firm curve, pressure 0.25 adds 1/16 of the size and full pressure
+    // doubles it; both at full opacity
     const widths = await page.evaluate(() => {
       const d = app.device, canvas = d.canvas, r = canvas.getBoundingClientRect(), s = d.cvTransform.s;
       d.setPaintTool(1); d.setBrushSize(1, 24); d.setBrushColor(0x000000); d.setBrushOpacity(100);
@@ -136,8 +137,8 @@ test.describe('settings', () => {
       const column = (y0, y1) => { let n = 0, full = 0; for (let y = y0; y < y1; y++) { const a = px[400 + y * W] >>> 24; if (a) n++; if (a === 255) full++; } return { n, full }; };
       return [column(270, 330), column(390, 450)];
     });
-    expect(Math.abs(widths[0].n - 6)).toBeLessThanOrEqual(2);
-    expect(Math.abs(widths[1].n - 24)).toBeLessThanOrEqual(2);
+    expect(Math.abs(widths[0].n - 26)).toBeLessThanOrEqual(2);
+    expect(Math.abs(widths[1].n - 48)).toBeLessThanOrEqual(2);
     expect(widths[0].full).toBeGreaterThanOrEqual(3);       // full opacity at the centre of the thin stroke
 
     await page.waitForTimeout(800);                          // writes are debounced
@@ -145,7 +146,7 @@ test.describe('settings', () => {
     expect(await page.evaluate(() => ({ values: app.settings.values, curve: app.device.penCurve,
       size: app.device.pressureSize, opacity: app.device.pressureOpacity,
       checked: document.querySelector('input[name="settings-pen-curve"]:checked').value })))
-      .toEqual({ values: { 'brush.mixing': 'paint', 'pen.curve': 'medium', 'pen.size': true, 'pen.opacity': false }, curve: 1, size: true, opacity: false, checked: 'medium' });
+      .toEqual({ values: { 'brush.mixing': 'paint', 'pen.curve': 'firm', 'pen.size': true, 'pen.opacity': false }, curve: 2, size: true, opacity: false, checked: 'firm' });
   });
 
   test('brush mixing: yellow over blue is green in Paint, a grey in Light; the choice is remembered', async ({ page }) => {

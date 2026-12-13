@@ -1,21 +1,34 @@
 // Minimal browser globals for the modules under test (node environment).
 // A 2D context stub: enough for brush creation (disc coverage), image data and present().
+// Disc coverage is a pure function of the disc and the read rectangle; every test device draws the
+// brush discs for all sizes, so they are computed once per run.
+const discCoverage = new Map();
+
 export function fake2DContext() {
   let disc = null;
   return {
     globalCompositeOperation: '', beginPath() {}, closePath() {}, fill() {}, drawImage() {},
     arc(cx, cy, r) { disc = { cx, cy, r }; },
     getImageData(x0, y0, w, h) {
-      const data = new Uint8ClampedArray(w * h * 4), S = 4;
-      if (disc) for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
-        let n = 0;
-        for (let sy = 0; sy < S; sy++) for (let sx = 0; sx < S; sx++) {
-          const px = x + (sx + 0.5) / S - disc.cx, py = y + (sy + 0.5) / S - disc.cy;
-          if (px * px + py * py <= disc.r * disc.r) n++;
+      if (!disc) return { data: new Uint8ClampedArray(w * h * 4) };
+      const key = `${disc.cx},${disc.cy},${disc.r},${x0},${y0},${w},${h}`;
+      let cached = discCoverage.get(key);
+      if (!cached) {
+        // 16×16 samples per pixel: with 4×4 a near-straight rim of a large disc crosses a whole sample row
+        // (a quarter of the coverage) on a sub-pixel shift, which the spacing bounds would misread
+        const S = 16;
+        cached = new Uint8ClampedArray(w * h * 4);
+        for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+          let n = 0;
+          for (let sy = 0; sy < S; sy++) for (let sx = 0; sx < S; sx++) {
+            const px = x + (sx + 0.5) / S - disc.cx, py = y + (sy + 0.5) / S - disc.cy;
+            if (px * px + py * py <= disc.r * disc.r) n++;
+          }
+          cached[(x + y * w) * 4 + 3] = Math.round((255 * n) / (S * S));
         }
-        data[(x + y * w) * 4 + 3] = Math.round((255 * n) / (S * S));
+        discCoverage.set(key, cached);
       }
-      return { data };
+      return { data: new Uint8ClampedArray(cached) };
     },
     createImageData(w, h) { return { data: new Uint8ClampedArray(w * h * 4) }; },
     putImageData() { this.puts = (this.puts || 0) + 1; },

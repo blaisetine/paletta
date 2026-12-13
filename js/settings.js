@@ -18,14 +18,14 @@ var Globals = {
     MAX_LAYERS:             64,   // a 2048² painting at the cap holds 1 GiB of layers
 };
 
-// Pen pressure curves: pressure p gives p^gamma of the stated size and opacity.
+// Pen pressure curves: pressure p adds p^gamma of the range above the stated size and opacity.
 var PEN_CURVES = { soft: 0.5, medium: 1, firm: 2 };
 
 // The settings panel. Each option applies to the app at once and is remembered (app.preferences).
 var Settings = function () {
     //--
     this.panel = null;
-    this.values = { 'brush.mixing': 'paint', 'pen.curve': 'soft', 'pen.size': true, 'pen.opacity': true };
+    this.values = { 'brush.mixing': 'paint', 'pen.curve': 'medium', 'pen.size': true, 'pen.opacity': true };
 };
 
 Settings.prototype.init = function () {

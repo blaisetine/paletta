@@ -18,6 +18,34 @@ describe('brush stroke start', () => {
   });
 });
 
+describe('repeated taps', () => {
+  const W = 96, H = 64;
+  const tap = (device, pressure, pointer) => stroke(device, PaintTool.BRUSH, 24, [[48, 32], [48.5, 32]], () => pressure, pointer);
+  const centre = (layer) => layer.colorBuffer[48 + 32 * W];
+
+  it('pen taps at 100% opacity lay the same solid colour each time, at light or firm pressure', () => {
+    for (const pressure of [0.2, 0.5, 1]) {
+      const { device, layer } = makeDevice(1, W, H);
+      device.setBrushColor(0x3366cc); device.cleanBrush(); device.opacity = 100;
+      tap(device, pressure, 'pen');
+      const first = centre(layer);
+      tap(device, pressure, 'pen');
+      expect([first >>> 24, centre(layer)]).toEqual([255, first]);
+    }
+  });
+
+  it('the first touch of a stroke over other paint takes up no more than the rest of the stroke', () => {
+    const { device, layer } = makeDevice(1, W, H);
+    layer.colorBuffer.fill(0xffffffff);                                   // opaque white paint
+    device.setBrushColor(0x3366cc); device.cleanBrush(); device.opacity = 100;
+    tap(device, 1, 'mouse');
+    const v = centre(layer), rgb = [v & 0xff, (v >> 8) & 0xff, (v >> 16) & 0xff];
+    // at the stroke's 2.5% pickup the brush colour (51, 102, 204) moves a few codes toward white;
+    // the old 50% first-dab pickup laid (138, 191, 241)
+    expect(rgb.every((c, i) => Math.abs(c - [51, 102, 204][i]) <= 12)).toBe(true);
+  });
+});
+
 describe('tile-diff undo (1.3)', () => {
   const W = 200, H = 150;
   const tools = [PaintTool.PENCIL, PaintTool.BRUSH, PaintTool.ERASER];

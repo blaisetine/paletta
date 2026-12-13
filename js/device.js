@@ -154,9 +154,9 @@ var Device = function () {
     this.pressureSize = true;
     this.mixing = 'paint';      // how the brush picks up colour: 'paint' (pigment) or 'light'
     this.__mix = mixPaint;
-    this.penCurve = 0.5;        // pen pressure p gives p^penCurve of the stated size and opacity
+    this.penCurve = 1;          // pen pressure p adds p^penCurve of the headroom above the stated size and opacity
     this.strokePen = false;     // the current stroke comes from a pen
-    this.penPressure = 1;       // the pen's last non-zero pressure
+    this.penPressure = 0;       // the pen's last non-zero pressure
     this.dabSpacing = true;     // space pencil and eraser dabs (tests turn it off to compare with 1 px steps)
     this.dabCarry = 0;          // px travelled since the last spaced dab
     this.dabDirection = null;   // unit direction of the last spaced segment
@@ -661,12 +661,12 @@ Device.prototype.drawPoint = function (x, y, brushSize, opacity) {
     this.__dirtyFrame(x0, y0, x1, y1);
 };
 
-// The pressure curve's output for a sample: a pen follows its pressure (a sample at 0, such as at
-// lift-off, keeps the previous one); mouse and touch draw at the stated size and opacity.
+// The pressure curve's output for a sample, in [0, 1]: a pen follows its pressure (a sample at 0, such
+// as at lift-off, keeps the previous one); mouse and touch give 0, the stated size and opacity.
 Device.prototype.__pressure = function (force) {
     //--
     if (!this.strokePen) {
-        return 1;
+        return 0;
     }
     if (force > 0) {
         this.penPressure = Math.min(force, 1);
@@ -674,17 +674,19 @@ Device.prototype.__pressure = function (force) {
     return Math.pow(this.penPressure, this.penCurve);
 };
 
-// Opacity in Q15 for a curve output f in [0, 1].
+// Opacity in Q15 for a curve output f in [0, 1]. The stated opacity is the least: pressure adds
+// toward 100%, so at 100% every stroke is solid however light the touch.
 Device.prototype.calcOpacity = function (f) {
     //--
-    var opacity = Math.round((this.opacity << 15) / 100);
+    var opacity = this.opacity;
     if (this.pressureOpacity) {
-        opacity = Math.round(opacity * f);
+        opacity += (100 - opacity) * f;
     }
-    return opacity;
+    return Math.round(opacity * 0x8000 / 100);
 };
 
-// Dab size in canvas px for a curve output f in [0, 1].
+// Dab size in canvas px for a curve output f in [0, 1]. The stated size is the least: pressure grows
+// it up to twice that, within the brush buffers.
 Device.prototype.calcBrushSize = function (f) {
     //--
     var brushSize;
@@ -700,7 +702,7 @@ Device.prototype.calcBrushSize = function (f) {
         break;
     }
     if (this.pressureSize) {
-        brushSize = Math.round(brushSize * f);
+        brushSize = Math.round(brushSize + (Math.min(2 * brushSize, this.maxBrushSize) - brushSize) * f);
     }
     brushSize = Math.max(1, Math.min(brushSize, this.maxBrushSize));
     if (this.paintTool == PaintTool.BRUSH && this.resetBrushColor) {
@@ -818,7 +820,6 @@ Device.prototype.__drawBrush = function (cx, cy, brushSize, opacity) {
     if (this.isStrokeStart) {
         this.__onBrushStrokeStart(cbrushBuffer, brushWidth, maxBrushSize);
         deltaX = -2147483647;  //-MAX_INT32
-        loading = 0x8000;
     }
 
     // clamp x coordinate
@@ -1284,7 +1285,7 @@ Device.prototype.beginStroke = function (pageX, pageY, pressure, pointerType) {
 
     //--
     this.strokePen = (pointerType == 'pen');
-    this.penPressure = (pressure > 0) ? Math.min(pressure, 1) : 0.5;   // some pens report 0 at touch-down
+    this.penPressure = (pressure > 0) ? Math.min(pressure, 1) : 0;     // some pens report 0 at touch-down: the stated values
     var f = this.__pressure(pressure);
     this.prevBrushSize = this.calcBrushSize(f);
     this.prevOpacity = this.calcOpacity(f);
