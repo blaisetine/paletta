@@ -150,7 +150,7 @@ const pixelBytes = (pixels) => /** @type {Bytes} */ (new Uint8Array(pixels.buffe
 
 /**
  * @param {{name: string, width: number, height: number, bgColor: number, created?: number,
- *          layers: {opacity: number, blendMode: number, visible: boolean, locked: boolean, colorBuffer: Uint32Array}[]}} project
+ *          layers: {opacity: number, blendMode: number, visible: boolean, locked: boolean, colorBuffer: Uint32Array, id?: number}[]}} project
  * @param {Blob | null} thumb PNG
  * @param {{compress?: boolean, filter?: boolean}} [options]
  * @returns {Promise<Blob>}
@@ -170,7 +170,7 @@ async function encodeProject(project, thumb, options = {}) {
 
     const meta = { name: project.name, width: project.width, height: project.height, bgColor: project.bgColor >>> 0,
                    created: project.created || now, modified: now, app: 'paletta',
-                   layerIDs: project.layers.map(l => l.ID >>> 0) };
+                   layerIDs: project.layers.map(l => (l.id || 0) >>> 0) };
     parts.push(...chunk('META', [new TextEncoder().encode(JSON.stringify(meta))]));
     if (thumb) {
         parts.push(...chunk('THMB', [new Uint8Array(await thumb.arrayBuffer())]));
@@ -269,7 +269,7 @@ async function parseLayer(payload, meta) {
     }
     if (filter === FILTER_DELTA) deltaDecode(bytes);
     return { opacity: h.getUint32(0, true), blendMode: h.getUint16(4, true), visible: !!(flags & 1), locked: !!(flags & 2),
-             pixels: new Uint32Array(bytes.buffer, bytes.byteOffset, rawLength >> 2) };
+             pixels: new Uint32Array(bytes.buffer, bytes.byteOffset, rawLength >> 2), id: 0 };
 }
 
 /**
@@ -370,7 +370,7 @@ function decodeV0(bytes) {
     if (h[8] - h[7] !== numLayers * (16 + 4 * pixelsPerLayer)) throw new ProjectFileError('The painting file is corrupt.');
     const date = v0Date(h);
     const meta = { name: new TextDecoder().decode(bytes.subarray(40, h[6])), width, height, bgColor: h[3] >>> 0,
-                   created: date, modified: date };
+                   created: date, modified: date, layerIDs: null };
     const layers = [];
     for (let l = 0, at = h[7]; l < numLayers; ++l) {
         const rec = new DataView(bytes.buffer, bytes.byteOffset + at, 16);
