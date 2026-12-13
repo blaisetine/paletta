@@ -577,7 +577,7 @@ Device.prototype.loadStorageData = async function (data) {
     this.projectCreated = meta.created;
     for (var i = 0; i < project.layers.length; ++i) {
         var layer = project.layers[i];
-        this.layerPanel.newLayer(layer.opacity, layer.blendMode, layer.visible, layer.locked, layer.pixels, false);
+        this.layerPanel.newLayer(layer.opacity, layer.blendMode, layer.visible, layer.locked, layer.pixels, false, layer.id);
     }
     this.present(0, 0, meta.width, meta.height);
     this.isCanvasDirty = false;
