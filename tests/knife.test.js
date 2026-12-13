@@ -93,6 +93,36 @@ describe('palette knife', () => {
     expect(device.cbrushSize).toBe(brush[2]);
   });
 
+  it('blends softly at its default strength (60%): the paint moves, but less than at 100%', () => {
+    const run = (strength) => {
+      const { device, layer } = makeDevice(1, W, H);
+      device.setMixing('paint');
+      device.setPaintTool(PaintTool.KNIFE);
+      if (strength) device.opacity = strength;
+      fill(layer, (x) => (x < 100 ? rgb(220, 20, 30) : rgb(255, 255, 255)));
+      knife(device, line(60, 380, 30));
+      return at(layer, 105)[1];
+    };
+    const { device } = makeDevice(1, W, H);
+    expect(device.getBrushOpacity(PaintTool.KNIFE)).toBe(60);
+    const soft = run(), full = run(100);
+    // measured: G 161 at 60%, 85 at 100% (255 untouched)
+    expect(soft - full, `60% ${soft}, 100% ${full}`).toBeGreaterThanOrEqual(40);
+    expect(soft).toBeLessThan(200);
+  });
+
+  it('has a soft edge: full strength over the inner half of its radius, fading to nothing at the rim', () => {
+    const { device, layer } = setup();                            // 100%, size 24: radius 12
+    fill(layer, (x) => (x < 100 ? rgb(220, 20, 30) : rgb(255, 255, 255)));
+    knife(device, line(60, 380, 30));
+    const g = (dy) => at(layer, 105, 30 + dy)[1];
+    // measured: G 85 at the centre and 6 px off it, 176 at 9 px, 254 at 11 px
+    expect(Math.abs(g(6) - g(0))).toBeLessThanOrEqual(5);
+    expect(g(9) - g(0)).toBeGreaterThanOrEqual(50);
+    expect(g(9)).toBeLessThan(230);
+    expect(g(11)).toBeGreaterThanOrEqual(250);
+  });
+
   it('lays down less with lower opacity', () => {
     const run = (opacity) => {
       const { device, layer } = setup();

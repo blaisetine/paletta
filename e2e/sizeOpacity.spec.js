@@ -209,21 +209,34 @@ test.describe('size and opacity', () => {
   test('each tool keeps its own opacity, and it survives a reload', async ({ page }) => {
     await page.evaluate(() => app.toolbar.selectPaintTool(2));
     await page.evaluate(() => __drag('opacityTool', [-50, -100, -175]));          // 0.4 % a px
-    expect(await page.evaluate(() => [0, 1, 2, 5].map((t) => app.device.getBrushOpacity(t)))).toEqual([100, 100, 30, 100]);
+    expect(await page.evaluate(() => [0, 1, 2, 5].map((t) => app.device.getBrushOpacity(t)))).toEqual([100, 100, 30, 60]);
     expect(await page.evaluate(() => app.device.opacity)).toBe(30);                 // what the eraser paints with
     await page.evaluate(() => app.toolbar.selectPaintTool(0));
     expect(await page.evaluate(() => app.device.opacity)).toBe(100);
     await page.waitForTimeout(700);                                                 // preferences are written after 500 ms
     await page.reload();
     await page.waitForFunction(() => window.app && window.app.started);
-    expect(await page.evaluate(() => [0, 1, 2, 5].map((t) => app.device.getBrushOpacity(t)))).toEqual([100, 100, 30, 100]);
+    expect(await page.evaluate(() => [0, 1, 2, 5].map((t) => app.device.getBrushOpacity(t)))).toEqual([100, 100, 30, 60]);
   });
 
-  test('an opacity saved by an older version (one number) becomes every tool\'s', async ({ page }) => {
+  test('an opacity saved by an older version (one number) becomes the brush, pencil and eraser\'s', async ({ page }) => {
     await page.evaluate(() => app.storage.setSetting('tool.opacity', 40));
     await page.reload();
     await page.waitForFunction(() => window.app && window.app.started);
-    expect(await page.evaluate(() => [0, 1, 2, 5].map((t) => app.device.getBrushOpacity(t)))).toEqual([40, 40, 40, 40]);
+    expect(await page.evaluate(() => [0, 1, 2, 5].map((t) => app.device.getBrushOpacity(t)))).toEqual([40, 40, 40, 60]);
+  });
+
+  test('a knife strength saved for the old hard knife gives way to the soft knife\'s default, once', async ({ page }) => {
+    await page.evaluate(() => app.storage.setSetting('tool.opacity', [80, 70, 50, null, null, 100]));
+    await page.reload();
+    await page.waitForFunction(() => window.app && window.app.started);
+    expect(await page.evaluate(() => [0, 1, 2, 5].map((t) => app.device.getBrushOpacity(t)))).toEqual([80, 70, 50, 60]);
+    // from now on the knife's own choice is kept
+    await page.evaluate(() => app.device.setBrushOpacity(100, 5));
+    await page.waitForTimeout(700);                                                 // preferences are written after 500 ms
+    await page.reload();
+    await page.waitForFunction(() => window.app && window.app.started);
+    expect(await page.evaluate(() => app.device.getBrushOpacity(5))).toBe(100);
   });
 });
 

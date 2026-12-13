@@ -94,6 +94,10 @@ function resizeAbufferN(dst, dw, src, sw, stride, aBuffer, awidth, N) {
 // The palette knife's pickup per newly covered pixel (see __dab).
 var KNIFE_PICKUP = 0.05;
 
+// The palette knife's soft edge: full strength within this fraction of its radius (squared: 0.5 of the
+// radius), fading smoothly to nothing at the rim, so it blends in like a soft smudge brush.
+var KNIFE_CORE2 = 0.25;
+
 // Straight colour (24-bit) of a premultiplied pixel with alpha a > 0.
 function unpremultiply(color, a) {
     //--
@@ -350,9 +354,10 @@ Device.prototype.initPaintTools = function () {
     this.setBrushSize(PaintTool.PENCIL, Globals.DEFAULT_PENCIL_SIZE);
     this.setBrushSize(PaintTool.ERASER, Globals.DEFAULT_ERASER_SIZE);
     this.setBrushSize(PaintTool.KNIFE, Globals.DEFAULT_KNIFE_SIZE);
-    [PaintTool.BRUSH, PaintTool.PENCIL, PaintTool.ERASER, PaintTool.KNIFE].forEach(function (tool) {
+    [PaintTool.BRUSH, PaintTool.PENCIL, PaintTool.ERASER].forEach(function (tool) {
         this.setBrushOpacity(100, tool);
     }, this);
+    this.setBrushOpacity(Globals.DEFAULT_KNIFE_OPACITY, PaintTool.KNIFE);    // a soft blend; pen pressure pulls harder
 };
 
 Device.prototype.createBrushBuffer = function (paintSize) {
@@ -1106,6 +1111,9 @@ Device.prototype.__dab = function (cx, cy, brushSize, opacity, knife) {
     //--
     var spans  = this.brushSpans[brushSize];
     var pspans = this.brushSpans[pbrushWidth - 1];      // undefined before the first dab ever
+    // the knife's centre in footprint pixels, and 1 / its radius squared (its soft edge)
+    var cxF = brushWidth / 2 + xfrac / 65536, cyF = brushWidth / 2 + yfrac / 65536;
+    var invR2 = 4 / (brushSize * brushSize);
 
     //--
     for (var y = srcY; y < ymax; ++y) {
@@ -1133,6 +1141,15 @@ Device.prototype.__dab = function (cx, cy, brushSize, opacity, knife) {
             var stcIndex = x + stcRow;
             var oo = aaBuffer[dstIndex];
             var aa, bb;
+            var eff = opacity;
+            if (knife) {
+                // full strength over the inner half of the radius, then a smooth fade to the rim
+                var fdx = x + 0.5 - cxF, fdy = y + 0.5 - cyF, q = (fdx * fdx + fdy * fdy) * invR2;
+                if (q > KNIFE_CORE2) {
+                    var u = (q - KNIFE_CORE2) / (1 - KNIFE_CORE2);
+                    eff = (u < 1) ? Math.round(opacity * (1 - u * u * (3 - 2 * u))) : 0;
+                }
+            }
 
             var ci = srcIndex * S;
             if (x >= is && x < ie) {
@@ -1143,7 +1160,7 @@ Device.prototype.__dab = function (cx, cy, brushSize, opacity, knife) {
                 if (knife) {
                     cbrushBuffer[ci + 3] = cbrushBufferP[pi + 3];
                 }
-                if (opacity <= oo) {
+                if (eff <= oo) {
                     continue;
                 }
                 aa = AA_FULL;
@@ -1171,7 +1188,7 @@ Device.prototype.__dab = function (cx, cy, brushSize, opacity, knife) {
                         }
                         bb = coverageBlend(bb, (last_frac & 0xffff), (last_frac >>> 16));
                         if (aa <= bb) {
-                            if (aa == 0 || opacity <= oo) {
+                            if (aa == 0 || eff <= oo) {
                                 continue;
                             }
                             aa = (bb * 0x1010000 + 257) >>> 16;
@@ -1184,7 +1201,7 @@ Device.prototype.__dab = function (cx, cy, brushSize, opacity, knife) {
                 }
             }
 
-            oo = Math.max(oo, opacity);
+            oo = Math.max(oo, eff);
 
             if (bb == 0) {
                 // Stencil test
@@ -1195,7 +1212,7 @@ Device.prototype.__dab = function (cx, cy, brushSize, opacity, knife) {
                     stencilBuffer[stencilIndex] = stencilMask | stencilBit;
                     var dstColor = colorBuffer[dstIndex];
                     stagingBuffer[dstIndex] = dstColor; // stroke starting destination color
-                    oo = opacity;
+                    oo = eff;
 
                     // Pick up the colour under the brush, weighted by its alpha (the canvas is
                     // premultiplied); a pixel already painted by this stroke is not picked up again

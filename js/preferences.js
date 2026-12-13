@@ -26,6 +26,7 @@ const VALID = {
     'brush.color': (v) => isInt(v, 0, 0xffffff),
     'help.tab': (v) => typeof v === 'string' && /^[a-z]{1,16}$/.test(v),      // js/info.js checks it is a tab
     'help.seen': (v) => typeof v === 'boolean',
+    'knife.soft': (v) => v === true,                                          // tool.opacity's knife entry is the soft knife's
     'swatches': (v) => Array.isArray(v) && v.length <= 64 && v.every((c) => c === '' || (typeof c === 'string' && HEX.test(c))),
     'reference.image': (v) => typeof Blob !== 'undefined' && v instanceof Blob && v.size > 0,
     'reference.size': (v) => v && inRange(v.width, 1, 10000) && inRange(v.height, 1, 10000),

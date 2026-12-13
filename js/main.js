@@ -226,18 +226,21 @@ Application.prototype.restorePreferences = async function () {
             }
         });
     }
+    // a single number (older versions) is the opacity of the brush, pencil and eraser; a knife strength
+    // saved before the soft knife (knife.soft) was the old hard knife's, so the knife starts at its default
     var opacity = v['tool.opacity'];
     if (typeof opacity === 'number') {
-        [PaintTool.BRUSH, PaintTool.PENCIL, PaintTool.ERASER, PaintTool.KNIFE].forEach(function (tool) {
+        [PaintTool.BRUSH, PaintTool.PENCIL, PaintTool.ERASER].forEach(function (tool) {
             device.setBrushOpacity(opacity, tool);
         });
     } else if (opacity) {
         opacity.forEach(function (o, tool) {
-            if (o !== null) {
+            if (o !== null && (tool !== PaintTool.KNIFE || v['knife.soft'])) {
                 device.setBrushOpacity(o, tool);
             }
         });
     }
+    this.preferences.save('knife.soft', true);
     if (v['brush.color'] !== undefined) {
         this.colorPicker.setColor(v['brush.color']);      // the picker's display follows
     }
