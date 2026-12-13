@@ -3,29 +3,18 @@
 
 #layers {
 	position: absolute;
-	cursor: move;
 	background: #646464;
-	border-radius: 5px;	
+	border-radius: 5px;
 	width: 280px;
-	height: 440px;
+	height: 444px;
 	left: 20px;
 	top: 20px;
-}
-
-#layers-header {
-	position: absolute;
-	top: 0px;
-	left: 0px;
-	width: 280px;
-	height: 39px;
-	border-bottom: 1px solid #000000;
-	vertical-align: middle;
 }
 
 #layers-container {
 	position: absolute;
 	background: #b0b0b0;
-	top: 40px;
+	top: 44px;
 	left: 0px;
 	width: 280px;
 	height: 400px;
@@ -40,60 +29,15 @@
 	width: 280px;
 }
 
+#layers-add       { background-image: url('../img/layer-add.png'); }
+#layers-duplicate { background-image: url('../img/layer-duplicate.png'); }
+#layers-merge     { background-image: url('../img/layer-merge.png'); }
+#layers-delete    { background-image: url('../img/layer-delete.png'); }
+
 #layers-title {
+	padding: 0 2px;
+	font-size: 14px;
 	text-align: center;
-	line-height: 40px;
-}
-
-#layers-add {
-	position: absolute;	
-	cursor: auto;
-	background: url('../img/layer-add.png');
-	top: 8px; 
-	left: 16px;
-	width: 24px;
-	height: 24px;
-}
-
-#layers-duplicate{
-	position: absolute;
-	cursor: auto;
-	background: url('../img/layer-duplicate.png');
-	top: 8px; 
-	left: 52px;
-	width: 24px;
-	height: 24px;
-}
-
-#layers-merge{
-	position: absolute;
-	cursor: auto;
-	background: url('../img/layer-merge.png');
-	top: 8px; 
-	right: 52px;
-	width: 24px;
-	height: 24px;
-}
-
-#layers-delete{
-	position: absolute;
-	cursor: auto;
-	background: url('../img/layer-delete.png');
-	top: 8px; 
-	right: 16px;
-	width: 24px;
-	height: 24px;
-}
-
-#layers-close {
-	position: absolute;
-	cursor: auto;
-	cursor: default;
-	background: url('../img/close.png') no-repeat center center;		
-	right: 5px;
-	top: 5px;
-	width: 9px;
-	height: 7px;
 }
 
 .layer {

@@ -5,7 +5,7 @@
 	left: 1px;
 	top: 49px;
 	width: 48px;
-	z-index: 1;
+	z-index: 20;          /* above every panel (js/panels.js) */
 	overflow: hidden;
 }
 
@@ -23,6 +23,17 @@
 	left: 1px;
 	width:46px;
 	height:46px;
+}
+
+/* the selected paint tool */
+.widget.is-selected {
+    background-color: #83994c;
+}
+
+/* a tool whose panel is open */
+.widget.is-open {
+    outline: 3px solid #ffffff;
+    outline-offset: -3px;
 }
 
 .widget-moveup {

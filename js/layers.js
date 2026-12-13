@@ -9,9 +9,6 @@ import { Globals } from './settings.js';
 import { toast } from './toast.js';
 
 //--
-var TouchEvent = utils.TouchEvent;
-
-//--
 var LAYER_SIZE = 100;
 var LAYER_PREVIEW_SIZE = 96;
 
@@ -22,7 +19,6 @@ var LayerPanel = function () {
     this.layerPanel = null;
     this.container = null;
     this.blendOps = new BlendOps();
-    this.prevPos = {x:0, y:0};
     this.visible = false;
     this.pageSlider = new PageSlider();
 
@@ -106,10 +102,6 @@ LayerPanel.prototype.init = function () {
     this.__renderLayerPreview = utils.isLittleEndian() ? this.__renderLayerPreviewLE : this.__renderLayerPreviewBE;
 
     //--
-    var closeButton = document.getElementById('layers-close');
-    closeButton.addEventListener('click', function (event) { app.toolbar.close(that); }, false);
-
-    //--
     var addButton = document.getElementById('layers-add');
     addButton.addEventListener('click', function (event) { that.addLayer(true); }, false);
 
@@ -126,7 +118,7 @@ LayerPanel.prototype.init = function () {
     deleteButton.addEventListener('click', function (event) { that.deleteLayer(that.activeLayerIndex); }, false);
 
     //--
-    app.touch.attach(this.layerPanel, TouchEvent.START | TouchEvent.MOVE, function (event) {that.__onTouch(event);});
+    app.panels.register(this.layerPanel, this, {outside: 'compact', onMoved: function () { that.pageSlider.positionChanged(); }});
 };
 
 // The layer stack and the active layer live in the document; the panel renders them.
@@ -175,8 +167,7 @@ LayerPanel.prototype.__renderActive = function () {
 
 LayerPanel.prototype.open = function () {
     //--
-    app.moveToTopWindow(this.layerPanel);
-    this.layerPanel.style.display = 'block';
+    app.panels.open(this);
     this.visible = true;
 
     //--
@@ -188,8 +179,7 @@ LayerPanel.prototype.open = function () {
 
 LayerPanel.prototype.close = function () {
     //--
-    this.layerPanel.style.display = 'none';
-    app.moveToBottomWindow(this.layerPanel);
+    app.panels.close(this);
     this.visible = false;
 };
 
@@ -254,32 +244,6 @@ LayerPanel.prototype.onLayerTouch = function (event, index) {
     }
     //--
     return false;
-};
-
-LayerPanel.prototype.__onTouch = function (event) {
-    //--
-    switch (event.etype) {
-    case TouchEvent.START:
-        //--
-        app.moveToTopWindow(this.layerPanel);
-        var rect = this.layerPanel.getBoundingClientRect();
-        this.prevPos.x = rect.left - event.touches[0].pageX;
-        this.prevPos.y = rect.top - event.touches[0].pageY;
-        break;
-    case TouchEvent.MOVE:
-        //--
-        var left = this.prevPos.x + event.touches[0].pageX;
-        var top = this.prevPos.y + event.touches[0].pageY;
-        this.layerPanel.style.left = left + 'px';
-        this.layerPanel.style.top = top + 'px';
-        this.pageSlider.positionChanged();
-        break;
-    case TouchEvent.END:
-    case TouchEvent.CANCEL:
-        //--
-        break;
-    }
-    event.stopPropagation();
 };
 
 LayerPanel.prototype.onLayerMove = function (from, to) {

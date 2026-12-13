@@ -145,9 +145,7 @@ Toolbar.prototype.onWidgetClick = function (event, index) {
             this.__close(widget);
         } else {
             widget.opened = widget.object.open();
-            if (widget.opened) {
-                widget.button.style.backgroundColor = '#83994c';
-            }
+            widget.button.classList.toggle('is-open', widget.opened);
         }
         break;
     }
@@ -213,7 +211,7 @@ Toolbar.prototype.__close = function (widget) {
     //--
     widget.object.close();
     widget.opened = false;
-    widget.button.style.backgroundColor = '#daff7f';
+    widget.button.classList.remove('is-open');
 };
 
 Toolbar.prototype.disable = function (widget, disable) {
@@ -233,7 +231,7 @@ Toolbar.prototype.selectPaintTool = function (paintTool) {
     //--
     if (this.paintTool != -1) {
         //--
-        this.paintTools[this.paintTool].button.style.backgroundColor = '#daff7f';
+        this.paintTools[this.paintTool].button.classList.remove('is-selected');
 
         //--
         switch (this.paintTool) {
@@ -248,7 +246,7 @@ Toolbar.prototype.selectPaintTool = function (paintTool) {
         app.eyeDropper.close(); // need to this to handle auto-closing for the reference panel
     }
 
-    this.paintTools[paintTool].button.style.backgroundColor = '#83994c';
+    this.paintTools[paintTool].button.classList.add('is-selected');
 
     //--
     app.device.setPaintTool(paintTool);

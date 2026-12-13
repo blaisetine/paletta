@@ -3,7 +3,6 @@
 
 #reference {
     position: absolute;
-    cursor: move;
     background: #646464;
     border-radius: 5px;
     width: 240px;
@@ -13,20 +12,17 @@
 }
 
 #reference-file-browse-btn {
-    position: absolute;
+    flex: none;
+    height: 34px;
+    margin-left: 6px;
     cursor: default;
-    left: 5px;
-    top: 5px;
 }
 
-#reference-close {
+#reference-file {
     position: absolute;
-    cursor: default;
-    background: url('../img/close.png') no-repeat center center;
-    right: 5px;
-    top: 5px;
-    width: 9px;
-    height: 7px;
+    visibility: hidden;
+    width: 0;
+    height: 0;
 }
 
 #reference-resize {
@@ -44,7 +40,7 @@
     cursor: default;
     background: #ffffff;
     left: 1px;
-    top: 40px;
+    top: 44px;
     right: 1px;
     bottom: 1px;
     overflow: hidden;

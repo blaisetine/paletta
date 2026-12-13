@@ -32,7 +32,7 @@ Settings.prototype.init = function () {
     //--
     var that = this;
     this.panel = document.getElementById('settings');
-    document.getElementById('settings-close').addEventListener('click', function () { app.toolbar.close(that); }, false);
+    app.panels.register(this.panel, this, {outside: 'always'});
     this.panel.querySelectorAll('input[name="settings-mixing"]').forEach(function (input) {
         input.addEventListener('change', function () { if (input.checked) that.set('brush.mixing', input.value); }, false);
     });
@@ -81,15 +81,13 @@ Settings.prototype.__apply = function () {
 
 Settings.prototype.open = function () {
     //--
-    app.moveToTopWindow(this.panel);
-    this.panel.style.display = 'block';
+    app.panels.open(this);
     return true;
 };
 
 Settings.prototype.close = function () {
     //--
-    this.panel.style.display = 'none';
-    app.moveToBottomWindow(this.panel);
+    app.panels.close(this);
 };
 
 export { Globals, Settings, PEN_CURVES };

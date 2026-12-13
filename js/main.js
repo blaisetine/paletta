@@ -10,6 +10,7 @@ import { HandTool } from './handTool.js';
 import { History, HistoryNext, HistoryPrev } from './history.js';
 import { ImageTool } from './imageTool.js';
 import { Info } from './info.js';
+import { PanelManager } from './panels.js';
 import { LayerPanel } from './layers.js';
 import { BrushTool, CleanBrushTool, EraserTool, EyeDropperTool, OpacityTool, PencilTool } from './paintTools.js';
 import { Playback } from './playback.js';
@@ -22,15 +23,13 @@ import { Toolbar } from './toolbar.js';
 
 // The application object is a property of the global object: modules look it up as `app` at run time.
 //--
-var POPUP_ZINDEX = 3;
-
-//--
 var Application = function () {
     //--
     this.settings     = new Settings();
     this.logger       = null;//new Worker('src/logger.js');
     this.playback     = new Playback(new URLSearchParams(window.location.search).get('playback'));
     this.touch        = new utils.Touch();
+    this.panels       = new PanelManager();
     this.document     = new PaintDocument();
     this.device       = new Device();
     this.toolbar      = new Toolbar();
@@ -56,9 +55,6 @@ var Application = function () {
     this.historyPrev  = new HistoryPrev();
     this.historyNext  = new HistoryNext();        
     this.info         = new Info();
-
-    this.popUpWindows = [];
-    this.popUpWindowMaxZIndex = 0;
 };
 
 // A toast while an old Paletta tab keeps the database from upgrading.
@@ -178,6 +174,7 @@ Application.prototype.start = async function () {
 
     //--
     this.device.init();
+    this.panels.init();
     this.toolbar.init();
     this.eyeDropper.init();
     this.history.init();
@@ -255,58 +252,9 @@ Application.prototype.noteStandaloneStorage = async function () {
 Application.prototype.onResize = function () {
     //--
     this.toolbar.onResize();
+    this.panels.onResize();
     this.device.refit();
     this.gallery.onResize();
-};
-
-Application.prototype.moveToTopWindow = function (popUpWindow) {
-    //--
-    if (popUpWindow.__zIndex == null) {
-        // register the popup window
-        var index = this.popUpWindows.length;
-        popUpWindow.style.left = (index * 16) + 'px';
-        popUpWindow.style.top = (index * 16) + 'px';
-        var zIndex = POPUP_ZINDEX + index;
-        popUpWindow.__zIndex = zIndex;
-        popUpWindow.style.zIndex = zIndex;
-        this.popUpWindowMaxZIndex = zIndex;
-        this.popUpWindows.push(popUpWindow);
-        return;
-    }
-
-    //--
-    if (popUpWindow.__zIndex == this.popUpWindowMaxZIndex) {
-        return;
-    }
-    //--
-    var popUpWindows = this.popUpWindows;
-    for (var i = 0, n = popUpWindows.length; i < n; ++i) {
-        var w = popUpWindows[i];
-        if (w.__zIndex > popUpWindow.__zIndex) {
-            w.__zIndex -= 1;
-            w.style.zIndex = w.__zIndex;
-        }
-    }
-    popUpWindow.__zIndex = this.popUpWindowMaxZIndex;
-    popUpWindow.style.zIndex = this.popUpWindowMaxZIndex;
-};
-
-Application.prototype.moveToBottomWindow = function (popUpWindow) {
-    //--
-    if (popUpWindow.__zIndex == POPUP_ZINDEX) {
-        return;
-    }
-    //--
-    var popUpWindows = this.popUpWindows;
-    for (var i = 0, n = popUpWindows.length; i < n; ++i) {
-        var w = popUpWindows[i];
-        if (w.__zIndex < popUpWindow.__zIndex) {
-            w.__zIndex += 1;
-            w.style.zIndex = w.__zIndex;
-        }
-    }
-    popUpWindow.__zIndex = POPUP_ZINDEX;
-    popUpWindow.style.zIndex = POPUP_ZINDEX;
 };
 
 Application.prototype.initTrace = function () {
