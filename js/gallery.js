@@ -138,9 +138,22 @@ Gallery.prototype.init = function () {
     }
 };
 
+// While painting together the canvas is the session's: nothing in the gallery may replace it.
+function blockedBySession() {
+    //--
+    if (app.collabUI && app.collabUI.isSessionActive) {
+        toast('End the session to open the gallery.');
+        return true;
+    }
+    return false;
+}
+
 // Shows the gallery, asking to save unsaved work first; `after` runs once that is settled.
 Gallery.prototype.open = function (after) {
     //--
+    if (blockedBySession()) {
+        return false;
+    }
     this.userOpen = false;
     this.mainframe.style.display = 'none';
     this.gallery.style.display = 'block';
@@ -367,6 +380,27 @@ Gallery.prototype.__openProject = function () {
     this.__loadProject(function () { that.close(); });
 };
 
+// Runs `action` now, or after the save dialog when the canvas has unsaved work it would replace
+// (joining someone else's painting). Closing the dialog drops the action.
+Gallery.prototype.unlessUnsaved = function (action) {
+    //--
+    this.__unlessUnsaved(action);
+};
+
+// The painting screen, for an invitation link opened while the gallery shows (the app starts
+// there). A blank painting stands in when none is open, until the host's arrives.
+Gallery.prototype.showCanvas = function () {
+    //--
+    if (!app.device.canvasWidth || !app.device.canvasHeight) {
+        var size = defaultCanvasSize();
+        app.device.newProject(size.width, size.height, 0xff000000 | utils.rgba2bgra(Globals.DEFAULT_CANVAS_COLOR));
+        this.current = null;
+    }
+    if (this.gallery.style.display !== 'none') {
+        this.close();
+    }
+};
+
 // Runs `action` now, or after the save dialog when the canvas has unsaved work it would replace.
 Gallery.prototype.__unlessUnsaved = function (action) {
     //--
@@ -380,6 +414,9 @@ Gallery.prototype.__unlessUnsaved = function (action) {
 Gallery.prototype.__newProject = function () {
     //--
     var that = this;
+    if (blockedBySession()) {
+        return;
+    }
 
     //--
     this.__unlessUnsaved(function () {
@@ -525,7 +562,7 @@ Gallery.prototype.__loadProject = function (callback) {
         callback();                 // already on the canvas, with whatever unsaved work it has
         return;
     }
-    if (this.busy) {
+    if (this.busy || blockedBySession()) {
         return;
     }
     this.__unlessUnsaved(function () {

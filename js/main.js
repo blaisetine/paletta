@@ -124,6 +124,11 @@ Application.prototype.registerServiceWorker = function () {
         if (offered) {
             return;
         }
+        if (that.collabUI.isSessionActive) {
+            // reloading would end the session: the offer waits until it is over
+            that.collabUI.afterSession(function () { offer(worker); });
+            return;
+        }
         offered = true;
         toast('A new version of Paletta is ready.', {timeout: 0, action: {label: 'Reload', run: function () {
             that.gallery.open(function () { worker.postMessage('skipWaiting'); });
@@ -333,7 +338,9 @@ function main() {
     window.app = new Application();
 
     //--
-    app.start().catch(function (e) {
+    app.start().then(function () {
+        app.collabUI.openLink();            // an invitation (#join=) or a reply (#reply=) link
+    }).catch(function (e) {
         console.error(e);
         toast(describeError(e), {kind: 'error', timeout: 0});
     });

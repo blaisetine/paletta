@@ -42,15 +42,16 @@ export async function answerSession(offerBlob) {
     const dcPromise = new Promise(res => { resolveDC = res; });
     pc.ondatachannel = e => { resolveDC(e.channel); };
     await pc.setRemoteDescription({ type, sdp });
-    for (const c of candidates) await pc.addIceCandidate(c);
+    for (const c of candidates) await pc.addIceCandidate(c).catch(() => {});   // one bad address must not fail the rest
     await pc.setLocalDescription(await pc.createAnswer());
-    const [iceList, dc] = await Promise.all([gatherICE(pc), dcPromise]);
+    const iceList = await gatherICE(pc);
     const answerBlob = encode(pc.localDescription.type, pc.localDescription.sdp, iceList);
-    return { pc, dc, answerBlob };
+    // the channel opens only once the host has the answer: hand it back as a promise
+    return { pc, channel: dcPromise, answerBlob };
 }
 
 export async function completeSession(pc, answerBlob) {
     const { type, sdp, candidates } = decode(answerBlob);
     await pc.setRemoteDescription({ type, sdp });
-    for (const c of candidates) await pc.addIceCandidate(c);
+    for (const c of candidates) await pc.addIceCandidate(c).catch(() => {});   // one bad address must not fail the rest
 }

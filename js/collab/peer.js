@@ -6,16 +6,14 @@ export class Peer {
         this._onclose = null;
         this._liveDc = null;
         this._onlive = null;
+        // messages that arrive while no handler is set (between the handshake and the session) wait here
+        this._queue = [];
 
         dc.binaryType = 'arraybuffer';
 
         dc.onmessage = e => {
-            if (!this._onmessage) return;
-            if (e.data instanceof ArrayBuffer) {
-                this._onmessage({ type: 'canvas-binary', buffer: e.data });
-            } else {
-                this._onmessage(JSON.parse(e.data));
-            }
+            this._queue.push(e.data instanceof ArrayBuffer ? { type: 'canvas-binary', buffer: e.data } : JSON.parse(e.data));
+            this._flush();
         };
 
         const fireClose = () => { if (this._onclose) this._onclose(); };
@@ -36,7 +34,14 @@ export class Peer {
         };
     }
 
-    set onmessage(fn) { this._onmessage = fn; }
+    set onmessage(fn) {
+        this._onmessage = fn;
+        if (fn && this._queue.length) queueMicrotask(() => this._flush());
+    }
+
+    _flush() {
+        while (this._onmessage && this._queue.length) this._onmessage(this._queue.shift());
+    }
     set onclose(fn) { this._onclose = fn; }
     set onlive(fn) { this._onlive = fn; }
 
