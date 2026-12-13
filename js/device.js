@@ -152,6 +152,25 @@ function dabSpacing(brushSize) {
     return Math.max(1, Math.floor(Math.sqrt(brushSize / 2)));
 }
 
+// One painter's brush and stroke state. The device draws with one painter's state at a time: these
+// fields are swapped in as a block (see withContext), so the rasterizers read them as plain fields.
+// The local painter's state lives in the device; another painter's (collaborative painting) in a
+// context made by createStrokeContext.
+var CONTEXT_FIELDS = ['paintTool', '__draw', 'brushColor', 'mixing', '__mix', 'loading', 'knifePickup', 'dabSpacing',
+                      'maxBrushSize', 'brushBuffers', 'brushSpans', 'cbrushBuffer', 'cbrushBufferP', 'knifeBuffer',
+                      'knifeBufferP', 'cbrushSize', 'knifeSize', 'last_x', 'last_y', 'last_frac', 'last_brushSize',
+                      'resetBrushColor', 'pickup', 'prevCoords', 'prevBrushSize', 'prevOpacity', 'dabCarry',
+                      'dabDirection', 'isStrokeStart', 'recorder', 'stencilBuffer', 'stagingBuffer', 'aaBuffer',
+                      'strokePen', 'penPressure'];
+
+// Stroke events, as a stroke sink receives them and replayStroke takes them (flat numbers):
+//   SAMPLE x y size opacity   a pointer sample in canvas Q16, dab size in px, opacity in Q15; the first
+//                             of a stroke places the brush, later ones draw a segment to it
+//   CLEAN size                the brush was cleaned (to the brush colour) for a dab of this size
+//   STATE tool color mixing loading   the painter changed tool, colour or mixing during the stroke
+//                             (mixing: 0 paint, 1 light; color in the device's internal byte order)
+var StrokeEvent = Object.freeze({ SAMPLE: 0, CLEAN: 1, STATE: 2 });
+
 var Device = function () {
     //--
     this.colorPicker = null;
@@ -248,6 +267,13 @@ var Device = function () {
     this.dabCarry = 0;          // px travelled since the last spaced dab
     this.dabDirection = null;   // unit direction of the last spaced segment
     this.brushSpans = null;
+
+    //--
+    // Collaborative painting. Two fields only: a few more own properties on the device make V8 compile
+    // the knife's dab loop measurably slower (bench/stroke.mjs, 128 px knife after the other tools).
+    this.writeHook = null;      // (layer, x0, y0, x1, y1): called before a stroke segment may write that rect
+    var local = {};             // the local painter's fields while another painter's are swapped in
+    this.painters = { local: local, current: local, sink: null, sinking: false };
 };
 
 Device.prototype.init = function () {
@@ -301,8 +327,12 @@ Object.defineProperties(Device.prototype, {
     bgColor:          { get: function () { return this.doc.bgColor; } },
     layers:           { get: function () { return this.doc.layers; } },
     activeLayerIndex: { get: function () { return this.doc.activeIndex; } },
-    colorBuffer:      { get: function () { var l = this.doc.activeLayer; return l ? l.colorBuffer : null; } },
+    // a stroke paints the layer it began on (another painter's stroke paints theirs)
+    colorBuffer:      { get: function () { var l = this.recorder.layer || this.doc.activeLayer; return l ? l.colorBuffer : null; } },
     isLayerWriteEnabled: { get: function () { var l = this.doc.activeLayer; return !!l && l.visible && !l.locked; } },
+    // receives the local painter's strokes as events (collaborative painting)
+    strokeSink:       { get: function () { return this.painters.sink; }, set: function (v) { this.painters.sink = v; } },
+    localContext:     { get: function () { return this.painters.local; } },
 });
 
 Device.prototype.attachDocument = function (doc) {
@@ -617,6 +647,7 @@ Device.prototype.setPaintTool = function (paintTool) {
         break;
     }
     this.paintTool = paintTool;
+    this.__sinkState();
 };
 
 Device.prototype.getBrushColor = function (color) {
@@ -631,6 +662,7 @@ Device.prototype.setBrushColor = function (color) {
     // Convert from BRGA to RGBA
     this.brushColor = utils.rgba2bgra(color);
     this.resetBrushColor = true;
+    this.__sinkState();
     if (app.preferences) {
         app.preferences.save('brush.color', color);
     }
@@ -640,12 +672,14 @@ Device.prototype.setMixing = function (mode) {
     //--
     this.mixing = (mode == 'light') ? 'light' : 'paint';
     this.__mix = (this.mixing == 'light') ? mixLightF : mixPaintF;
+    this.__sinkState();
 };
 
 // How much of the paint under the brush it takes up per newly covered pixel, in percent.
 Device.prototype.setBlending = function (percent) {
     //--
     this.loading = Math.round(Math.max(0, Math.min(percent, 100)) * 0x10000 / 100);
+    this.__sinkState();
 };
 
 // Each painting tool keeps its own opacity, like its size; a tool defaults to the current one.
@@ -720,6 +754,19 @@ Device.prototype.drawLine = function (cx, cy, brushSize, opacity) {
     this.prevOpacity   = opacity;
 
     //--
+    // same footprint as the dab rasterizers: [floor(c - w/2), floor(c - w/2) + w)
+    var brushWidth  = Math.max(brushSize, pBrushSize)+1;
+    var brushWidthH = brushWidth << (16 - 1);
+    var x0 = Math.max((Math.min(px, cx) - brushWidthH) >> 16, 0);
+    var y0 = Math.max((Math.min(py, cy) - brushWidthH) >> 16, 0);
+    var x1 = Math.min(((Math.max(px, cx) - brushWidthH) >> 16) + brushWidth, this.canvasWidth);
+    var y1 = Math.min(((Math.max(py, cy) - brushWidthH) >> 16) + brushWidth, this.canvasHeight);
+    var inside = x1 > x0 && y1 > y0;
+    if (inside && this.writeHook) {
+        this.writeHook(this.recorder.layer, x0, y0, x1, y1);
+    }
+
+    //--
     var deltaX = cx - px;
     var deltaY = cy - py;
     var __deltaX = Math.abs(deltaX);
@@ -779,22 +826,7 @@ Device.prototype.drawLine = function (cx, cy, brushSize, opacity) {
     }
 
     //--
-    if (px > cx) {
-        var t = px; px = cx; cx = t;
-    }
-    if (py > cy) {
-        var t = py; py = cy; cy = t;
-    }
-
-    //--
-    // same footprint as the dab rasterizers: [floor(c - w/2), floor(c - w/2) + w)
-    var brushWidth  = Math.max(brushSize, pBrushSize)+1;
-    var brushWidthH = brushWidth << (16 - 1);
-    var x0 = Math.max((px - brushWidthH) >> 16, 0);
-    var y0 = Math.max((py - brushWidthH) >> 16, 0);
-    var x1 = Math.min(((cx - brushWidthH) >> 16) + brushWidth, this.canvasWidth);
-    var y1 = Math.min(((cy - brushWidthH) >> 16) + brushWidth, this.canvasHeight);
-    if (x1 <= x0 || y1 <= y0) {
+    if (!inside) {
         return; // entirely outside the canvas
     }
     this.__markStroke(x0, y0, x1, y1);
@@ -837,9 +869,6 @@ Device.prototype.__drawSpaced = function (px, py, cx, cy, pBrushSize, pOpacity, 
 
 Device.prototype.drawPoint = function (x, y, brushSize, opacity) {
     //--
-    this.__draw(x, y, brushSize, opacity);
-
-    //--
     var brushWidth  = brushSize+1;
     var brushWidthH = brushWidth << (16 - 1);
     var x0 = (x - brushWidthH) >> 16;
@@ -848,7 +877,16 @@ Device.prototype.drawPoint = function (x, y, brushSize, opacity) {
     var y1 = Math.min(y0 + brushWidth, this.canvasHeight);
     x0 = Math.max(x0, 0);
     y0 = Math.max(y0, 0);
-    if (x1 <= x0 || y1 <= y0) {
+    var inside = x1 > x0 && y1 > y0;
+    if (inside && this.writeHook) {
+        this.writeHook(this.recorder.layer, x0, y0, x1, y1);
+    }
+
+    //--
+    this.__draw(x, y, brushSize, opacity);
+
+    //--
+    if (!inside) {
         return; // entirely outside the canvas
     }
     this.__markStroke(x0, y0, x1, y1);
@@ -937,8 +975,13 @@ Device.prototype.__cleanBrush = function (brushSize) {
     }
     this.last_brushSize = brushSize;
     this.cbrushSize = brushSize;
-    app.cleanBrushTool.isDirty(false);
     this.resetBrushColor = false;
+    if (this.painters.current === this.painters.local) {
+        app.cleanBrushTool.isDirty(false);
+        if (this.painters.sinking) {
+            this.painters.sink.events([StrokeEvent.CLEAN, brushSize]);
+        }
+    }
 };
 
 // Reloads the brush at stroke start: its colours move half-way back to the brush colour. Only the
@@ -1548,23 +1591,42 @@ Device.prototype.beginStroke = function (pageX, pageY, pressure, pointerType) {
               ',"pointerType":"' + pointerType + '"}');
 
     //--
+    // a stroke whose END never arrived (the long-press eyedropper takes the input) is committed
+    if (this.recorder.active) {
+        this.__sinkEnd(false);
+        this.__commitStroke();
+    }
+    if (this.painters.sink) {
+        this.painters.sinking = true;
+        this.painters.sink.begin(this.__strokeState(), this.doc.activeLayer);
+    }
+
+    //--
     var coords = this.toCanvasCoords(pageX, pageY);
-    this.prevCoords.x = Math.round(coords.x * 0x10000);
-    this.prevCoords.y = Math.round(coords.y * 0x10000);
+    var x = Math.round(coords.x * 0x10000), y = Math.round(coords.y * 0x10000);
 
     //--
     this.strokePen = (pointerType == 'pen');
     this.penPressure = (pressure > 0) ? penPressure(pressure) : 0;     // some pens report 0 at touch-down: the stated values
     var f = this.__pressure(pressure);
-    this.prevBrushSize = this.calcBrushSize(f);
-    this.prevOpacity = this.calcOpacity(f);
+    var brushSize = this.calcBrushSize(f), opacity = this.calcOpacity(f);
+    if (this.painters.sinking) {
+        this.painters.sink.events([StrokeEvent.SAMPLE, x, y, brushSize, opacity]);
+    }
+    this.__beginAt(x, y, brushSize, opacity, this.doc.activeLayer);
+};
+
+// Places the brush for a stroke on `layer` (its first sample, Q16) and saves the brush pickup state
+// for cancelStroke.
+Device.prototype.__beginAt = function (x, y, brushSize, opacity, layer) {
+    //--
+    this.prevCoords.x = x;
+    this.prevCoords.y = y;
+    this.prevBrushSize = brushSize;
+    this.prevOpacity = opacity;
 
     //--
-    // a stroke whose END never arrived (the long-press eyedropper takes the input) is committed
-    if (this.recorder.active) {
-        this.__commitStroke();
-    }
-    this.recorder.begin(this.doc.activeLayer);
+    this.recorder.begin(layer);
     var pickup = this.pickup;
     pickup.cbrushBuffer.set(this.cbrushBuffer);
     pickup.cbrushBufferP.set(this.cbrushBufferP);
@@ -1597,7 +1659,12 @@ Device.prototype.moveStroke = function (pageX, pageY, pressure) {
 Device.prototype.__moveTo = function (canvasX, canvasY, pressure) {
     //--
     var f = this.__pressure(pressure);
-    this.drawLine(Math.round(canvasX * 0x10000), Math.round(canvasY * 0x10000), this.calcBrushSize(f), this.calcOpacity(f));
+    var x = Math.round(canvasX * 0x10000), y = Math.round(canvasY * 0x10000);
+    var brushSize = this.calcBrushSize(f), opacity = this.calcOpacity(f);
+    if (this.painters.sinking) {
+        this.painters.sink.events([StrokeEvent.SAMPLE, x, y, brushSize, opacity]);
+    }
+    this.drawLine(x, y, brushSize, opacity);
 };
 
 // Marks the 32×32 tiles of a drawn rect for the next flush.
@@ -1688,6 +1755,7 @@ Device.prototype.endStroke = function () {
     this.__flushFrame();
 
     //--
+    this.__sinkEnd(true);
     this.__commitStroke();
 
     //--
@@ -1782,12 +1850,15 @@ Device.prototype.__commitStroke = function () {
     //--
     var record = this.recorder.end();
     if (record) {
-        this.history.addLayerDraw(record);
+        if (this.painters.current === this.painters.local && !this.painters.sink) {
+            this.history.addLayerDraw(record);      // in a shared session, undo is the session's
+        }
         this.doc.layerChanged(record.layer, 'pixels');
     }
 
     //--
     this.isCanvasDirty = true;
+    return record;
 };
 
 // Aborts the current stroke: its pixels and the brush pickup state return to how they were at
@@ -1796,6 +1867,10 @@ Device.prototype.cancelStroke = function () {
     //--
     if (!this.recorder.active) {
         return;
+    }
+    if (this.painters.sinking) {
+        this.painters.sinking = false;
+        this.painters.sink.cancel();
     }
     if (this.frameRequest) {
         (window.cancelAnimationFrame || clearTimeout)(this.frameRequest);
@@ -1806,6 +1881,12 @@ Device.prototype.cancelStroke = function () {
         this.frameMarks[this.frameTiles[f]] = 0;
     }
     this.frameTiles = [];
+    this.__cancelCore();
+};
+
+// Restores the current stroke's pixels and the brush pickup state, and presents the restored tiles.
+Device.prototype.__cancelCore = function () {
+    //--
     var layer = this.recorder.layer;
     var tiles = this.recorder.cancel();
 
@@ -1832,6 +1913,273 @@ Device.prototype.cancelStroke = function () {
     if (tiles.length) {
         this.doc.layerChanged(layer, 'pixels');
     }
+};
+
+
+//--------------------------------------------------------------------------------------------------
+// Painter contexts and stroke events (collaborative painting)
+
+// The local painter's stroke settings, as a stroke begins (see StrokeEvent.STATE).
+Device.prototype.__strokeState = function () {
+    //--
+    return { tool: this.paintTool, color: this.brushColor, mixing: (this.mixing == 'light') ? 1 : 0,
+             loading: this.loading, knifePickup: this.knifePickup, dabSpacing: this.dabSpacing };
+};
+
+Device.prototype.__sinkState = function () {
+    //--
+    if (this.painters.sinking && this.painters.current === this.painters.local) {
+        this.painters.sink.events([StrokeEvent.STATE, this.paintTool, this.brushColor, (this.mixing == 'light') ? 1 : 0, this.loading]);
+    }
+};
+
+Device.prototype.__sinkEnd = function (endDab) {
+    //--
+    if (this.painters.sinking) {
+        this.painters.sinking = false;
+        this.painters.sink.end(endDab);
+    }
+};
+
+// Another painter's brush and stroke state, for a painter whose brush buffers were made for
+// `maxBrushSize` (their screen's) on this canvas. Its brush starts as freshly made: callers set the
+// footprint with importBrushState when it must match the painter's own.
+Device.prototype.createStrokeContext = function (maxBrushSize) {
+    //--
+    var ctx = {};
+    var w = this.canvasWidth, h = this.canvasHeight;
+    if (maxBrushSize == this.__localField('maxBrushSize')) {
+        ctx.brushBuffers = this.__localField('brushBuffers');       // read-only: shared
+        ctx.brushSpans = this.__localField('brushSpans');
+    } else {
+        ctx.brushBuffers = new Array(maxBrushSize);
+        ctx.brushSpans = new Array(maxBrushSize + 1);
+        for (var i = 0; i < maxBrushSize; ++i) {
+            ctx.brushBuffers[i] = this.createBrushBuffer(i+1);
+            ctx.brushSpans[i+1] = coverageSpans(ctx.brushBuffers[i], i+2);
+        }
+    }
+    var cells = (maxBrushSize+1) * (maxBrushSize+1);
+    ctx.maxBrushSize = maxBrushSize;
+    ctx.cbrushBuffer = new Float32Array(cells * 3);
+    ctx.cbrushBufferP = new Float32Array(cells * 3);
+    ctx.knifeBuffer = new Float32Array(cells * 4);
+    ctx.knifeBufferP = new Float32Array(cells * 4);
+    ctx.pickup = {
+        cbrushBuffer:  new Float32Array(cells * 3),
+        cbrushBufferP: new Float32Array(cells * 3),
+        knifeBuffer:   new Float32Array(cells * 4),
+        knifeBufferP:  new Float32Array(cells * 4),
+        cbrushSize: 0, knifeSize: 0,
+        last_x: 0, last_y: 0, last_frac: 0, last_brushSize: 0, resetBrushColor: false
+    };
+    ctx.stencilBuffer = new Uint32Array(((w + 31) >> 5) * h);
+    ctx.stagingBuffer = new Uint32Array(w * h);
+    ctx.aaBuffer = new Uint16Array(w * h);
+    ctx.recorder = new StrokeRecorder();
+    ctx.recorder.bind(w, h, ctx.stencilBuffer, ctx.stagingBuffer);
+    ctx.paintTool = PaintTool.BRUSH;
+    ctx.__draw = this.__drawBrush;
+    ctx.brushColor = 0;
+    ctx.mixing = 'paint';
+    ctx.__mix = mixPaintF;
+    ctx.loading = Globals.DEFAULT_BRUSH_LOAD;
+    ctx.knifePickup = KNIFE_PICKUP;
+    ctx.dabSpacing = true;
+    ctx.cbrushSize = 0;
+    ctx.knifeSize = 0;
+    ctx.last_x = 0;
+    ctx.last_y = 0;
+    ctx.last_frac = 0;
+    ctx.last_brushSize = 0;
+    ctx.resetBrushColor = false;
+    ctx.prevCoords = {x: 0, y: 0};
+    ctx.prevBrushSize = 0;
+    ctx.prevOpacity = 0;
+    ctx.dabCarry = 0;
+    ctx.dabDirection = null;
+    ctx.isStrokeStart = false;
+    ctx.strokePen = false;
+    ctx.penPressure = 0;
+    ctx.remoteLayer = null;     // not a swapped field: remote* calls read it on the context
+    return ctx;
+};
+
+// A field of the local painter's state, wherever it is (the device, or the local context while
+// another painter's is swapped in).
+Device.prototype.__localField = function (name) {
+    //--
+    return (this.painters.current === this.painters.local) ? this[name] : this.painters.local[name];
+};
+
+// Swaps `ctx`'s fields into the device; returns the context that was swapped in before.
+Device.prototype.__swapIn = function (ctx) {
+    //--
+    var cur = this.painters.current;
+    if (cur !== ctx) {
+        for (var i = 0; i < CONTEXT_FIELDS.length; ++i) {
+            var f = CONTEXT_FIELDS[i];
+            cur[f] = this[f];
+            this[f] = ctx[f];
+        }
+        this.painters.current = ctx;
+    }
+    return cur;
+};
+
+// Runs fn with `ctx`'s painter state in the device (the local painter's when ctx is localContext).
+Device.prototype.withContext = function (ctx, fn) {
+    //--
+    var prev = this.__swapIn(ctx);
+    try {
+        return fn.call(this);
+    } finally {
+        this.__swapIn(prev);
+    }
+};
+
+// The brush state that carries from one stroke to the next: the brush footprint's colours (the
+// corner in use) and its size. The knife starts each stroke empty.
+Device.prototype.exportBrushState = function (ctx) {
+    //--
+    return this.withContext(ctx, function () {
+        var n = this.cbrushSize + 1, stride = this.maxBrushSize + 1;
+        var footprint = new Float32Array(n * n * 3);
+        for (var r = 0; r < n; ++r) {
+            footprint.set(this.cbrushBufferP.subarray(r * stride * 3, (r * stride + n) * 3), r * n * 3);
+        }
+        return { cbrushSize: this.cbrushSize, footprint: footprint };
+    });
+};
+
+Device.prototype.importBrushState = function (ctx, state) {
+    //--
+    this.withContext(ctx, function () {
+        var n = state.cbrushSize + 1, stride = this.maxBrushSize + 1;
+        for (var r = 0; r < n; ++r) {
+            this.cbrushBufferP.set(state.footprint.subarray(r * n * 3, (r + 1) * n * 3), r * stride * 3);
+        }
+        this.cbrushSize = state.cbrushSize;
+    });
+};
+
+// Another painter's stroke, as it arrives: begin, then events (any number of calls), then end or
+// cancel. `state` is StrokeEvent.STATE's fields as an object (see __strokeState); the stroke paints
+// `layer` whichever layer is active here.
+Device.prototype.remoteBegin = function (ctx, state, layer) {
+    //--
+    this.withContext(ctx, function () {
+        if (this.recorder.active) {
+            this.__commitStroke();
+        }
+        this.__applyState(state.tool, state.color, state.mixing, state.loading);
+        this.knifePickup = state.knifePickup;
+        this.dabSpacing = state.dabSpacing;
+    });
+    ctx.remoteLayer = layer;                            // its layer until its first sample places the brush
+};
+
+Device.prototype.__applyState = function (tool, color, mixing, loading) {
+    //--
+    this.paintTool = tool;
+    this.__draw = (tool == PaintTool.PENCIL) ? this.__drawPencil : (tool == PaintTool.ERASER) ? this.__erase :
+                  (tool == PaintTool.KNIFE) ? this.__drawKnife : this.__drawBrush;
+    this.brushColor = color;
+    this.mixing = mixing ? 'light' : 'paint';
+    this.__mix = mixing ? mixLightF : mixPaintF;
+    this.loading = loading;
+};
+
+Device.prototype.remoteEvents = function (ctx, events) {
+    //--
+    var layer = this.withContext(ctx, function () {
+        for (var i = 0; i < events.length;) {
+            switch (events[i]) {
+            case StrokeEvent.SAMPLE:
+                if (ctx.remoteLayer) {
+                    this.__beginAt(events[i+1], events[i+2], events[i+3], events[i+4], ctx.remoteLayer);
+                    ctx.remoteLayer = null;
+                } else if (this.recorder.active) {
+                    this.drawLine(events[i+1], events[i+2], events[i+3], events[i+4]);
+                }
+                i += 5;
+                break;
+            case StrokeEvent.CLEAN:
+                this.__cleanBrush(events[i+1]);
+                i += 2;
+                break;
+            case StrokeEvent.STATE:
+                this.__applyState(events[i+1], events[i+2], events[i+3], events[i+4]);
+                i += 5;
+                break;
+            default:
+                throw new Error('remoteEvents: unknown stroke event ' + events[i]);
+            }
+        }
+        return this.recorder.layer;
+    });
+    this.__flushRemote(layer);
+};
+
+// Ends another painter's stroke (with its end dab, as a lifted pointer gives); returns the stroke's
+// tile record, or null when it changed nothing.
+Device.prototype.remoteEnd = function (ctx, endDab) {
+    //--
+    var layer = null;
+    ctx.remoteLayer = null;
+    var record = this.withContext(ctx, function () {
+        if (!this.recorder.active) {
+            return null;
+        }
+        layer = this.recorder.layer;
+        if (endDab) {
+            this.drawPoint(this.prevCoords.x, this.prevCoords.y, this.prevBrushSize, this.prevOpacity);
+        }
+        return this.__commitStroke();
+    });
+    this.__flushRemote(layer);
+    return record;
+};
+
+Device.prototype.remoteCancel = function (ctx) {
+    //--
+    ctx.remoteLayer = null;
+    this.withContext(ctx, function () {
+        if (this.recorder.active) {
+            if (this.layers.indexOf(this.recorder.layer) < this.activeLayerIndex) {
+                this.backBufferValid = false;               // the back buffer caches the layer's old pixels
+            }
+            this.__cancelCore();
+        }
+    });
+};
+
+// A whole stroke of another painter: {state, layer, events, endDab}; returns its tile record.
+Device.prototype.replayStroke = function (ctx, stroke) {
+    //--
+    this.remoteBegin(ctx, stroke.state, stroke.layer);
+    this.remoteEvents(ctx, stroke.events);
+    return this.remoteEnd(ctx, stroke.endDab);
+};
+
+// Shows what another painter drew: their layer may lie below the active one, whose composite the
+// back buffer caches.
+Device.prototype.__flushRemote = function (layer) {
+    //--
+    var index = layer ? this.layers.indexOf(layer) : -1;
+    if (index >= 0 && index < this.activeLayerIndex && this.backBufferValid) {
+        var tilesX = (this.canvasWidth + 31) >> 5, back = this.backBuffer, bg = this.bgColor;
+        for (var i = 0; i < this.frameTiles.length; ++i) {
+            var t = this.frameTiles[i];
+            var x0 = (t % tilesX) << 5, y0 = ((t / tilesX) | 0) << 5;
+            var x1 = Math.min(x0 + 32, this.canvasWidth), y1 = Math.min(y0 + 32, this.canvasHeight);
+            for (var y = y0; y < y1; ++y) {
+                back.fill(bg, y * this.canvasWidth + x0, y * this.canvasWidth + x1);
+            }
+            composite(this.layers, 0, this.activeLayerIndex, back, back, this.canvasWidth, x0, y0, x1, y1);
+        }
+    }
+    this.__flushFrame();
 };
 
 Device.prototype.openEyeDropper = function (touchPos) {
@@ -2077,4 +2425,4 @@ Device.prototype.__showViewInfo = function () {
     }
 };
 
-export { Device };
+export { Device, StrokeEvent };
