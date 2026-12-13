@@ -210,6 +210,10 @@ var Device = function () {
     this.projectCreated = 0;            // ms since epoch, kept across saves of an opened painting
     this.viewIsFit = false;             // the view is the automatic fit (it follows window resizes)
     this.__fitting = false;
+    this.stage = null;                  // the frame behind the canvas, see init
+    this.viewInfo = null;               // the zoom readout and fit button
+    this.gestureStart = {x: 0, y: 0};
+    this.pinchProbe = null;             // a late second finger, watched for a pinch, see __onRebaseline
     this.isCanvasRotated = false;
     this.resetBrushColor = false;
 
@@ -255,8 +259,13 @@ Device.prototype.init = function () {
     this.context.globalCompositeOperation = 'copy';
 
     //--
-    app.touch.attach(this.canvas, TouchEvent.ALL | TouchEvent.MULTI | TouchEvent.CAPTURE,
-                     function (event) {that.__onTouch(event);});
+    // the stage fills the frame behind the canvas: pinches, pans and strokes may start beside it
+    this.stage = document.getElementById('stage');
+    var onTouch = function (event) {that.__onTouch(event);};
+    app.touch.attach(this.canvas, TouchEvent.ALL | TouchEvent.MULTI | TouchEvent.CAPTURE, onTouch);
+    app.touch.attach(this.stage, TouchEvent.ALL | TouchEvent.MULTI | TouchEvent.CAPTURE, onTouch);
+    this.viewInfo = document.getElementById('view-info');
+    this.viewInfo.addEventListener('click', function () {that.fitView();}, false);
 
     //--
     var viewport = document.getElementById('viewport');
@@ -421,16 +430,54 @@ Device.prototype.__applyFit = function () {
     //--
     var w = this.canvasWidth, h = this.canvasHeight;
     var W = window.innerWidth, H = window.innerHeight, dpr = window.devicePixelRatio || 1;
-    var s = Math.min(W / w, H / h);
-    if (Math.abs(s * dpr - 1) * Math.max(w, h) <= 2) {
-        s = 1 / dpr;
-    }
+    var s = this.__fitScale();
     // the transform scales about the canvas centre
     var left = Math.round((W - w * s) / 2 * dpr) / dpr;
     var top  = Math.round((H - h * s) / 2 * dpr) / dpr;
     this.__fitting = true;
     this.updateTransform({ tx: left - w * (1 - s) / 2, ty: top - h * (1 - s) / 2, s: s, r: 0 });
     this.__fitting = false;
+};
+
+Device.prototype.__fitScale = function () {
+    //--
+    var w = this.canvasWidth, h = this.canvasHeight, dpr = window.devicePixelRatio || 1;
+    var s = Math.min(window.innerWidth / w, window.innerHeight / h);
+    return (Math.abs(s * dpr - 1) * Math.max(w, h) <= 2) ? 1 / dpr : s;
+};
+
+// Back to the automatic fit (the fit button, Ctrl/Cmd+0, a double tap of the hand tool or of two fingers).
+Device.prototype.fitView = function () {
+    //--
+    if (this.canvasWidth) {
+        this.__applyFit();
+    }
+};
+
+// Zoom limits: from half the fit (or 1/8 when the fit is larger) to 4x or 8 device pixels a canvas
+// pixel, so the fit is always reachable and zooming out from it never jumps.
+Device.prototype.scaleLimits = function () {
+    //--
+    var dpr = window.devicePixelRatio || 1;
+    return { min: Math.min(this.__fitScale(), 0.25) * 0.5, max: Math.max(4, 8 / dpr) };
+};
+
+// A view the user moved: at least VIEW_MARGIN px of the canvas's bounding box stays in the window, so
+// a painting can never be lost off-screen.
+var VIEW_MARGIN = 64;
+
+Device.prototype.setView = function (cvTransform) {
+    //--
+    var w = this.canvasWidth, h = this.canvasHeight, s = cvTransform.s;
+    var cos = Math.abs(Math.cos(cvTransform.r)), sin = Math.abs(Math.sin(cvTransform.r));
+    var hx = s * (cos * w + sin * h) / 2, hy = s * (sin * w + cos * h) / 2;
+    var mx = Math.min(VIEW_MARGIN, 2 * hx), my = Math.min(VIEW_MARGIN, 2 * hy);
+    var c0x = this.canvas.offsetLeft + w / 2, c0y = this.canvas.offsetTop + h / 2;
+    var cx = Math.min(Math.max(c0x + cvTransform.tx, mx - hx), window.innerWidth - mx + hx);
+    var cy = Math.min(Math.max(c0y + cvTransform.ty, my - hy), window.innerHeight - my + hy);
+    cvTransform.tx = cx - c0x;
+    cvTransform.ty = cy - c0y;
+    this.updateTransform(cvTransform);
 };
 
 // After a window resize or rotation: the automatic fit follows the window; a view the user zoomed
@@ -1731,8 +1778,14 @@ Device.prototype.toCanvasCoords = function (pageX, pageY) {
     return this.screenToCanvas.transformPoint(pageX, pageY);
 };
 
-// A second finger within this time of a one-finger touch turns the gesture into a pinch.
+// A second finger turns a one-finger touch into a pinch when it lands within PINCH_HANDOFF_MS, while
+// the stroke is still shorter than PINCH_SHORT_PX, or when within PINCH_PROBE_MS the new finger moves
+// and the fingers spread or close, both by more than PINCH_SPREAD_PX (the partial stroke is undone).
+// A finger that rests while the other paints is not a pinch.
 var PINCH_HANDOFF_MS = 250;
+var PINCH_SHORT_PX   = 8;
+var PINCH_SPREAD_PX  = 12;
+var PINCH_PROBE_MS   = 150;
 
 Device.prototype.onTouch = function (event) {
     //--
@@ -1755,7 +1808,9 @@ Device.prototype.onTouch = function (event) {
         var touchPos = event.touches[0];
         this.gestureTouch = (event.pointerType == 'touch');
         this.gestureTime = event.timeStamp;
+        this.gestureStart = {x: touchPos.pageX, y: touchPos.pageY};
         this.gestureEnded = false;
+        this.pinchProbe = null;
         //--
         if (this.handTool.enabled) {
             this.handTool.bind(this);
@@ -1772,11 +1827,16 @@ Device.prototype.onTouch = function (event) {
             this.beginStroke(touchPos.pageX, touchPos.pageY, touchPos.force, event.pointerType);
         }
         //--
-        this.eyeDropperTimeoutID = setTimeout(function () { that.openEyeDropper(touchPos); },
-                                              Globals.EYEDROPPER_TIMEOUT);
+        if (event.target === this.canvas) {         // a long press beside the canvas would pick black
+            this.eyeDropperTimeoutID = setTimeout(function () { that.openEyeDropper(touchPos); },
+                                                  Globals.EYEDROPPER_TIMEOUT);
+        }
         break;
     case TouchEvent.MOVE:
         //--
+        if (this.pinchProbe && this.__probePinch(event)) {
+            return;
+        }
         if (!this.gestureEnded && this.recorder.active) {
             this.__queueSamples(event.samples);
         }
@@ -1804,12 +1864,16 @@ Device.prototype.__onRebaseline = function (event) {
     if (this.gestureEnded) {
         return;
     }
-    if (event.touches.length >= 2 && this.gestureTouch
-     && (event.timeStamp - this.gestureTime) < PINCH_HANDOFF_MS) {
-        this.cancelStroke();
-        this.handTool.bind(this, {transient: true});
-        this.handTool.onTouch(event);
-        return;
+    this.pinchProbe = null;
+    if (event.touches.length == 2 && this.gestureTouch && !event.primaryChanged) {
+        var p = event.touches[0];
+        var moved = utils.distance(this.gestureStart.x, this.gestureStart.y, p.pageX, p.pageY);
+        if ((event.timeStamp - this.gestureTime) < PINCH_HANDOFF_MS || moved < PINCH_SHORT_PX) {
+            this.__startPinch(event);
+            return;
+        }
+        var q = event.touches[1];
+        this.pinchProbe = {time: event.timeStamp, distance: this.__fingerDistance(event.touches), x: q.pageX, y: q.pageY};
     }
     if (event.primaryChanged && this.recorder.active) {
         // the painting finger lifted while another stays down: the stroke ends here
@@ -1818,26 +1882,75 @@ Device.prototype.__onRebaseline = function (event) {
     }
 };
 
+Device.prototype.__fingerDistance = function (touches) {
+    //--
+    return utils.distance(touches[0].pageX, touches[0].pageY, touches[1].pageX, touches[1].pageY);
+};
+
+Device.prototype.__startPinch = function (event) {
+    //--
+    this.pinchProbe = null;
+    this.cancelStroke();
+    this.handTool.bind(this, {transient: true});
+    this.handTool.onTouch(event);
+};
+
+// A late second finger: true once it moves into a pinch, which then takes over.
+Device.prototype.__probePinch = function (event) {
+    //--
+    var probe = this.pinchProbe, touches = event.touches;
+    if (event.timeStamp - probe.time > PINCH_PROBE_MS || touches.length < 2) {
+        this.pinchProbe = null;
+        return false;
+    }
+    if (utils.distance(probe.x, probe.y, touches[1].pageX, touches[1].pageY) <= PINCH_SPREAD_PX
+     || Math.abs(this.__fingerDistance(touches) - probe.distance) <= PINCH_SPREAD_PX) {
+        return false;
+    }
+    this.__startPinch({etype: TouchEvent.START, touches: event.touches, timeStamp: event.timeStamp,
+                       stopPropagation: function () {}});
+    return true;
+};
+
+// Wheel and trackpad: scrolling pans (Shift: horizontally), Ctrl/Cmd zooms (a trackpad pinch arrives
+// as Ctrl+wheel), R rotates; with the hand tool the wheel zooms. A wheel notch zooms by WHEEL_ZOOM.
+var WHEEL_ZOOM = 1.1;
+
 Device.prototype.__onWheel = function (event) {
     //--
-    var onCanvas = (event.target === this.canvas) || (event.target && event.target.id == 'mainframe');
+    var onCanvas = (event.target === this.canvas) || (event.target === this.stage);
     var zoom = event.ctrlKey || event.metaKey;          // Chrome/Firefox send trackpad pinch as ctrl+wheel
     if (zoom) {
         event.preventDefault();                         // never zoom the page
     }
-    if (!onCanvas || !(zoom || this.handTool.enabled)) {
+    if (!onCanvas || !this.canvasWidth) {
         return;
     }
     event.preventDefault();
-    var deltaY = event.deltaY * ((event.deltaMode == 1) ? 16 : (event.deltaMode == 2) ? window.innerHeight : 1);
-    if (zoom) {
-        this.handTool.transformAt(this, event.clientX, event.clientY, Math.exp(-Math.max(-50, Math.min(50, deltaY)) / 100), 0);
-    } else if (this.handTool.rotateKey) {
-        this.handTool.transformAt(this, event.clientX, event.clientY, 1, ((deltaY > 0) ? -1 : 1) * (Math.PI / 36));
+    var unit = (event.deltaMode == 1) ? 16 : (event.deltaMode == 2) ? window.innerHeight : 1;
+    var dx = event.deltaX * unit, dy = event.deltaY * unit;
+    if (this.handTool.rotateKey) {
+        this.handTool.transformAt(this, event.clientX, event.clientY, 1, ((dy > 0) ? -1 : 1) * (Math.PI / 36));
+    } else if (zoom || this.handTool.enabled) {
+        this.handTool.transformAt(this, event.clientX, event.clientY, wheelZoom(event, dy), 0);
     } else {
-        this.handTool.transformAt(this, event.clientX, event.clientY, Math.pow(1.05, -deltaY / 100), 0);
+        if (event.shiftKey && !dx) {
+            dx = dy; dy = 0;
+        }
+        var t = this.cvTransform;
+        this.setView({tx: t.tx - dx, ty: t.ty - dy, s: t.s, r: t.r});
     }
 };
+
+// A mouse wheel notch (100 px, 3 lines or a page) zooms by WHEEL_ZOOM; trackpad pinch deltas are
+// small and continuous, with Chrome's scale = exp(-deltaY / 100), so they follow the fingers.
+function wheelZoom(event, dy) {
+    //--
+    var notches = (event.deltaMode == 1) ? event.deltaY / 3
+                : (event.deltaMode == 2) ? event.deltaY
+                : (Math.abs(dy) >= 50 && Number.isInteger(dy)) ? dy / 100 : 0;
+    return notches ? Math.pow(WHEEL_ZOOM, -notches) : Math.exp(-dy / 100);
+}
 
 // Safari trackpad pinch/rotate.
 Device.prototype.__onGesture = function (event) {
@@ -1870,8 +1983,24 @@ Device.prototype.updateTransform = function (cvTransform) {
     //--
     this.cvTransform = cvTransform;
     this.positionChanged = true;
-    // any transform but the automatic fit is the user's view (hand tool, wheel, gestures, palm restore)
+    // any transform but the automatic fit is the user's view (hand tool, wheel, gestures)
     this.viewIsFit = !!this.__fitting;
+    this.__showViewInfo();
+};
+
+// The zoom and angle of a user's view, on a button that returns to the fit.
+Device.prototype.__showViewInfo = function () {
+    //--
+    var info = this.viewInfo;
+    if (!info) {
+        return;
+    }
+    info.hidden = this.viewIsFit;
+    if (!this.viewIsFit) {
+        var t = this.cvTransform, dpr = window.devicePixelRatio || 1;
+        var deg = Math.round(((t.r * 180 / Math.PI) % 360 + 540) % 360 - 180);
+        info.textContent = Math.round(t.s * dpr * 100) + '%' + (deg ? ' · ' + deg + '°' : '') + ' · Fit';
+    }
 };
 
 export { Device };

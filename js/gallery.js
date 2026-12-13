@@ -111,7 +111,8 @@ Gallery.prototype.init = function () {
     this.newProjBgColor.value = utils.rgb2hex(Globals.DEFAULT_CANVAS_COLOR);
     this.sizeTyped = false;
     this.onResize();
-    var typed = function () { that.sizeTyped = true; };
+    // a typed size stays until both fields are cleared; the default then follows the window again
+    var typed = function () { that.sizeTyped = !!(that.newProjWidth.value || that.newProjHeight.value); };
     this.newProjWidth.addEventListener('input', typed, false);
     this.newProjHeight.addEventListener('input', typed, false);
 
@@ -156,6 +157,13 @@ Gallery.prototype.onResize = function () {
     this.newProjWidth.value  = size.width;
     this.newProjHeight.value = size.height;
 };
+
+// A typed width or height: a whole number of pixels within the limits; the default if it is not a number.
+function canvasDimension(value, fallback, min, max) {
+    //--
+    var n = Math.round(Number(value));
+    return (value === '' || !Number.isFinite(n)) ? fallback : Math.min(Math.max(n, min), max);
+}
 
 // The window in device pixels, scaled down uniformly to the largest canvas: a new painting is then
 // drawn 1:1 with the screen's pixels (the fit shows it at 1/devicePixelRatio).
@@ -344,10 +352,17 @@ Gallery.prototype.__newProject = function () {
 
     //--
     this.__unlessUnsaved(function () {
-        var width  = Math.min(Math.max(that.newProjWidth.value, Globals.MIN_CANVAS_WIDTH), Globals.MAX_CANVAS_WIDTH);
-        var height = Math.min(Math.max(that.newProjHeight.value, Globals.MIN_CANVAS_HEIGHT), Globals.MAX_CANVAS_HEIGHT);
+        var size   = defaultCanvasSize();
+        var width  = canvasDimension(that.newProjWidth.value, size.width, Globals.MIN_CANVAS_WIDTH, Globals.MAX_CANVAS_WIDTH);
+        var height = canvasDimension(that.newProjHeight.value, size.height, Globals.MIN_CANVAS_HEIGHT, Globals.MAX_CANVAS_HEIGHT);
         var color  = 0xff000000 | utils.rgba2bgra(utils.hex2rgb(that.newProjBgColor.value));
-        app.device.newProject(width, height, color);
+        try {
+            app.device.newProject(width, height, color);
+        } catch (e) {
+            app.device.isCanvasDirty = false;   // a half-made painting is not worth a save prompt
+            toast('Could not create the painting: ' + describeError(e), {kind: 'error'});
+            return;
+        }
         that.current = null;
 
         //--
