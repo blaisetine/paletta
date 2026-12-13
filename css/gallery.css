@@ -139,7 +139,7 @@
 	display: inline-block;
 	margin: 4px 4px 0px 4px;
 	width: 152px;
-	height: 200px;
+	height: 210px;
 	overflow: hidden;
 }
 
@@ -153,10 +153,12 @@
 
 .fileItem p {
     color: white;
-    font-size: 14px;
+    font-size: 16px;
     margin: 0px;
     padding: 0px;
     white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
     text-align: center;
 }
 

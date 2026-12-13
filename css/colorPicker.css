@@ -70,7 +70,7 @@
 
 #colorPicker-G {
     position:absolute;
-    left:74px;
+    left:82px;
     bottom: 4px;
     vertical-align: middle;
     line-height:24px;
@@ -78,7 +78,7 @@
 
 #colorPicker-B {
     position:absolute;
-    left:143px;
+    left:159px;
     bottom: 4px;
     vertical-align: middle;
     line-height:24px;
@@ -86,10 +86,13 @@
 
 .colorPicker-RGBValue {
 	position: absolute;
+	box-sizing: border-box;
 	cursor: default;
-	width:40px;
+	width: 56px;
+	height: 24px;
 	border:1px solid #7f9db9;
 	padding-left:3px;
+	font: 16px sans-serif;      /* as the other panels' number fields; iOS does not zoom in on focus */
 }
 
 /***************************************************************/
