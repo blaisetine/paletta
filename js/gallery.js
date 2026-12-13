@@ -3,7 +3,7 @@
 import * as utils from './utils.js';
 import { Globals } from './settings.js';
 import { decodeProject } from './projectFile.js';
-import { toast, describeError } from './toast.js';
+import { toast, describeError } from './ui/toast.js';
 
 //--
 var TouchEvent = utils.TouchEvent;

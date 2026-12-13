@@ -1,7 +1,7 @@
 /* Copyright 2014, Blaise Tine. */
 
 import { PageSlider } from './pageSlider.js';
-import { PaintTool } from './paintTools.js';
+import { PaintTool } from '../tools/paintTools.js';
 
 //--
 

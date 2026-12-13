@@ -2,27 +2,27 @@
 
 import { PaintDocument } from './document.js';
 import * as utils from './utils.js';
-import { ColorPicker } from './colorPicker.js';
+import { ColorPicker } from './ui/colorPicker.js';
 import { Device } from './device.js';
-import { EyeDropper } from './eyeDropper.js';
+import { EyeDropper } from './tools/eyeDropper.js';
 import { Gallery } from './gallery.js';
-import { HandTool } from './handTool.js';
+import { HandTool } from './tools/handTool.js';
 import { History, HistoryNext, HistoryPrev } from './history.js';
-import { ImageTool } from './imageTool.js';
-import { Info } from './info.js';
-import { PanelManager } from './panels.js';
+import { ImageTool } from './tools/imageTool.js';
+import { Info } from './ui/info.js';
+import { PanelManager } from './ui/panels.js';
 import { LayerPanel } from './layers.js';
-import { BrushTool, CleanBrushTool, EraserTool, EyeDropperTool, OpacityTool, PaintTool, PaletteKnifeTool, PencilTool } from './paintTools.js';
+import { BrushTool, CleanBrushTool, EraserTool, EyeDropperTool, OpacityTool, PaintTool, PaletteKnifeTool, PencilTool } from './tools/paintTools.js';
 import { Playback } from './playback.js';
 import { Reference } from './reference.js';
 import { Settings } from './settings.js';
 import { CollabUI } from './collab/collabUI.js';
 import { Preferences } from './preferences.js';
 import { ProjectStore } from './storage.js';
-import { toast, describeError } from './toast.js';
-import { Toolbar } from './toolbar.js';
-import { ToolPopover } from './toolPopover.js';
-import { ValuePreview } from './valuePreview.js';
+import { toast, describeError } from './ui/toast.js';
+import { Toolbar } from './ui/toolbar.js';
+import { ToolPopover } from './ui/toolPopover.js';
+import { ValuePreview } from './ui/valuePreview.js';
 
 // The application object is a property of the global object: modules look it up as `app` at run time.
 //--

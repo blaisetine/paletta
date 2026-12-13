@@ -5,7 +5,7 @@
 // toolbar, dragging by the header, keeping them inside the window, and the ways to close them:
 // the close button, the toolbar button, Escape, a tap outside (some panels), a swipe down on phones.
 
-import { TouchEvent } from './touch.js';
+import { TouchEvent } from '../touch.js';
 
 const BASE_Z = 3;          // the toolbar and the start button stack above every panel (css/toolbar.css, main.css)
 const MARGIN = 8;

@@ -15,7 +15,7 @@
 // big-endian layer records.
 
 import { Globals } from './settings.js';
-import { BlendMode } from './blendOps.js';
+import { BlendMode } from './rendering/blendOps.js';
 
 const MAGIC = 0x41544c50;           // "PLTA" read as a little-endian u32
 const VERSION = 1;

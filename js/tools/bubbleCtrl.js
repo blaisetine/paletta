@@ -1,6 +1,6 @@
 /* Copyright 2014, Blaise Tine. */
 
-import * as utils from './utils.js';
+import * as utils from '../utils.js';
 
 //--
 var TouchEvent = utils.TouchEvent;

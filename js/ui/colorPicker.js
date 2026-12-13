@@ -1,7 +1,7 @@
 /* Copyright 2014, Blaise Tine. */
 
-import * as utils from './utils.js';
-import { PaintTool } from './paintTools.js';
+import * as utils from '../utils.js';
+import { PaintTool } from '../tools/paintTools.js';
 
 //--
 var TouchEvent = utils.TouchEvent;

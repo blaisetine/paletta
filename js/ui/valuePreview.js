@@ -1,6 +1,6 @@
 /* Copyright 2014, Blaise Tine. */
 
-import { PaintTool, TOOL_NAMES } from './paintTools.js';
+import { PaintTool, TOOL_NAMES } from '../tools/paintTools.js';
 
 var FLASH_MS = 600;         // how long a keyboard change shows the preview
 var MIN_SWATCH = 64;        // the checkerboard around a small dab

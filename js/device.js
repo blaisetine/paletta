@@ -1,14 +1,14 @@
 /* Copyright 2014, Blaise Tine. */
 
-import { composite } from './composite.js';
+import { composite } from './rendering/composite.js';
 import { StrokeRecorder, markOccupancy } from './tileUndo.js';
 import * as utils from './utils.js';
-import { BlendMode } from './blendOps.js';
-import { PaintTool } from './paintTools.js';
+import { BlendMode } from './rendering/blendOps.js';
+import { PaintTool } from './tools/paintTools.js';
 import { Globals } from './settings.js';
 import { encodeProject, decodeProject } from './projectFile.js';
-import { mixPaintF, mixLightF } from './pigment.js';
-import { discMask } from './brushMask.js';
+import { mixPaintF, mixLightF } from './rendering/pigment.js';
+import { discMask } from './rendering/brushMask.js';
 
 //--
 var TouchEvent = utils.TouchEvent;

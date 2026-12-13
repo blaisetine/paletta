@@ -1,7 +1,7 @@
 // @ts-check
 /* Copyright 2014, Blaise Tine. */
 
-import { TILE_SHIFT, TILE_SIZE } from './tileUndo.js';
+import { TILE_SHIFT, TILE_SIZE } from '../tileUndo.js';
 
 /** @type {Uint8Array} per-tile "out already holds this tile's composite so far" flags, reused */
 let covered = new Uint8Array(128);

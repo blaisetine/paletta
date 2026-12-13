@@ -4,7 +4,7 @@ import { Session } from './session.js';
 import { MediaController } from './media.js';
 import { PointerChannel, PointerOverlay } from './pointer.js';
 import { VideoOverlay, attachRemoteTrack } from './video.js';
-import { toast } from '../toast.js';
+import { toast } from '../ui/toast.js';
 
 const VIEWS = ['collab-idle', 'collab-offering', 'collab-joining', 'collab-connected', 'collab-busy'];
 
