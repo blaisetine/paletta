@@ -871,6 +871,16 @@ Device.prototype.drawPoint = function (x, y, brushSize, opacity) {
     this.__dirtyFrame(x0, y0, x1, y1);
 };
 
+// A pen pressure this high counts as full. Browsers report force / the pen's largest force: Apple
+// Pencil gives about 0.24 for an average touch (force 1 of 4.17), so painting pressure lies near the
+// bottom of the range. With full at twice an average touch, an average stroke is half-way.
+var PEN_FULL_PRESSURE = 0.5;
+
+function penPressure(force) {
+    //--
+    return Math.min(force / PEN_FULL_PRESSURE, 1);
+}
+
 // The pressure curve's output for a sample, in [0, 1]: a pen follows its pressure (a sample at 0, such
 // as at lift-off, keeps the previous one); mouse and touch give 0, the stated size and opacity.
 Device.prototype.__pressure = function (force) {
@@ -879,7 +889,7 @@ Device.prototype.__pressure = function (force) {
         return 0;
     }
     if (force > 0) {
-        this.penPressure = Math.min(force, 1);
+        this.penPressure = penPressure(force);
     }
     return Math.pow(this.penPressure, this.penCurve);
 };
@@ -1548,7 +1558,7 @@ Device.prototype.beginStroke = function (pageX, pageY, pressure, pointerType) {
 
     //--
     this.strokePen = (pointerType == 'pen');
-    this.penPressure = (pressure > 0) ? Math.min(pressure, 1) : 0;     // some pens report 0 at touch-down: the stated values
+    this.penPressure = (pressure > 0) ? penPressure(pressure) : 0;     // some pens report 0 at touch-down: the stated values
     var f = this.__pressure(pressure);
     this.prevBrushSize = this.calcBrushSize(f);
     this.prevOpacity = this.calcOpacity(f);
