@@ -23,6 +23,7 @@
     <link type="text/css" rel="stylesheet" href="css/layers.css" />
     <link type="text/css" rel="stylesheet" href="css/reference.css" />
     <link type="text/css" rel="stylesheet" href="css/settings.css" />
+    <link type="text/css" rel="stylesheet" href="css/collab.css" />
     <link type="text/css" rel="stylesheet" href="css/info.css" />
     <link type="text/css" rel="stylesheet" href="css/panels.css" />
     <link type="text/css" rel="stylesheet" href="css/main.css" />
@@ -60,8 +61,37 @@
             <div id="gallery-footer">© 2022 Blaise Tine</div>
         </div>
         <div id="mainframe" style="display:none">
+            <div id="collab-session-bar">
+              <div id="collab-session-info">
+                <span class="collab-status-dot"></span>
+                <span id="collab-session-label">Connected</span>
+              </div>
+              <div id="collab-session-controls">
+                <button id="collab-mic-btn" class="collab-icon-btn" title="Toggle microphone">
+                  <span class="collab-icon collab-icon-mic"></span>
+                </button>
+                <button id="collab-cam-btn" class="collab-icon-btn" title="Toggle camera">
+                  <span class="collab-icon collab-icon-cam"></span>
+                </button>
+                <button id="collab-keep-btn" class="collab-icon-btn" title="Keep a copy">
+                  <span class="collab-icon collab-icon-keep"></span>
+                </button>
+                <button id="collab-share-btn" class="collab-icon-btn" title="Share picture">
+                  <span class="collab-icon collab-icon-share"></span>
+                </button>
+                <button id="collab-end-session-btn" class="collab-icon-btn collab-icon-btn-danger" title="End / Leave session">
+                  <span class="collab-icon collab-icon-end"></span>
+                </button>
+              </div>
+            </div>
+            <div id="video-overlay" style="display:none;position:absolute;bottom:16px;right:16px;width:160px;height:120px;z-index:20;border-radius:8px;overflow:hidden;background:#000;">
+              <video id="video-overlay-video" autoplay playsinline muted style="width:100%;height:100%;object-fit:cover;"></video>
+            </div>
             <div id="stage"></div>
-            <canvas id="canvas" width="0" height="0" class="canvas_draw">Sorry, your browser doesn't support canvas technology.</canvas>
+            <div style="position:relative;display:inline-block;">
+              <canvas id="canvas" width="0" height="0" class="canvas_draw">Sorry, your browser doesn't support canvas technology.</canvas>
+              <canvas id="pointer-overlay" style="position:absolute;top:0;left:0;pointer-events:none;z-index:10;"></canvas>
+            </div>
             <button id="view-info" hidden title="Fit the painting to the screen (Ctrl+0)"></button>
             <div id="startButton"></div>
             <div id="toolbar" style="display:none">
@@ -128,6 +158,59 @@
                         <legend>Turning the device</legend>
                         <label><input type="checkbox" id="settings-view-rotate"> The painting turns with it and stays as large</label>
                     </fieldset>
+                </div>
+            </div>
+            <div id="collab" style="display:none" class="control panel collab-panel" role="dialog" aria-labelledby="collab-title" aria-modal="true">
+                <div id="collab-header" class="panel-header">
+                    <span id="collab-title" class="panel-title">Collab</span>
+                    <button id="collab-close" class="panel-close" aria-label="Close" title="Close">×</button>
+                </div>
+                <div class="collab-view" id="collab-idle">
+                    <button id="collab-start-btn" class="collab-btn collab-btn-primary">Invite someone</button>
+                    <button id="collab-join-btn" class="collab-btn">Join a session</button>
+                </div>
+                <div class="collab-view" id="collab-offering" style="display:none">
+                    <p class="collab-hint">Share this code with your partner:</p>
+                    <div class="collab-code-row">
+                        <textarea id="collab-offer-code" class="collab-code" readonly spellcheck="false" rows="4"></textarea>
+                        <button id="collab-offer-copy" class="collab-copy-btn" aria-label="Copy">Copy</button>
+                    </div>
+                    <p class="collab-hint">Paste their reply:</p>
+                    <div class="collab-code-row">
+                        <textarea id="collab-answer-input" class="collab-code" spellcheck="false" rows="4" placeholder="Paste answer here…"></textarea>
+                    </div>
+                    <div class="collab-actions">
+                        <button id="collab-answer-connect" class="collab-btn collab-btn-primary">Connect</button>
+                        <button id="collab-offer-cancel" class="collab-btn collab-btn-danger">Cancel</button>
+                    </div>
+                </div>
+                <div class="collab-view" id="collab-joining" style="display:none">
+                    <p class="collab-hint">Paste the invite code:</p>
+                    <div class="collab-code-row">
+                        <textarea id="collab-offer-input" class="collab-code" spellcheck="false" rows="4" placeholder="Paste invite code here…"></textarea>
+                    </div>
+                    <div class="collab-actions" id="collab-join-generate-row">
+                        <button id="collab-join-generate" class="collab-btn collab-btn-primary">Generate reply</button>
+                        <button id="collab-join-cancel" class="collab-btn collab-btn-danger">Cancel</button>
+                    </div>
+                    <div id="collab-join-answer-row" style="display:none">
+                        <p class="collab-hint">Share this reply with your partner:</p>
+                        <div class="collab-code-row">
+                            <textarea id="collab-join-answer-code" class="collab-code" readonly spellcheck="false" rows="4"></textarea>
+                            <button id="collab-join-answer-copy" class="collab-copy-btn" aria-label="Copy">Copy</button>
+                        </div>
+                        <p class="collab-hint collab-waiting">Waiting for partner to connect…</p>
+                    </div>
+                </div>
+                <div class="collab-view" id="collab-connected" style="display:none">
+                    <div class="collab-status">
+                        <span class="collab-status-dot"></span>
+                        <span id="collab-status-text">Connected</span>
+                    </div>
+                    <button id="collab-end-btn" class="collab-btn collab-btn-danger">End session</button>
+                </div>
+                <div class="collab-view" id="collab-busy" style="display:none">
+                    <p class="collab-hint" id="collab-busy-msg">Connecting…</p>
                 </div>
             </div>
             <div id="colorPicker" style="display:none" class="control panel" role="dialog" aria-label="Colour">

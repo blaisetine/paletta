@@ -637,4 +637,37 @@ Gallery.prototype.__downloadImage = function () {
     }
 };
 
+Gallery.prototype.saveSession = async function(device, name) {
+    if (!app.storage.available) {
+        throw new Error('Storage unavailable');
+    }
+    var target = this.current;
+    var projectName = (target && target.name) ? target.name : (name || 'collab-autosave');
+    var blob = await device.createStorageData(projectName);
+    var record = await app.storage.save(target ? target.id : null, blob);
+    var oldThumb = target ? target.thumb : null;
+    var project = this.__makeProjectFile(target, record);
+    if (oldThumb && oldThumb.parentNode === this.files) {
+        this.files.replaceChild(project.thumb, oldThumb);
+    } else if (!target) {
+        this.files.insertBefore(project.thumb, this.files.firstChild.nextSibling);
+    }
+    this.current = project;
+    device.isCanvasDirty = false;
+    return record;
+};
+
+Gallery.prototype.saveCopy = async function(device, name) {
+    if (!app.storage.available) {
+        throw new Error('Storage unavailable');
+    }
+    var projectName = name || (this.current ? this.current.name + ' (copy)' : 'collab copy');
+    var blob = await device.createStorageData(projectName);
+    var record = await app.storage.save(null, blob);
+    var project = this.__makeProjectFile(null, record);
+    this.files.insertBefore(project.thumb, this.files.firstChild.nextSibling);
+    return record;
+};
+
 export { Gallery };
+

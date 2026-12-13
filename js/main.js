@@ -16,6 +16,7 @@ import { BrushTool, CleanBrushTool, EraserTool, EyeDropperTool, OpacityTool, Pai
 import { Playback } from './playback.js';
 import { Reference } from './reference.js';
 import { Settings } from './settings.js';
+import { CollabUI } from './collab/collabUI.js';
 import { Preferences } from './preferences.js';
 import { ProjectStore } from './storage.js';
 import { toast, describeError } from './toast.js';
@@ -28,6 +29,7 @@ import { ValuePreview } from './valuePreview.js';
 var Application = function () {
     //--
     this.settings     = new Settings();
+    this.collabUI     = new CollabUI();
     this.logger       = null;//new Worker('src/logger.js');
     this.playback     = new Playback(new URLSearchParams(window.location.search).get('playback'));
     this.touch        = new utils.Touch();
