@@ -192,7 +192,7 @@ var Device = function () {
     this.eraserWidth = 0;
     this.knifeWidth = 0;
     this.toolSizes = [];    // CSS px per paint tool, as given to setBrushSize
-    this.opacity = 0;
+    this.toolOpacity = [];  // percent per paint tool (`opacity` is the current tool's)
     this.brushColor = 0x0;
     this.loading = Globals.DEFAULT_BRUSH_LOAD;
     this.maxBrushSize = utils.ceilE(Globals.MAX_BRUSH_SIZE * window.devicePixelRatio);
@@ -284,8 +284,13 @@ Device.prototype.init = function () {
     this.initPaintTools();
 };
 
-// Canvas size, background, layers and the active layer are read from the document.
+// Canvas size, background, layers and the active layer are read from the document; `opacity` is the
+// current paint tool's (percent).
 Object.defineProperties(Device.prototype, {
+    opacity: {
+        get: function () { return this.getBrushOpacity(); },
+        set: function (v) { this.toolOpacity[this.paintTool] = v; },
+    },
     canvasWidth:      { get: function () { return this.doc.width; } },
     canvasHeight:     { get: function () { return this.doc.height; } },
     bgColor:          { get: function () { return this.doc.bgColor; } },
@@ -345,7 +350,9 @@ Device.prototype.initPaintTools = function () {
     this.setBrushSize(PaintTool.PENCIL, Globals.DEFAULT_PENCIL_SIZE);
     this.setBrushSize(PaintTool.ERASER, Globals.DEFAULT_ERASER_SIZE);
     this.setBrushSize(PaintTool.KNIFE, Globals.DEFAULT_KNIFE_SIZE);
-    this.setBrushOpacity(100);
+    [PaintTool.BRUSH, PaintTool.PENCIL, PaintTool.ERASER, PaintTool.KNIFE].forEach(function (tool) {
+        this.setBrushOpacity(100, tool);
+    }, this);
 };
 
 Device.prototype.createBrushBuffer = function (paintSize) {
@@ -657,19 +664,30 @@ Device.prototype.setBlending = function (percent) {
     this.loading = Math.round(Math.max(0, Math.min(percent, 100)) * 0x10000 / 100);
 };
 
-Device.prototype.getBrushOpacity = function () {
+// Each painting tool keeps its own opacity, like its size; a tool defaults to the current one.
+Device.prototype.getBrushOpacity = function (paintTool) {
     //--
-    return this.opacity;
+    var v = this.toolOpacity[(paintTool === undefined) ? this.paintTool : paintTool];
+    return (v === undefined) ? 100 : v;
 };
 
-Device.prototype.setBrushOpacity = function (opacity) {
+Device.prototype.setBrushOpacity = function (opacity, paintTool) {
     //--
-    app.trace('{"id":"setBrushOpacity","opacity":' + opacity + '}');
+    var tool = (paintTool === undefined) ? this.paintTool : paintTool;
+    app.trace('{"id":"setBrushOpacity","opacity":' + opacity + ',"paintTool":' + tool + '}');
     //--
-    this.opacity = opacity;
+    this.toolOpacity[tool] = opacity;
     if (app.preferences) {
-        app.preferences.save('tool.opacity', opacity);
+        app.preferences.save('tool.opacity', Array.from(this.toolOpacity, function (v) { return v === undefined ? null : v; }));
     }
+};
+
+// The on-screen diameter (CSS px) of a dab of `size`: the canvas px it covers, at the view's scale.
+Device.prototype.dabScreenDiameter = function (size) {
+    //--
+    var dpr = window.devicePixelRatio || 1;
+    var s = this.cvTransform ? this.cvTransform.s : 1 / dpr;
+    return Math.min(Math.ceil(size * dpr), this.maxBrushSize) * s;
 };
 
 Device.prototype.getBrushSize = function (paintTool) {

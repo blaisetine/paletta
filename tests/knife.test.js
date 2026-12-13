@@ -13,6 +13,7 @@ const at = (layer, x, y = 30) => { const c = layer.colorBuffer[x + y * W]; retur
 function setup(mixing = 'paint') {
   const { device, layer } = makeDevice(1, W, H);
   device.setMixing(mixing);
+  device.setPaintTool(PaintTool.KNIFE);     // each tool has its own opacity: set the knife's
   device.opacity = 100;
   return { device, layer };
 }

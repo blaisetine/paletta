@@ -24,6 +24,7 @@ export function battery(tool, dpr, setup, ground) {
   const rnd = (n) => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return (seed >>> 8) % n; };   // the low bits of this LCG cycle fast
   const { device, layer } = makeDevice(dpr, W, H);
   if (setup) setup(device);
+  device.setPaintTool(tool);                                   // each tool has its own opacity: set this one's
   device.opacity = 100;
   layer.colorBuffer.fill(0xff3060c0);                          // an opaque ground for the brush to pick up
   if (ground) ground(layer.colorBuffer);
@@ -103,7 +104,7 @@ describe('pencil and eraser spacing (3.1)', () => {
           for (let i = 0; i < n; i++) { pts.push([x + rnd(100) / 100, y + rnd(100) / 100]); x += rnd(61) - 30; y += rnd(61) - 30; }
           const ramp = k & 1, p0 = (1 + rnd(100)) / 100;
           const pressure = ramp ? (i) => Math.min(1, p0 + i * 0.07) : () => 0.5;
-          for (const { device } of [ref, spaced]) { device.setBrushColor(color); device.opacity = opacity; stroke(device, tool, size, pts, pressure); }
+          for (const { device } of [ref, spaced]) { device.setBrushColor(color); device.setPaintTool(tool); device.opacity = opacity; stroke(device, tool, size, pts, pressure); }
           const a = ref.layer.colorBuffer, b = spaced.layer.colorBuffer, st = stats[ramp];
           for (let i = 0; i < a.length; i++) {
             if (a[i] === 0xff3060c0 && b[i] === 0xff3060c0) continue;

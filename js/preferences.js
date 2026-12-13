@@ -21,7 +21,8 @@ const HEX = /^#[0-9a-f]{6}$/i;
 /** @type {Record<string, (v: any) => boolean>} */
 const VALID = {
     'tool.sizes': (v) => Array.isArray(v) && v.length <= 8 && v.every((s) => s === null || inRange(s, 1, Globals.MAX_BRUSH_SIZE)),
-    'tool.opacity': (v) => inRange(v, 0, 100),
+    // per paint tool; a single number (older versions) is every tool's
+    'tool.opacity': (v) => inRange(v, 0, 100) || (Array.isArray(v) && v.length <= 8 && v.every((o) => o === null || inRange(o, 0, 100))),
     'brush.color': (v) => isInt(v, 0, 0xffffff),
     'swatches': (v) => Array.isArray(v) && v.length <= 64 && v.every((c) => c === '' || (typeof c === 'string' && HEX.test(c))),
     'reference.image': (v) => typeof Blob !== 'undefined' && v instanceof Blob && v.size > 0,

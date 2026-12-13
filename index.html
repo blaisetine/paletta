@@ -18,6 +18,7 @@
     <link type="text/css" rel="stylesheet" href="css/common.css" />
     <link type="text/css" rel="stylesheet" href="css/colorPicker.css" />
     <link type="text/css" rel="stylesheet" href="css/toolbar.css" />
+    <link type="text/css" rel="stylesheet" href="css/toolPopover.css" />
     <link type="text/css" rel="stylesheet" href="css/gallery.css" />
     <link type="text/css" rel="stylesheet" href="css/layers.css" />
     <link type="text/css" rel="stylesheet" href="css/reference.css" />
@@ -153,6 +154,41 @@
                     </div>
                 </div>
                 <div id="colorPicker-swatches" style="display:none"></div>
+            </div>
+            <div id="toolPopover" style="display:none" class="control panel" role="dialog" aria-labelledby="toolPopover-title">
+                <div class="panel-header">
+                    <span id="toolPopover-title" class="panel-title">Brush</span>
+                    <button id="toolPopover-close" class="panel-close" aria-label="Close" title="Close">×</button>
+                </div>
+                <div class="panel-body">
+                    <div class="value-swatch"><div id="toolPopover-dab" class="value-dab"></div></div>
+                    <fieldset>
+                        <legend>Size</legend>
+                        <input id="toolPopover-size-slider" type="range" min="0" step="1" aria-label="Size">
+                        <div class="toolPopover-row">
+                            <button type="button" class="toolPopover-step" data-value="size" data-step="-1" aria-label="Smaller">−</button>
+                            <input id="toolPopover-size-value" class="inputtext" type="number" inputmode="numeric" min="1" step="1" aria-label="Size in px">
+                            <span class="toolPopover-unit">px</span>
+                            <button type="button" class="toolPopover-step" data-value="size" data-step="1" aria-label="Larger">+</button>
+                        </div>
+                        <div id="toolPopover-size-presets" class="toolPopover-presets"></div>
+                    </fieldset>
+                    <fieldset>
+                        <legend>Opacity</legend>
+                        <input id="toolPopover-opacity-slider" type="range" min="0" max="100" step="1" aria-label="Opacity">
+                        <div class="toolPopover-row">
+                            <button type="button" class="toolPopover-step" data-value="opacity" data-step="-1" aria-label="Less opaque">−</button>
+                            <input id="toolPopover-opacity-value" class="inputtext" type="number" inputmode="numeric" min="0" max="100" step="1" aria-label="Opacity in %">
+                            <span class="toolPopover-unit">%</span>
+                            <button type="button" class="toolPopover-step" data-value="opacity" data-step="1" aria-label="More opaque">+</button>
+                        </div>
+                        <div id="toolPopover-opacity-presets" class="toolPopover-presets"></div>
+                    </fieldset>
+                </div>
+            </div>
+            <div id="valuePreview" hidden aria-live="polite">
+                <div class="value-swatch"><div class="value-dab"></div></div>
+                <div class="value-label"></div>
             </div>
             <div id="eyeDropper" style="display:none"></div>
         </div>

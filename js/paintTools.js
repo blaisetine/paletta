@@ -16,21 +16,82 @@ var PaintTool = {
 
 ///////////////////////////////////////////////////////////////////////////////
 
+// The tools with a size and an opacity, and their names in the preview and the popover.
+var VALUE_TOOLS = [PaintTool.BRUSH, PaintTool.PENCIL, PaintTool.ERASER, PaintTool.KNIFE];
+var TOOL_NAMES = ['Brush', 'Pencil', 'Eraser', '', '', 'Palette knife'];
+
+// The tool whose opacity the opacity button and the shortcuts change: the current one, or the brush
+// while a tool without one (the eyedropper, the hand) is selected.
+function valueTool(paintTool) {
+    //--
+    return (VALUE_TOOLS.indexOf(paintTool) >= 0) ? paintTool : PaintTool.BRUSH;
+}
+
+// Size drags are logarithmic: each SIZE_TRAVEL px multiplies the size by SIZE_GROWTH, so small sizes
+// get fine control and large ones still move quickly (about 750 px from 1 to 64, 180 px from 24 to 64).
+var SIZE_GROWTH = 1.25;
+var SIZE_TRAVEL = 40;
+
+function sizeMap(start, dx) {
+    //--
+    return start * Math.pow(SIZE_GROWTH, dx / SIZE_TRAVEL);
+}
+
+// One size step up (dir > 0) or down: a SIZE_GROWTH factor, at least 1 px.
+function sizeStep(size, dir) {
+    //--
+    var v = (dir > 0) ? Math.max(size + 1, Math.round(size * SIZE_GROWTH))
+                      : Math.min(size - 1, Math.round(size / SIZE_GROWTH));
+    return Math.min(Math.max(v, 1), Globals.MAX_BRUSH_SIZE);
+}
+
+///////////////////////////////////////////////////////////////////////////////
+
 var PaintToolBase = function (paintTool) {
     //--
     this.paintTool = paintTool;
 };
 
+// A sideways drag on the button selects the tool and changes its size.
 PaintToolBase.prototype.onTouch = function (event, start) {
     //--
+    app.toolPopover.closeUnless(this.paintTool);
     app.toolbar.selectPaintTool(this.paintTool);
     this.bubbleCtrl.onTouch(event, start);
 };
 
+// The first tap selects the tool; a tap on the selected tool opens (or closes) its popover.
 PaintToolBase.prototype.onClick = function (event) {
     //--
+    var selected = (app.toolbar.paintTool == this.paintTool);
     app.toolbar.selectPaintTool(this.paintTool);
-    this.bubbleCtrl.onClick(event);
+    if (selected) {
+        app.toolPopover.toggle(this.paintTool);
+    } else {
+        app.toolPopover.closeUnless(this.paintTool);
+    }
+};
+
+PaintToolBase.prototype.init = function () {
+    //--
+    var that = this;
+    this.bubbleCtrl = new BubbleCtrl(0, 1, Globals.MAX_BRUSH_SIZE, sizeMap);
+    this.bubbleCtrl.init(
+        function (handler) {
+            that.widget.toolbar.pageSlider.setTouchHandler(handler);
+        },
+        function () {
+            return app.device.getBrushSize(that.paintTool);
+        },
+        function (value) {
+            app.device.setBrushSize(that.paintTool, value);
+            app.toolPopover.render();
+        },
+        function (value) {
+            app.valuePreview.show(that.paintTool, 'size', value);
+        }
+    );
+    this.bubbleCtrl.onEnd = function () { app.valuePreview.hide(); };
 };
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -38,92 +99,30 @@ PaintToolBase.prototype.onClick = function (event) {
 var BrushTool = function () {
     //--
     PaintToolBase.call(this, PaintTool.BRUSH);
-    //--
-    this.bubbleCtrl = new BubbleCtrl(1/4, 1, Globals.MAX_BRUSH_SIZE);
 };
 
 BrushTool.prototype = new PaintToolBase();
 BrushTool.prototype.constructor = BrushTool;
-
-BrushTool.prototype.init = function () {
-    //--
-    var that = this;
-
-    //--
-    this.bubbleCtrl.init(
-        function (handler) {
-            that.widget.toolbar.pageSlider.setTouchHandler(handler);
-        },
-        function () {
-            return app.device.getBrushSize(that.paintTool);
-        },
-        function (value) {
-            app.device.setBrushSize(that.paintTool, value);
-        },
-        null
-    );
-};
 
 ///////////////////////////////////////////////////////////////////////////////
 
 var PencilTool = function () {
     //--
     PaintToolBase.call(this, PaintTool.PENCIL);
-    //--
-    this.bubbleCtrl = new BubbleCtrl(1/4, 1, Globals.MAX_BRUSH_SIZE);
 };
 
 PencilTool.prototype = new PaintToolBase();
 PencilTool.prototype.constructor = PencilTool;
-
-PencilTool.prototype.init = function () {
-    //--
-    var that = this;
-
-    //--
-    this.bubbleCtrl.init(
-        function (handler) {
-            that.widget.toolbar.pageSlider.setTouchHandler(handler);
-        },
-        function () {
-            return app.device.getBrushSize(that.paintTool);
-        },
-        function (value) {
-            app.device.setBrushSize(that.paintTool, value);
-        },
-        null
-    );
-};
 
 ///////////////////////////////////////////////////////////////////////////////
 
 var EraserTool = function () {
     //--
     PaintToolBase.call(this, PaintTool.ERASER);
-    //--
-    this.bubbleCtrl = new BubbleCtrl(1/4, 1, Globals.MAX_BRUSH_SIZE);
 };
 
 EraserTool.prototype = new PaintToolBase();
 EraserTool.prototype.constructor = EraserTool;
-
-EraserTool.prototype.init = function () {
-    //--
-    var that = this;
-    //--
-    this.bubbleCtrl.init(
-        function (handler) {
-            that.widget.toolbar.pageSlider.setTouchHandler(handler);
-        },
-        function () {
-            return app.device.getBrushSize(that.paintTool);
-        },
-        function (value) {
-            app.device.setBrushSize(that.paintTool, value);
-        },
-        null
-    );
-};
 
 ///////////////////////////////////////////////////////////////////////////////
 
@@ -131,13 +130,10 @@ EraserTool.prototype.init = function () {
 var PaletteKnifeTool = function () {
     //--
     PaintToolBase.call(this, PaintTool.KNIFE);
-    //--
-    this.bubbleCtrl = new BubbleCtrl(1/4, 1, Globals.MAX_BRUSH_SIZE);
 };
 
 PaletteKnifeTool.prototype = new PaintToolBase();
 PaletteKnifeTool.prototype.constructor = PaletteKnifeTool;
-PaletteKnifeTool.prototype.init = EraserTool.prototype.init;
 
 ///////////////////////////////////////////////////////////////////////////////
 
@@ -167,9 +163,11 @@ EyeDropperTool.prototype.close = function () {
 
 ///////////////////////////////////////////////////////////////////////////////
 
+// The opacity button: a sideways drag changes the opacity of the current tool (valueTool), 0.4 % a
+// px; a tap opens the popover.
 var OpacityTool = function () {
     //--
-    this.bubbleCtrl = new BubbleCtrl(1/2, 0, 100);
+    this.bubbleCtrl = new BubbleCtrl(0.4, 0, 100);
 };
 
 OpacityTool.prototype.init = function () {
@@ -182,13 +180,17 @@ OpacityTool.prototype.init = function () {
             that.widget.toolbar.pageSlider.setTouchHandler(handler);
         },
         function () {
-            return app.device.getBrushOpacity();
+            return app.device.getBrushOpacity(valueTool(app.device.paintTool));
         },
         function (value) {
-            app.device.setBrushOpacity(value);
+            app.device.setBrushOpacity(value, valueTool(app.device.paintTool));
+            app.toolPopover.render();
         },
-        null
+        function (value) {
+            app.valuePreview.show(valueTool(app.device.paintTool), 'opacity', value);
+        }
     );
+    this.bubbleCtrl.onEnd = function () { app.valuePreview.hide(); };
 };
 
 OpacityTool.prototype.onTouch = function (event, start) {
@@ -198,7 +200,7 @@ OpacityTool.prototype.onTouch = function (event, start) {
 
 OpacityTool.prototype.onClick = function (event) {
     //--
-    this.bubbleCtrl.onClick(event);
+    app.toolPopover.toggle(valueTool(app.device.paintTool), this.widget.button);
 };
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -224,4 +226,4 @@ CleanBrushTool.prototype.isDirty = function (isDirty) {
     app.toolbar.disable(this.widget, !isDirty);
 };
 
-export { PaintTool, PaintToolBase, BrushTool, PencilTool, EraserTool, PaletteKnifeTool, EyeDropperTool, OpacityTool, CleanBrushTool };
+export { PaintTool, VALUE_TOOLS, TOOL_NAMES, valueTool, sizeMap, sizeStep, PaintToolBase, BrushTool, PencilTool, EraserTool, PaletteKnifeTool, EyeDropperTool, OpacityTool, CleanBrushTool };

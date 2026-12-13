@@ -12,7 +12,7 @@ import { ImageTool } from './imageTool.js';
 import { Info } from './info.js';
 import { PanelManager } from './panels.js';
 import { LayerPanel } from './layers.js';
-import { BrushTool, CleanBrushTool, EraserTool, EyeDropperTool, OpacityTool, PaletteKnifeTool, PencilTool } from './paintTools.js';
+import { BrushTool, CleanBrushTool, EraserTool, EyeDropperTool, OpacityTool, PaintTool, PaletteKnifeTool, PencilTool } from './paintTools.js';
 import { Playback } from './playback.js';
 import { Reference } from './reference.js';
 import { Settings } from './settings.js';
@@ -20,6 +20,8 @@ import { Preferences } from './preferences.js';
 import { ProjectStore } from './storage.js';
 import { toast, describeError } from './toast.js';
 import { Toolbar } from './toolbar.js';
+import { ToolPopover } from './toolPopover.js';
+import { ValuePreview } from './valuePreview.js';
 
 // The application object is a property of the global object: modules look it up as `app` at run time.
 //--
@@ -56,6 +58,8 @@ var Application = function () {
     this.historyPrev  = new HistoryPrev();
     this.historyNext  = new HistoryNext();        
     this.info         = new Info();
+    this.valuePreview = new ValuePreview();
+    this.toolPopover  = new ToolPopover();
 };
 
 // A toast while an old Paletta tab keeps the database from upgrading.
@@ -177,6 +181,8 @@ Application.prototype.start = async function () {
     this.device.init();
     this.panels.init();
     this.toolbar.init();
+    this.valuePreview.init();
+    this.toolPopover.init();
     this.eyeDropper.init();
     this.history.init();
     await this.restorePreferences();
@@ -219,8 +225,17 @@ Application.prototype.restorePreferences = async function () {
             }
         });
     }
-    if (v['tool.opacity'] !== undefined) {
-        device.setBrushOpacity(v['tool.opacity']);
+    var opacity = v['tool.opacity'];
+    if (typeof opacity === 'number') {
+        [PaintTool.BRUSH, PaintTool.PENCIL, PaintTool.ERASER, PaintTool.KNIFE].forEach(function (tool) {
+            device.setBrushOpacity(opacity, tool);
+        });
+    } else if (opacity) {
+        opacity.forEach(function (o, tool) {
+            if (o !== null) {
+                device.setBrushOpacity(o, tool);
+            }
+        });
     }
     if (v['brush.color'] !== undefined) {
         this.colorPicker.setColor(v['brush.color']);      // the picker's display follows
