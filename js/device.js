@@ -535,6 +535,12 @@ Device.prototype.setMixing = function (mode) {
     this.__mix = (this.mixing == 'light') ? mixLightF : mixPaintF;
 };
 
+// How much of the paint under the brush it takes up per newly covered pixel, in percent.
+Device.prototype.setBlending = function (percent) {
+    //--
+    this.loading = Math.round(Math.max(0, Math.min(percent, 100)) * 0x10000 / 100);
+};
+
 Device.prototype.getBrushOpacity = function () {
     //--
     return this.opacity;

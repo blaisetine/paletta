@@ -29,6 +29,7 @@ const VALID = {
     'reference.view': (v) => v && isNum(v.tx) && isNum(v.ty) && isNum(v.s) && v.s > 0 && isNum(v.r),
     'note.standalone': (v) => v === true,
     'brush.mixing': (v) => v === 'paint' || v === 'light',
+    'brush.blending': (v) => inRange(v, 0, 100),
     'pen.curve': (v) => v === 'soft' || v === 'medium' || v === 'firm',
     'pen.size': (v) => typeof v === 'boolean',
     'pen.opacity': (v) => typeof v === 'boolean',

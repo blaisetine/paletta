@@ -70,6 +70,8 @@ test.describe('panels on a tablet', () => {
       expect(await coveredButtons(page)).toEqual([]);
     }
     // a panel dragged over the toolbar stays under it
+    await page.keyboard.press('Escape');                                   // settings, then reference, may cover the layers header
+    await page.keyboard.press('Escape');
     await dragBy(page, '#layers-title', -400, 0);
     expect((await rectOf(page, '#layers')).left).toBeLessThan(toolbarRight);
     expect(await coveredButtons(page)).toEqual([]);
