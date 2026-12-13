@@ -32,7 +32,10 @@ test.describe('settings', () => {
     await page.mouse.move(grip.x + grip.width / 2, grip.y + grip.height / 2); await page.mouse.down();
     await page.mouse.move(grip.x + 60, grip.y + 40, { steps: 5 }); await page.mouse.up();
     const size = await page.evaluate(() => { const r = document.getElementById('reference').getBoundingClientRect(); return [r.width, r.height]; });
-    await page.evaluate(() => app.reference.updateTransform({ tx: 5, ty: 6, s: 1.5, r: 0.25 }));   // the resize re-fits the image
+    // the resize reloads the image and re-fits it when it has loaded: wait for that, or the fit would
+    // land after the view set below and replace it
+    await page.waitForFunction(() => app.reference.cvTransform.s === 1 && app.reference.cvTransform.r === 0);
+    await page.evaluate(() => app.reference.updateTransform({ tx: 5, ty: 6, s: 1.5, r: 0.25 }));
     await page.waitForTimeout(800);                    // writes are debounced
 
     await boot(page);
