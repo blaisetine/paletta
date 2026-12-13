@@ -46,6 +46,39 @@ describe('repeated taps', () => {
   });
 });
 
+describe('smearing', () => {
+  // a red block (x < 100) on white; a clean white brush drags from inside the red out across the white
+  const smear = (mixing, size) => {
+    const W = 400, H = 60;
+    const { device, layer } = makeDevice(1, W, H);
+    device.setMixing(mixing);
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) layer.colorBuffer[x + y * W] = x < 100 ? 0xff0000ff : 0xffffffff;
+    device.setBrushColor(0xffffff); device.cleanBrush(); device.opacity = 100;
+    const pts = []; for (let x = 60; x <= 380; x += 4) pts.push([x, 30]);
+    stroke(device, PaintTool.BRUSH, size, pts, null, 'mouse');
+    return { device, g: (x) => (layer.colorBuffer[x + 30 * W] >> 8) & 0xff };
+  };
+
+  it('the brush carries the red out and then clears to the canvas white (no stuck tint)', () => {
+    for (const mixing of ['paint', 'light']) for (const size of [24, 48]) {
+      const { g } = smear(mixing, size);
+      expect(g(130), `${mixing} ${size}`).toBeLessThan(220);      // red carried past the block
+      expect(g(370), `${mixing} ${size}`).toBeGreaterThanOrEqual(254);
+    }
+  });
+
+  it('a cancelled stroke puts the unrounded brush state back exactly', () => {
+    const { device } = smear('paint', 24);
+    const before = [Float32Array.from(device.cbrushBuffer), Float32Array.from(device.cbrushBufferP)];
+    device.setPaintTool(PaintTool.BRUSH);
+    device.beginStroke(30, 30, 0.5);                                      // across the red: the state changes
+    for (let x = 34; x < 160; x += 4) device.moveStroke(x, 30, 0.5);
+    device.cancelStroke();
+    expect(device.cbrushBuffer.every((v, i) => Object.is(v, before[0][i]))).toBe(true);
+    expect(device.cbrushBufferP.every((v, i) => Object.is(v, before[1][i]))).toBe(true);
+  });
+});
+
 describe('tile-diff undo (1.3)', () => {
   const W = 200, H = 150;
   const tools = [PaintTool.PENCIL, PaintTool.BRUSH, PaintTool.ERASER];

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { mixPaint, mixLight, toCode, MIN_REFLECTANCE, __test } from '../js/pigment.js';
+import { mixPaint, mixLight, mixPaintF, mixLightF, toCode, MIN_REFLECTANCE, __test } from '../js/pigment.js';
 import * as tables from '../js/pigmentTables.js';
 import { computeTables } from '../scripts/pigment-tables.mjs';
 
@@ -109,6 +109,36 @@ describe('pigment mixing (3.3)', () => {
       const D = Math.hypot(br - ar, bg - ag, bb - ab), d = Math.hypot(cr - ar, cg - ag, cb - ab);
       expect(Math.abs(d - t * D), `${unpack(a)} ${unpack(b)} ${t}`).toBeLessThanOrEqual(0.001 * D + 1);
     }
+  });
+
+  it('unrounded mixes: the rounded result is the packed mix; a colour mixed with itself is itself', () => {
+    const out = new Float64Array(3);
+    for (const [mix, mixF] of [[mixPaint, mixPaintF], [mixLight, mixLightF]]) {
+      for (let i = 0; i < 3000; i++) {
+        const a = rnd(0x1000000), b = rnd(0x1000000), t = i % 2 ? 1638 / 65536 : 0.5;
+        mixF(a, b, t, out);
+        const c = unpack(mix(a, b, t));
+        for (let k = 0; k < 3; k++) expect(Math.abs(out[k] - c[k]), `${unpack(a)} ${unpack(b)} ${t}`).toBeLessThanOrEqual(1);
+        mixF(a, a, t, out);
+        expect(Array.from(out)).toEqual(unpack(a));
+      }
+    }
+  });
+
+  it('unrounded mixes: repeated small pickups reach the target (8-bit ones stall 20+ codes short)', () => {
+    const out = new Float64Array(3);
+    for (const mixF of [mixPaintF, mixLightF]) {
+      let c = [255, 0x90, 0x90];
+      for (let n = 0; n < 400; n++) {
+        const r = c.map(Math.round);
+        mixF((r[2] << 16) | (r[1] << 8) | r[0], 0xffffff, 1638 / 65536, out);
+        c = c.map((v, k) => out[k] + (v - r[k]) * (1 - 1638 / 65536));
+      }
+      expect(Math.round(c[1]), mixF.name).toBeGreaterThanOrEqual(254);
+    }
+    let packed = 0x9090ff;
+    for (let n = 0; n < 400; n++) packed = mixLight(packed, 0xffffff, 1638 / 65536);
+    expect(unpack(packed)[1]).toBeLessThan(240);              // the stall the brush state works around
   });
 
   it('the brush fades over as many pickups as before, light over dark and dark over light (B2)', () => {
