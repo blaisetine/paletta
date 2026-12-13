@@ -123,6 +123,7 @@ function ksOf(color) {
 
 // The pair being mixed, set up once per solve.
 let ka = new Float64Array(N), kb = ka;                  // paint: K/S of each colour
+const kaOwn = new Float64Array(N);                      // a's K/S when b's evicted it from the cache
 const la = new Float64Array(3), lb = new Float64Array(3);  // light: linear values
 const point = new Float64Array(3);
 
@@ -133,7 +134,14 @@ const point = new Float64Array(3);
 
 /** @type {Model} */
 const paintModel = {
-    prepare(a, b) { ka = ksOf(a); kb = ksOf(b); },
+    prepare(a, b) {
+        ka = ksOf(a);
+        kb = ksOf(b);
+        if (ka === kb) {                    // a and b share a cache slot: the row now holds b
+            kubelkaMunk(SRGB_TO_LINEAR[a & 0xff], SRGB_TO_LINEAR[(a >> 8) & 0xff], SRGB_TO_LINEAR[(a >> 16) & 0xff], kaOwn);
+            ka = kaOwn;
+        }
+    },
     at(s) {
         let lr = 0, lg = 0, lbl = 0;
         for (let i = 0; i < N; ++i) {

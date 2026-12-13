@@ -61,6 +61,18 @@ describe('pigment mixing (3.3)', () => {
     }
   });
 
+  it('paint: colours that share a K/S cache slot still mix by the pickup weight (no jump to the target)', () => {
+    // each of these shares white's slot in the 4096-entry K/S cache; a 2.5% pickup used to return white
+    const white = 0xffffff;
+    for (const a of [0xd7d3e6, 0xe4c5e9, 0xc9c6ea, 0xdfdffc]) {
+      const got = unpack(mixPaint(a, white, 1638 / 65536)), from = unpack(a);
+      for (let k = 0; k < 3; k++) {
+        expect(got[k], a.toString(16)).toBeGreaterThanOrEqual(from[k]);
+        expect(got[k] - from[k], a.toString(16)).toBeLessThanOrEqual(Math.ceil((255 - from[k]) * 0.05));
+      }
+    }
+  });
+
   it('paint: yellow + blue is green, red + yellow is orange, red + blue is a dark purple', () => {
     const yb = unpack(mixPaint(pack([255, 255, 0]), pack([0, 0, 255]), 0.5));
     expect(hue(yb)).toBeGreaterThanOrEqual(90); expect(hue(yb)).toBeLessThanOrEqual(180);
