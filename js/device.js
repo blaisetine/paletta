@@ -1922,8 +1922,15 @@ Device.prototype.__cancelCore = function () {
 // The local painter's stroke settings, as a stroke begins (see StrokeEvent.STATE).
 Device.prototype.__strokeState = function () {
     //--
+    // Capture the brush footprint so remote replays start from the exact same brush state.
+    // cbrushBufferP holds the most-recently-written corner (the carry into the next stroke).
+    var n = this.cbrushSize + 1, stride = this.maxBrushSize + 1;
+    var fp = new Float32Array(n * n * 3);
+    for (var r = 0; r < n; ++r)
+        fp.set(this.cbrushBufferP.subarray(r * stride * 3, (r * stride + n) * 3), r * n * 3);
     return { tool: this.paintTool, color: this.brushColor, mixing: (this.mixing == 'light') ? 1 : 0,
-             loading: this.loading, knifePickup: this.knifePickup, dabSpacing: this.dabSpacing };
+             loading: this.loading, knifePickup: this.knifePickup, dabSpacing: this.dabSpacing,
+             brushSize: this.cbrushSize, brushFootprint: fp };
 };
 
 Device.prototype.__sinkState = function () {
@@ -2075,6 +2082,14 @@ Device.prototype.remoteBegin = function (ctx, state, layer) {
         this.__applyState(state.tool, state.color, state.mixing, state.loading);
         this.knifePickup = state.knifePickup;
         this.dabSpacing = state.dabSpacing;
+        // Restore the brush footprint captured at stroke start so the remote replay starts
+        // from the same brush state as the original stroke (including cross-stroke carry).
+        if (state.brushFootprint) {
+            var n = state.brushSize + 1, stride = this.maxBrushSize + 1;
+            for (var r = 0; r < n; ++r)
+                this.cbrushBufferP.set(state.brushFootprint.subarray(r * n * 3, (r + 1) * n * 3), r * stride * 3);
+            this.cbrushSize = state.brushSize;
+        }
     });
     ctx.remoteLayer = layer;                            // its layer until its first sample places the brush
 };
