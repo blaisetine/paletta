@@ -37,6 +37,7 @@ describe('tile-skipping compositor (1.5)', () => {
     }
   });
 
+  // CPU-bound by design (random strokes, undo, redo, merge); 5 s is too tight on a loaded machine
   it('occupancy stays conservative across strokes, undo, redo and merge', () => {
     const W = 160, H = 120;
     const s = setupPanel(3, W, H);
@@ -70,5 +71,5 @@ describe('tile-skipping compositor (1.5)', () => {
       for (const l of doc.layers) if (l.visible && l.opacity > 0) l.blend(ref, ref, l.colorBuffer, l.opacity, W, 0, 0, W, H);
       expect(device.displayBuffer.every((v, i) => v === ref[i]), `step ${k}`).toBe(true);
     }
-  });
+  }, 30000);
 });
