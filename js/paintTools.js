@@ -21,10 +21,10 @@ var PaintToolBase = function (paintTool) {
     this.paintTool = paintTool;
 };
 
-PaintToolBase.prototype.onTouch = function (event) {
+PaintToolBase.prototype.onTouch = function (event, start) {
     //--
     app.toolbar.selectPaintTool(this.paintTool);
-    this.bubbleCtrl.onTouch(event);
+    this.bubbleCtrl.onTouch(event, start);
 };
 
 PaintToolBase.prototype.onClick = function (event) {
@@ -191,9 +191,9 @@ OpacityTool.prototype.init = function () {
     );
 };
 
-OpacityTool.prototype.onTouch = function (event) {
+OpacityTool.prototype.onTouch = function (event, start) {
     //--
-    this.bubbleCtrl.onTouch(event);
+    this.bubbleCtrl.onTouch(event, start);
 };
 
 OpacityTool.prototype.onClick = function (event) {

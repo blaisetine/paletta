@@ -6,7 +6,8 @@ import * as utils from './utils.js';
 var TouchEvent = utils.TouchEvent;
 
 //--
-var DRAG_TIMEOUT = 1000;    // a hold this long lifts the item; moving it then reorders
+var DRAG_TIMEOUT = 1000;    // a hold this long lifts the item; moving it then reorders (holdMs)
+var TRANSITION_MS = 600;    // a reorder step's animation ends by then, transitionend or not
 var TAP_SLOP     = 8;       // px a press may wander and still be a tap, however long it is held
 
 var PageSlider = function () {
@@ -18,7 +19,9 @@ var PageSlider = function () {
     this.onClick = null;
     this.onTouch = null;
     this.onMove = null;
-    this.onScroll = null;       // after the list settles at a new scroll offset
+    this.onScroll = null;       // the list scrolled: (offset, max)
+    this.holdMs = DRAG_TIMEOUT;
+    this.handleClass = null;    // a press on an element of this class lifts the item at once
     this.columns = 1;           // items fill columns top to bottom, `rows` to a column (the toolbar
     this.rows = 0;              // on a landscape phone); reordering is for a single column only
     this.touchHandler = null;
@@ -30,6 +33,7 @@ var PageSlider = function () {
     this.activeIndex = 0;
     this.activeItem = null;
     this.touchHoldTimeoutID = null;
+    this.touchStartX = 0;
     this.touchStartY = 0;
     this.touchPosX = 0;
     this.touchPosY = 0;
@@ -107,6 +111,41 @@ PageSlider.prototype.removeItem = function (index) {
         items[i].style.top = i * this.itemSize + 'px';
     }
     this.pageSize -= this.itemSize;
+    if (this.scrollOffset > this.__maxScroll()) {
+        this.__setScroll(this.__maxScroll());     // no empty gap below the last item
+    }
+};
+
+// Scrolls the least that shows the whole item (a list that is not on screen keeps its offset).
+PageSlider.prototype.scrollIntoView = function (index) {
+    //--
+    if (this.__positionChanged) {
+        this.__updatePosition();
+    }
+    if (!this.viewportSize) {
+        return;
+    }
+    var top = index * this.itemSize, bottom = top + this.itemSize;
+    if (top < this.scrollOffset) {
+        this.__setScroll(top);
+    } else if (bottom > this.scrollOffset + this.viewportSize) {
+        this.__setScroll(Math.min(bottom - this.viewportSize, this.__maxScroll()));
+    }
+};
+
+// Scrolls by `delta` px (a mouse wheel), within the list.
+PageSlider.prototype.scrollBy = function (delta) {
+    //--
+    if (this.__positionChanged) {
+        this.__updatePosition();
+    }
+    this.__setScroll(Math.min(Math.max(this.scrollOffset + delta, 0), this.__maxScroll()));
+};
+
+// The point where the current press began.
+PageSlider.prototype.touchStart = function () {
+    //--
+    return {pageX: this.touchStartX, pageY: this.touchStartY};
 };
 
 PageSlider.prototype.moveItem = function (fromIndex, toIndex) {
@@ -213,13 +252,18 @@ PageSlider.prototype.__onTouch = function (event) {
         //--
         this.touchPosX = event.touches[0].pageX;
         this.touchPosY = event.touches[0].pageY;
+        this.touchStartX = this.touchPosX;
         this.touchStartY = this.touchPosY;
         //--
         // the row under the finger: the item to reorder (owners resolve a click from its target)
         this.activeIndex = Math.floor((this.touchStartY + this.scrollOffset - this.viewportTop) / this.itemSize);
         this.activeItem = this.items[this.activeIndex] || null;
         if (this.activeItem && this.columns == 1) {
-            this.touchHoldTimeoutID = window.setTimeout(function () { that.__touchHold(); }, DRAG_TIMEOUT);
+            if (this.handleClass && event.target.closest && event.target.closest('.' + this.handleClass)) {
+                this.__touchHold();         // the drag handle: no hold needed
+            } else {
+                this.touchHoldTimeoutID = window.setTimeout(function () { that.__touchHold(); }, this.holdMs);
+            }
         }
         //--
         this.clickEvent = event;
@@ -261,6 +305,9 @@ PageSlider.prototype.__onTouch = function (event) {
             var scrollValue = Math.min(Math.max(this.scrollOffset - offsetY, 0), this.__maxScroll());
             this.page.style.webkitTransform = this.page.style.transform = 'translateY(-' + scrollValue + 'px)';
             this.scrollValue = scrollValue;
+            if (this.onScroll) {
+                this.onScroll(scrollValue, this.__maxScroll());
+            }
         }
         break;
     case TouchEvent.END:
@@ -349,7 +396,12 @@ PageSlider.prototype.__onDrag = function (offsetY, deltaY) {
     //--        
     function transitionEndHandler (event) {
         //--
+        if (that.dragTransitionEnd !== transitionEndHandler) {
+            return;                     // already ended (transitionend, its webkit twin or the timeout)
+        }
         dstItem.removeEventListener("webkitTransitionEnd", transitionEndHandler, false);
+        dstItem.removeEventListener("transitionend", transitionEndHandler, false);
+        window.clearTimeout(fallback);
         
         //--
         var items = that.items;
@@ -382,8 +434,10 @@ PageSlider.prototype.__onDrag = function (offsetY, deltaY) {
     };
     
     // register end-of-transition event        
-    dstItem.addEventListener("webkitTransitionEnd", transitionEndHandler, false);        
-    this.dragTransitionEnd = transitionEndHandler
+    dstItem.addEventListener("webkitTransitionEnd", transitionEndHandler, false);
+    dstItem.addEventListener("transitionend", transitionEndHandler, false);
+    this.dragTransitionEnd = transitionEndHandler;
+    var fallback = window.setTimeout(function () { transitionEndHandler(null); }, TRANSITION_MS);
 
     // schedule transition trigger
     window.setTimeout(

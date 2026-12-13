@@ -48,7 +48,7 @@ var BubbleCtrl = function (scaleValue, offsetValue, maxValue) {
     this.button = null;
     this.originalValue = null;
     this.currentValue  = null;
-    this.prevPos = {x:0, y:0};
+    this.anchorX = 0;           // where the press began: the value follows the travel from there
 };
 
 BubbleCtrl.prototype.init = function (handlerCB, getValueCB, setValueCB, displayCB) {
@@ -60,13 +60,16 @@ BubbleCtrl.prototype.init = function (handlerCB, getValueCB, setValueCB, display
     this.displayCB  = displayCB;
 };
 
-BubbleCtrl.prototype.onTouch = function (event) {
+// A sideways drag that started at `start` (the press point; the event's own point otherwise): the
+// value moves from its current one by the signed horizontal travel, right for more, left for less.
+BubbleCtrl.prototype.onTouch = function (event, start) {
     //--
     var that = this;
 
     //
     this.originalValue = this.getValueCB();
     this.currentValue  = this.originalValue;
+    this.anchorX = (start || event.touches[0]).pageX;
 
     //--
     this.button = event.target;
@@ -76,6 +79,7 @@ BubbleCtrl.prototype.onTouch = function (event) {
 
     //--
     this.handlerCB(function (event) {that.__onTouch(event);});
+    this.__onTouch(event);
 };
 
 BubbleCtrl.prototype.onClick = function (event) {
@@ -92,19 +96,8 @@ BubbleCtrl.prototype.__onTouch = function (event) {
     switch (event.etype) {
     case TouchEvent.MOVE:
         //--
-        var pageX = event.touches[0].pageX;
-        var pageY = event.touches[0].pageY;
-        var target = document.elementFromPoint(event.touches[0].pageX, event.touches[0].pageY);
-        if (target == this.button) {
-            this.prevPos.x = pageX;
-            this.prevPos.y = pageY;
-            this.currentValue = this.originalValue;
-        } else {
-            var x = this.prevPos.x - pageX;
-            var y = this.prevPos.y - pageY;
-            var length = Math.sqrt(x * x + y * y);
-            this.currentValue = Math.min(Math.floor(length * this.scaleValue + this.offsetValue), this.maxValue);
-        }
+        var dx = event.touches[0].pageX - this.anchorX;
+        this.currentValue = Math.min(Math.max(Math.round(this.originalValue + dx * this.scaleValue), this.offsetValue), this.maxValue);
         this.ctrl.innerHTML = this.currentValue;
         if (this.displayCB != null) {
             this.displayCB(this.currentValue);

@@ -75,9 +75,15 @@
                     <span id="layers-title" class="panel-title">Layers</span>
                     <button id="layers-close" class="panel-close" aria-label="Close" title="Close">×</button>
                 </div>
-                <div id="layers-container">
+                <div id="layers-container" role="listbox" aria-label="Layers">
                     <div id="layers-page"></div>
+                    <div id="layers-scrollbar" hidden></div>
                 </div>
+                <div id="layers-opacity" class="layers-popup" hidden role="dialog" aria-label="Layer opacity">
+                    <div id="layers-opacity-track" role="slider" aria-label="Opacity" aria-valuemin="0" aria-valuemax="100"><div id="layers-opacity-fill"></div></div>
+                    <span id="layers-opacity-value"></span>
+                </div>
+                <div id="layers-blend" class="layers-popup scroll-area" hidden role="menu" aria-label="Blend mode"></div>
             </div>
             <div id="reference" style="display:none" class="control panel" role="dialog" aria-labelledby="reference-title">
                 <div class="panel-header">

@@ -9,8 +9,10 @@ import { Globals } from './settings.js';
 import { toast } from './toast.js';
 
 //--
+var TouchEvent = utils.TouchEvent;
 var LAYER_SIZE = 100;
 var LAYER_PREVIEW_SIZE = 96;
+var LAYER_HOLD_MS = 500;    // a hold on a row lifts it for reordering (the handle lifts at once)
 
 var LayerPanel = function () {
     //--
@@ -31,8 +33,10 @@ var LayerPanel = function () {
     this.bubbleLayerIndex = -1;
 
     //--
-    this.selectLayerBlendMode = new BubbleCtrl(1/6, 0, BlendMode.MAXVALUE - 1);
-    this.selectLayerOpacity = new BubbleCtrl(1/2, 0, 100);
+    this.selectLayerOpacity = new BubbleCtrl(0.4, 0, 100);     // a sideways drag on the dial: 0.4 % a px
+    this.popup = null;          // the open opacity slider or blend-mode list
+    this.popupLayer = -1;       // the layer it changes
+    this.closePopupOnPress = null;
 };
 
 LayerPanel.prototype.init = function () {
@@ -65,32 +69,22 @@ LayerPanel.prototype.init = function () {
     );
 
     //--
-    this.selectLayerBlendMode.init(
-        function (handler) {
-            that.pageSlider.setTouchHandler(handler);
-        },
-        function () {
-            var layer = that.layers[that.bubbleLayerIndex];
-            return layer.blendMode;
-        },
-        function (value) {
-            that.setLayerBlendMode(that.bubbleLayerIndex, value);
-        },
-        function (value) {
-            var layer = that.layers[that.bubbleLayerIndex];
-            that.__renderLayerBlendMode(layer, value);
-        }
-    );
-
-    //--
     this.blendOps.init();
 
     //--
     var page = document.getElementById('layers-page');
     this.pageSlider.init(page, "layer", LAYER_SIZE);
+    this.pageSlider.holdMs = LAYER_HOLD_MS;
+    this.pageSlider.handleClass = 'layer-handle';
     this.pageSlider.onClick = function (event, index, pageX, pageY) { that.onLayerClick(event, index, pageX, pageY); };
     this.pageSlider.onTouch = function (event, index) { return that.onLayerTouch(event, index); };
     this.pageSlider.onMove  = function (from, to) { that.onLayerMove(from, to); };
+    this.pageSlider.onScroll = function (offset, max) { that.__renderScrollbar(offset, max); };
+    this.container.addEventListener('wheel', function (event) {
+        event.preventDefault();
+        that.pageSlider.scrollBy(event.deltaY * ((event.deltaMode == 1) ? 16 : (event.deltaMode == 2) ? that.container.clientHeight : 1));
+    }, {passive: false});
+    this.__initPopups();
 
     //--
     var canvas = document.createElement("canvas");
@@ -110,7 +104,9 @@ LayerPanel.prototype.init = function () {
     duplicateButton.addEventListener('click', function (event) { that.duplicateLayer(that.activeLayerIndex); }, false);
 
     //--
-    var mergeButton = document.getElementById('layers-merge');
+    this.mergeButton = document.getElementById('layers-merge');
+    this.deleteButton = document.getElementById('layers-delete');
+    var mergeButton = this.mergeButton;
     mergeButton.addEventListener('click', function (event) { that.mergeLayer(that.activeLayerIndex); }, false);
 
     //--
@@ -119,6 +115,145 @@ LayerPanel.prototype.init = function () {
 
     //--
     app.panels.register(this.layerPanel, this, {outside: 'compact', onMoved: function () { that.pageSlider.positionChanged(); }});
+};
+
+// The opacity slider and the blend-mode list, shown over the layer list for one layer.
+LayerPanel.prototype.__initPopups = function () {
+    //--
+    var that = this;
+    this.opacityPopup = document.getElementById('layers-opacity');
+    this.opacityTrack = document.getElementById('layers-opacity-track');
+    this.blendPopup   = document.getElementById('layers-blend');
+    app.touch.attach(this.opacityTrack, TouchEvent.ALL, function (event) { that.__onOpacitySlide(event); });
+    for (var mode = 0; mode < BlendMode.MAXVALUE; ++mode) {
+        var item = document.createElement('button');
+        item.type = 'button';
+        item.className = 'layers-blend-item';
+        item.setAttribute('role', 'menuitemradio');
+        item.textContent = this.blendOps.getBlendModeLabel(mode);
+        item.dataset.mode = String(mode);
+        item.addEventListener('pointerdown', function (e) { that.pressedItem = e.currentTarget; }, false);
+        item.addEventListener('click', function (e) {
+            // the click that follows the tap which opened the list lands on an item: only a press
+            // that began on the item (or the keyboard: detail 0) picks it
+            if (e.detail === 0 || that.pressedItem === e.currentTarget) {
+                that.__pickBlendMode(Number(e.currentTarget.dataset.mode));
+            }
+        }, false);
+        this.blendPopup.appendChild(item);
+    }
+    // a press anywhere but on the open popup closes it
+    this.closePopupOnPress = function (e) {
+        if (that.popup && !that.popup.contains(e.target)) {
+            that.closePopup();
+        }
+    };
+};
+
+// Shows `popup` for layer `index`, over its row, inside the panel.
+LayerPanel.prototype.__openPopup = function (popup, index) {
+    //--
+    this.closePopup();
+    var row = this.layers[index].__div.getBoundingClientRect();
+    var panel = this.layerPanel.getBoundingClientRect();
+    popup.hidden = false;
+    var top = Math.min(Math.max(row.top - panel.top, 44), Math.max(44, panel.height - popup.offsetHeight - 4));
+    popup.style.top = Math.round(top) + 'px';
+    this.popup = popup;
+    this.popupLayer = index;
+    this.pressedItem = null;
+    document.addEventListener('pointerdown', this.closePopupOnPress, true);
+};
+
+LayerPanel.prototype.closePopup = function () {
+    //--
+    if (this.popup) {
+        this.popup.hidden = true;
+        this.popup = null;
+        document.removeEventListener('pointerdown', this.closePopupOnPress, true);
+    }
+};
+
+LayerPanel.prototype.openOpacitySlider = function (index) {
+    //--
+    this.__openPopup(this.opacityPopup, index);
+    this.__renderOpacitySlider(this.layers[index].opacity);
+};
+
+LayerPanel.prototype.__renderOpacitySlider = function (opacity) {
+    //--
+    var percent = (opacity * 100 + 0x8000) >> 16;
+    document.getElementById('layers-opacity-fill').style.width = percent + '%';
+    document.getElementById('layers-opacity-value').textContent = percent + '%';
+    this.opacityTrack.setAttribute('aria-valuenow', String(percent));
+};
+
+// A press or drag on the slider previews the opacity; lifting the finger commits it (one undo step).
+LayerPanel.prototype.__onOpacitySlide = function (event) {
+    //--
+    var layer = this.layers[this.popupLayer];
+    if (!layer) {
+        return;
+    }
+    if (event.etype == TouchEvent.START) {
+        this.slideFrom = layer.opacity;
+    }
+    var r = this.opacityTrack.getBoundingClientRect();
+    var percent = Math.round(Math.min(Math.max((event.touches[0].pageX - r.left) / r.width, 0), 1) * 100);
+    var opacity = Math.floor((percent * 0x10000 + 50) / 100);
+    switch (event.etype) {
+    case TouchEvent.START:
+    case TouchEvent.MOVE:
+        layer.opacity = opacity;
+        this.__renderLayerOpacity(layer, opacity);
+        this.__renderOpacitySlider(opacity);
+        this.device.present(0, 0, this.canvasWidth, this.canvasHeight);
+        break;
+    case TouchEvent.END:
+    case TouchEvent.CANCEL:
+        layer.opacity = this.slideFrom;           // history records the value before the slide
+        if (event.etype == TouchEvent.END && opacity != this.slideFrom) {
+            this.setLayerOpacity(this.popupLayer, opacity);
+        } else {
+            this.__renderLayerOpacity(layer, this.slideFrom);
+            this.__renderOpacitySlider(this.slideFrom);
+            this.device.present(0, 0, this.canvasWidth, this.canvasHeight);
+        }
+        break;
+    }
+    event.stopPropagation();
+};
+
+LayerPanel.prototype.openBlendMenu = function (index) {
+    //--
+    var mode = this.layers[index].blendMode;
+    this.blendPopup.querySelectorAll('.layers-blend-item').forEach(function (item) {
+        item.setAttribute('aria-checked', String(Number(item.dataset.mode) === mode));
+    });
+    this.blendPopup.style.maxHeight = Math.max(88, this.layerPanel.clientHeight - 52) + 'px';
+    this.__openPopup(this.blendPopup, index);
+};
+
+LayerPanel.prototype.__pickBlendMode = function (mode) {
+    //--
+    var index = this.popupLayer;
+    this.closePopup();
+    if (this.layers[index] && this.layers[index].blendMode !== mode) {
+        this.setLayerBlendMode(index, mode);
+    }
+};
+
+// A thin bar at the list's right edge: how much of it shows, and where.
+LayerPanel.prototype.__renderScrollbar = function (offset, max) {
+    //--
+    var bar = document.getElementById('layers-scrollbar');
+    var view = this.pageSlider.viewportSize;
+    bar.hidden = !(max > 0 && view > 0);
+    if (!bar.hidden) {
+        var total = max + view;
+        bar.style.height = Math.max(16, view * view / total) + 'px';
+        bar.style.top = (view - Math.max(16, view * view / total)) * (offset / max) + 'px';
+    }
 };
 
 // The layer stack and the active layer live in the document; the panel renders them.
@@ -160,8 +295,17 @@ LayerPanel.prototype.__renderActive = function () {
     for (var i = 0, n = layers.length; i < n; ++i) {
         var div = layers[i].__div;
         if (div) {
-            div.style.backgroundColor = (layers[i] === active) ? '#646464' : '#7f7f7f';
+            div.classList.toggle('is-active', layers[i] === active);
+            div.setAttribute('aria-selected', String(layers[i] === active));
         }
+    }
+    // the actions that cannot apply are off: merging the bottom layer, deleting the only one
+    if (this.mergeButton) {
+        this.mergeButton.disabled = (this.activeLayerIndex <= 0);
+        this.deleteButton.disabled = (layers.length <= 1);
+    }
+    if (this.visible && this.activeLayerIndex >= 0) {
+        this.pageSlider.scrollIntoView(layers.length - 1 - this.activeLayerIndex);
     }
 };
 
@@ -172,6 +316,9 @@ LayerPanel.prototype.open = function () {
 
     //--
     this.updatePreviews();
+    this.pageSlider.positionChanged();
+    this.__renderActive();
+    this.__renderScrollbar(this.pageSlider.scrollOffset, Math.max(0, this.pageSlider.pageSize - this.pageSlider.viewportSize));
 
     //--
     return true;
@@ -179,6 +326,7 @@ LayerPanel.prototype.open = function () {
 
 LayerPanel.prototype.close = function () {
     //--
+    this.closePopup();
     app.panels.close(this);
     this.visible = false;
 };
@@ -202,14 +350,16 @@ LayerPanel.prototype.onLayerClick = function (event, index, pageX, pageY) {
     var layerIndex = this.layers.length - 1 - index;
 
     //--
-    switch (event.target.className) {
+    if (layerIndex < 0 || layerIndex >= this.layers.length) {
+        return;                         // below the last row
+    }
+    var control = event.target.closest ? event.target.closest('.layer-opacity, .layer-blendMode, .layer-visible, .layer-locked') : null;
+    switch (control ? control.className : '') {
     case 'layer-opacity':
-        this.bubbleLayerIndex = layerIndex;
-        this.selectLayerOpacity.onClick(event);
+        this.openOpacitySlider(layerIndex);
         break;
     case 'layer-blendMode':
-        this.bubbleLayerIndex = layerIndex;
-        this.selectLayerBlendMode.onClick(event);
+        this.openBlendMenu(layerIndex);
         break;
     case 'layer-visible':
         this.toggleLayerVisible(layerIndex);
@@ -217,8 +367,8 @@ LayerPanel.prototype.onLayerClick = function (event, index, pageX, pageY) {
     case 'layer-locked':
         this.toggleLayerLocked(layerIndex);
         break;
-    case 'layer-preview':
-        this.setActiveLayer(layerIndex);
+    default:
+        this.setActiveLayer(layerIndex);    // anywhere else on the row
         break;
     }
 };
@@ -232,14 +382,9 @@ LayerPanel.prototype.onLayerTouch = function (event, index) {
     var layer = this.layers[layerIndex];
 
     //--
-    switch (event.target.className) {
-    case 'layer-opacity':
+    if (layer && event.target.closest && event.target.closest('.layer-opacity')) {
         this.bubbleLayerIndex = layerIndex;
-        this.selectLayerOpacity.onTouch(event);
-        return true;
-    case 'layer-blendMode':
-        this.bubbleLayerIndex = layerIndex;
-        this.selectLayerBlendMode.onTouch(event);
+        this.selectLayerOpacity.onTouch(event, this.pageSlider.touchStart());
         return true;
     }
     //--
@@ -306,44 +451,39 @@ LayerPanel.prototype.__createLayerDiv = function (layer, index) {
     var layerDiv = document.createElement('div');
     layerDiv.id = "layer-"+layer.ID;
     layerDiv.className = 'layer';
+    layerDiv.setAttribute('role', 'option');
 
-    //--
-    var layerVisible = document.createElement('div');
-    layerVisible.className = 'layer-visible';
-    layerDiv.appendChild(layerVisible);
+    // left: the opacity dial and its value, the blend mode by name (tap: slider, list)
+    var part = function (className, tag, title) {
+        var el = document.createElement(tag || 'div');
+        el.className = className;
+        if (title) {
+            el.title = title;
+            el.setAttribute('aria-label', title);
+        }
+        layerDiv.appendChild(el);
+        return el;
+    };
+    var layerOpacity = part('layer-opacity', 'div', 'Opacity');
+    var dial = document.createElement('div');
+    dial.className = 'layer-dial';
+    layerOpacity.appendChild(dial);
+    var value = document.createElement('span');
+    value.className = 'layer-opacity-value';
+    layerOpacity.appendChild(value);
+    part('layer-blendMode', 'div', 'Blend mode');
 
-    //--
-    var layerOpacity = document.createElement('div');
-    layerOpacity.className = 'layer-opacity';
-    layerDiv.appendChild(layerOpacity);
-
-    //--
-    var layerBlendMode = document.createElement('div');
-    layerBlendMode.className = 'layer-blendMode';
-    layerDiv.appendChild(layerBlendMode);
-
-    //--
-    var layerThumb = document.createElement('div');
-    layerThumb.className = 'layer-thumb';
-    layerDiv.appendChild(layerThumb);
-
-    //--
-    var layerPreview = document.createElement('canvas');
-    layerPreview.className = 'layer-preview';
+    // middle: the thumbnail, with a padlock badge when locked
+    var layerPreview = part('layer-preview', 'canvas');
     layerPreview.width = LAYER_PREVIEW_SIZE;
     layerPreview.height = LAYER_PREVIEW_SIZE;
-    layerDiv.appendChild(layerPreview);
+    part('layer-badge');
 
-    //--
-    var layerLocked = document.createElement('div');
-    layerLocked.className = 'layer-locked';
-    layerDiv.appendChild(layerLocked);
-
-    //--
-    var layerNumber = document.createElement('div');
-    layerNumber.className = 'layer-number';
-    layerNumber.innerHTML = index;
-    layerDiv.appendChild(layerNumber);
+    // right: visibility and lock, the number, the drag handle
+    part('layer-visible', 'div', 'Show or hide');
+    part('layer-locked', 'div', 'Lock or unlock');
+    part('layer-number').innerHTML = index;
+    part('layer-handle', 'div', 'Drag to reorder');
 
     //--
     layer.__div = layerDiv;
@@ -367,12 +507,14 @@ LayerPanel.prototype.__renderLayerNumber = function (layer, index) {
 
 LayerPanel.prototype.__renderLayerVisible = function (layer, visible) {
     //--
-    layer.__div.getElementsByClassName('layer-visible')[0].style.opacity = visible ? 1.0 : 0.5;
+    layer.__div.classList.toggle('is-hidden', !visible);   // crossed-out eye, dimmed thumbnail
+    layer.__div.getElementsByClassName('layer-visible')[0].setAttribute('aria-pressed', String(!visible));
 };
 
 LayerPanel.prototype.__renderLayerLocked = function (layer, locked) {
     //--
-    layer.__div.getElementsByClassName('layer-locked')[0].style.opacity = locked ? 1.0 : 0.5;
+    layer.__div.classList.toggle('is-locked', locked);     // closed padlock, badge on the thumbnail
+    layer.__div.getElementsByClassName('layer-locked')[0].setAttribute('aria-pressed', String(locked));
 };
 
 LayerPanel.prototype.__renderLayerOpacity = function (layer, opacity) {
@@ -392,12 +534,13 @@ LayerPanel.prototype.__renderLayerOpacity = function (layer, opacity) {
             src = "linear-gradient(" + degree + "deg, transparent 50%, " + color + " 50%), linear-gradient(90deg, " + bgColor + " 50%, transparent 50%)";
         }
     }
-    layer.__div.getElementsByClassName('layer-opacity')[0].style.backgroundImage = src;
+    layer.__div.getElementsByClassName('layer-dial')[0].style.backgroundImage = src;
+    layer.__div.getElementsByClassName('layer-opacity-value')[0].textContent = ((opacity * 100 + 0x8000) >> 16) + '%';
 };
 
 LayerPanel.prototype.__renderLayerBlendMode = function (layer, blendMode) {
     //--
-    layer.__div.getElementsByClassName('layer-blendMode')[0].innerHTML = this.blendOps.getBlendModeAbr(blendMode);
+    layer.__div.getElementsByClassName('layer-blendMode')[0].textContent = this.blendOps.getBlendModeLabel(blendMode);
 };
 
 LayerPanel.prototype.__renderLayerPreviewLE = function (layer) {

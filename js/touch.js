@@ -75,7 +75,7 @@ class TouchInput {
         const viewport = document.getElementById('viewport');
         const preventUnlessScroll = (/** @type {Event} */ e) => {
             const t = /** @type {any} */ (e.target);
-            if (!(t && t.closest && t.closest('.panel-body'))) e.preventDefault();
+            if (!(t && t.closest && t.closest('.panel-body, .scroll-area'))) e.preventDefault();
         };
         if (viewport) viewport.addEventListener('touchmove', preventUnlessScroll, { passive: false });
     }

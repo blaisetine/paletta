@@ -131,19 +131,19 @@ Toolbar.prototype.onWidgetTouch = function (event, index) {
     //--
     switch (event.target.id) {
     case 'toolbar-brushTool':
-        this.paintTools[PaintTool.BRUSH].object.onTouch(event);
+        this.paintTools[PaintTool.BRUSH].object.onTouch(event, this.pageSlider.touchStart());
         return true;
     case 'toolbar-pencilTool':
-        this.paintTools[PaintTool.PENCIL].object.onTouch(event);
+        this.paintTools[PaintTool.PENCIL].object.onTouch(event, this.pageSlider.touchStart());
         return true;
     case 'toolbar-eraserTool':
-        this.paintTools[PaintTool.ERASER].object.onTouch(event);
+        this.paintTools[PaintTool.ERASER].object.onTouch(event, this.pageSlider.touchStart());
         return true;
     case 'toolbar-paletteKnifeTool':
-        this.paintTools[PaintTool.KNIFE].object.onTouch(event);
+        this.paintTools[PaintTool.KNIFE].object.onTouch(event, this.pageSlider.touchStart());
         return true;
     case 'toolbar-opacityTool':
-        this.opacityTool.object.onTouch(event);
+        this.opacityTool.object.onTouch(event, this.pageSlider.touchStart());
         return true;
     }
     //--

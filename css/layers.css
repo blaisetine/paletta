@@ -49,114 +49,298 @@
 	width: 279px;
 	height: 99px;
 	border-top: 1px solid #b0b0b0;
+	color: #1b1b1b;
+	font: 13px sans-serif;
+}
+
+/* the active layer: a bright row with an accent bar */
+.layer.is-active {
+	background: #a3b47a;
+	box-shadow: inset 4px 0 0 #daff7f;
 }
 
 .layer-moveup {
-	-webkit-transform : translateY(-100px);    
+	-webkit-transform : translateY(-100px);
+	transform : translateY(-100px);
     -webkit-transition-property : -webkit-transform;
+    transition-property : transform;
     -webkit-transition-duration : 0.5s;
+    transition-duration : 0.5s;
     -webkit-transition-timing-function : ease-out;
 }
 
 .layer-movedown {
-	-webkit-transform : translateY(100px);    
+	-webkit-transform : translateY(100px);
+	transform : translateY(100px);
     -webkit-transition-property : -webkit-transform;
+    transition-property : transform;
     -webkit-transition-duration : 0.5s;
+    transition-duration : 0.5s;
     -webkit-transition-timing-function : ease-out;
 }
 
-.layer-visible {
-	position: absolute;
-	background: url('../img/layer-visible.png');
-	left: 34px;
-	top: 38px;
-	width: 24px;
-	height: 24px;
-}
-
+/* left column: opacity (dial + value) above the blend mode; each a 44 px target or larger */
 .layer-opacity {
 	position: absolute;
-	background-color: #DAFF7F;
-	left: 8px;
+	left: 4px;
+	top: 4px;
+	width: 84px;
+	height: 44px;
+	cursor: pointer;
+}
+
+.layer-dial {
+	position: absolute;
+	left: 4px;
 	top: 8px;
-	width: 23px;
-	height: 23px;
+	width: 26px;
+	height: 26px;
 	border: 1px solid #DAFF7F;
 	border-radius: 50%;
+	background-color: #DAFF7F;
+	pointer-events: none;
+}
+
+.layer-opacity-value {
+	position: absolute;
+	left: 38px;
+	line-height: 44px;
+	pointer-events: none;
 }
 
 .layer-blendMode {
 	position: absolute;
-	cursor: default;
+	box-sizing: border-box;
+	left: 4px;
+	top: 52px;
+	width: 84px;
+	height: 44px;
+	padding: 0 4px;
+	border-radius: 22px;
 	background: #DAFF7F;
-	left: 60px;
-	bottom: 8px;
-	width: 24px;
-	height: 24px;
-	border-radius: 50%;
+	font-size: 12px;
+	line-height: 44px;
 	text-align: center;
-	line-height: 24px;
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	cursor: pointer;
 }
 
 .layer-preview {
 	position: absolute;
 	background: url('../img/layer-background.png');
 	left: 92px;
-	top: 2px;	
+	top: 2px;
 	width: 96px;
 	height: 96px;
 	border-radius: 3px;
 }
 
-.layer-number {
-	position: absolute;
-	cursor: default;
-	right: 36px;
-	top: 12px;
-	width: 20px;
-	text-align: center;
+/* a hidden layer: dimmed thumbnail; a locked one: padlock badge */
+.layer.is-hidden .layer-preview {
+	opacity: 0.35;
 }
 
-.layer-thumb {
+.layer-badge {
+	display: none;
 	position: absolute;
-	background: url('../img/layer-thumb.png');
-	right: 24px;
-	top: 41px;
+	left: 164px;
+	top: 6px;
+	width: 22px;
+	height: 22px;
+	border-radius: 50%;
+	background: rgba(255, 255, 255, 0.85) url('../img/layer-lock.png') center / 16px 16px no-repeat;
+	pointer-events: none;
+}
+
+.layer.is-locked .layer-badge {
+	display: block;
+}
+
+/* right column: visibility and lock (44 px), then the number and the drag handle */
+.layer-visible,
+.layer-locked,
+.layer-handle {
+	position: absolute;
 	width: 44px;
-	height: 17px;
+	height: 44px;
+	background-position: center;
+	background-repeat: no-repeat;
+	cursor: pointer;
 }
 
+.layer-visible {
+	left: 192px;
+	top: 4px;
+	background-image: url('../img/layer-visible.png');
+}
+
+.layer.is-hidden .layer-visible {
+	opacity: 0.45;
+}
+
+/* the eye crossed out */
+.layer.is-hidden .layer-visible::after {
+	content: "";
+	position: absolute;
+	left: 8px;
+	top: 21px;
+	width: 28px;
+	height: 3px;
+	background: #1b1b1b;
+	transform: rotate(-45deg);
+}
 
 .layer-locked {
-	position: absolute;
-	background: url('../img/layer-lock.png');
-	left: 166px;
-	bottom: 0px;
-	width: 24px;
-	height: 24px;	
+	left: 235px;
+	top: 4px;
+	background-image: url('../img/layer-lock.png');
+	opacity: 0.35;
 }
 
-#selectLayerOpacity {
-	position: absolute;
-	background-color: #ffffff;
-	width: 48px;
-	height: 48px;
-	border-radius: 50%;
-	border: 1px solid #000000;
-	border-radius: 50%;
-	text-align: center;
-	line-height: 48px;
-	z-index: 5;
+.layer.is-locked .layer-locked {
+	opacity: 1;
 }
 
-#selectLayerBlendMode {
-	position: absolute;	
-	background-color: #ffffff;
-	width: 96px;
-	height: 48px;
-	border-radius: 50%;
-	border: 1px solid #000000;
+.layer-number {
+	position: absolute;
+	left: 192px;
+	top: 52px;
+	width: 44px;
+	line-height: 44px;
 	text-align: center;
-	line-height: 48px;
-	z-index: 5;
+	cursor: default;
+}
+
+.layer-handle {
+	left: 235px;
+	top: 52px;
+	background-image: url('../img/layer-thumb.png');
+	cursor: grab;
+	touch-action: none;
+}
+
+/* a thin bar at the list's right edge while it is longer than the panel */
+#layers-scrollbar {
+	position: absolute;
+	right: 1px;
+	top: 0;
+	width: 4px;
+	border-radius: 2px;
+	background: rgba(0, 0, 0, 0.45);
+	z-index: 1;
+	pointer-events: none;
+}
+
+#layers-scrollbar[hidden] {
+	display: none;
+}
+
+/* the opacity slider and the blend-mode list, over the row they change */
+.layers-popup {
+	position: absolute;
+	left: 6px;
+	right: 6px;
+	z-index: 2;
+	box-sizing: border-box;
+	border-radius: 10px;
+	background: #3a3a3a;
+	box-shadow: 0 2px 8px rgba(0, 0, 0, 0.5);
+	color: #ffffff;
+}
+
+#layers-opacity[hidden],
+#layers-blend[hidden] {
+	display: none;
+}
+
+#layers-opacity {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	height: 56px;
+	padding: 0 12px;
+}
+
+#layers-opacity-track {
+	position: relative;
+	flex: 1;
+	height: 44px;
+	cursor: pointer;
+	touch-action: none;
+}
+
+#layers-opacity-track::before {
+	content: "";
+	position: absolute;
+	left: 0;
+	right: 0;
+	top: 19px;
+	height: 6px;
+	border-radius: 3px;
+	background: #6a6a6a;
+}
+
+#layers-opacity-fill {
+	position: absolute;
+	left: 0;
+	top: 19px;
+	height: 6px;
+	border-radius: 3px;
+	background: #daff7f;
+	pointer-events: none;
+}
+
+#layers-opacity-fill::after {
+	content: "";
+	position: absolute;
+	right: -11px;
+	top: -8px;
+	width: 22px;
+	height: 22px;
+	border-radius: 50%;
+	background: #ffffff;
+}
+
+#layers-opacity-value {
+	min-width: 44px;
+	text-align: right;
+	font: 15px sans-serif;
+}
+
+#layers-blend {
+	padding: 4px;
+	overflow-y: auto;
+	overscroll-behavior: contain;
+}
+
+.layers-blend-item {
+	display: block;
+	width: 100%;
+	min-height: 40px;
+	padding: 0 12px 0 32px;
+	border: 0;
+	border-radius: 6px;
+	background: transparent;
+	color: #ffffff;
+	font: 15px sans-serif;
+	text-align: left;
+	cursor: pointer;
+}
+
+.layers-blend-item[aria-checked="true"] {
+	background: #5b7a2a;
+}
+
+.layers-blend-item[aria-checked="true"]::before {
+	content: "✓";
+	position: absolute;
+	margin-left: -20px;
+}
+
+/* actions that cannot apply (merging the bottom layer, deleting the only one) */
+.panel-action:disabled {
+	opacity: 0.35;
+	cursor: default;
 }
