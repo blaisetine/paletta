@@ -186,6 +186,113 @@
                     </fieldset>
                 </div>
             </div>
+            <div id="help" style="display:none" class="control panel" role="dialog" aria-labelledby="help-title">
+                <div class="panel-header">
+                    <span id="help-title" class="panel-title">Help</span>
+                    <button id="help-close" class="panel-close" aria-label="Close" title="Close">×</button>
+                </div>
+                <div id="help-tabs" role="tablist" aria-label="Help topics">
+                    <button id="help-tab-start" class="help-tab" role="tab" aria-controls="help-start" aria-selected="false" tabindex="-1">Getting started</button>
+                    <button id="help-tab-painting" class="help-tab" role="tab" aria-controls="help-painting" aria-selected="false" tabindex="-1">Painting</button>
+                    <button id="help-tab-colour" class="help-tab" role="tab" aria-controls="help-colour" aria-selected="false" tabindex="-1">Colour</button>
+                    <button id="help-tab-canvas" class="help-tab" role="tab" aria-controls="help-canvas" aria-selected="false" tabindex="-1">Moving around</button>
+                    <button id="help-tab-layers" class="help-tab" role="tab" aria-controls="help-layers" aria-selected="false" tabindex="-1">Layers</button>
+                    <button id="help-tab-reference" class="help-tab" role="tab" aria-controls="help-reference" aria-selected="false" tabindex="-1">Reference</button>
+                    <button id="help-tab-saving" class="help-tab" role="tab" aria-controls="help-saving" aria-selected="false" tabindex="-1">Saving</button>
+                    <button id="help-tab-shortcuts" class="help-tab" role="tab" aria-controls="help-shortcuts" aria-selected="false" tabindex="-1">Keys</button>
+                    <button id="help-tab-about" class="help-tab" role="tab" aria-controls="help-about" aria-selected="false" tabindex="-1">About</button>
+                </div>
+                <div id="help-body" class="panel-body">
+                    <section id="help-start" class="help-page" role="tabpanel" aria-labelledby="help-tab-start" hidden>
+<p>Paletta is for painting with a finger, a pen or a mouse.</p>
+<ul>
+<li><b>A new painting:</b> in the gallery, tap <b>+</b>. Pick a size (<b>Screen</b> fills the screen) and a background colour, then tap <b>Create</b>.</li>
+<li><b>Open a painting:</b> tap it. Touch and hold it for <b>Open</b>, <b>Erase</b> and <b>Export</b>.</li>
+<li><span class="help-icon" data-icon="startButton" role="img" aria-label="Start button"></span> The round button at the top left shows and hides the toolbar. Its colour is your brush colour.</li>
+<li><span class="help-icon" data-icon="gallery" role="img" aria-label="Gallery"></span> <b>Gallery:</b> back to your paintings. Paletta asks whether to save first.</li>
+<li><b>The toolbar:</b> drag it up and down when it is longer than the screen. To move a tool, hold it for a second, then slide it.</li>
+<li>You can rest one hand on the toolbar or a panel while you paint with the other.</li>
+<li><span class="help-icon" data-icon="info" role="img" aria-label="Help"></span> <b>Help:</b> this guide.</li>
+</ul>
+                    </section>
+                    <section id="help-painting" class="help-page" role="tabpanel" aria-labelledby="help-tab-painting" hidden>
+<ul>
+<li><span class="help-icon" data-icon="brushTool" role="img" aria-label="Brush"></span> <b>Brush:</b> paints, and picks up the wet paint it crosses, mixing it like real paint.</li>
+<li><span class="help-icon" data-icon="pencilTool" role="img" aria-label="Pencil"></span> <b>Pencil:</b> a hard, even line.</li>
+<li><span class="help-icon" data-icon="eraserTool" role="img" aria-label="Eraser"></span> <b>Eraser.</b></li>
+<li><span class="help-icon" data-icon="paletteKnifeTool" role="img" aria-label="Palette knife"></span> <b>Palette knife:</b> smears the paint that is already there, without adding any.</li>
+<li><b>Size:</b> slide sideways on the tool: right for bigger, left for smaller. Tap the selected tool again for exact numbers.</li>
+<li><span class="help-icon" data-icon="opacityTool" role="img" aria-label="Opacity"></span> <b>Opacity:</b> slide sideways on it, or tap it for exact numbers. Each tool keeps its own size and opacity.</li>
+<li><span class="help-icon" data-icon="cleanBrush" role="img" aria-label="Clean brush"></span> <b>Clean brush:</b> empties the paint the brush has picked up.</li>
+<li><span class="help-icon" data-icon="imageTool" role="img" aria-label="Picture"></span> <b>Picture:</b> puts a picture from your device on the painting.</li>
+<li><span class="help-icon" data-icon="historyPrev" role="img" aria-label="Undo"></span> <span class="help-icon" data-icon="historyNext" role="img" aria-label="Redo"></span> <b>Undo</b> and <b>redo</b>.</li>
+<li><span class="help-icon" data-icon="settings" role="img" aria-label="Settings"></span> <b>Settings:</b> how much paint the brush picks up (<b>Blending</b>), how colours mix, and what pen pressure changes.</li>
+</ul>
+                    </section>
+                    <section id="help-colour" class="help-page" role="tabpanel" aria-labelledby="help-tab-colour" hidden>
+<ul>
+<li><span class="help-icon" data-icon="colorPicker" role="img" aria-label="Colour"></span> <b>Colour:</b> drag in the square for light and dark, along the bar for the colour, or type the red, green and blue numbers.</li>
+<li><b>Swatches:</b> tap one to use it. To keep the colour you have, select the eyedropper <span class="help-icon" data-icon="eyeDropperTool" role="img" aria-label="Eyedropper"></span>, then tap a swatch.</li>
+<li><span class="help-icon" data-icon="eyeDropperTool" role="img" aria-label="Eyedropper"></span> <b>Eyedropper:</b> select it and touch the painting to take a colour. With any tool, you can also touch and hold the painting for a second.</li>
+<li><b>Mixing</b> (in Settings): <b>Paint</b> mixes like paint (yellow and blue make green); <b>Light</b> mixes like light.</li>
+</ul>
+                    </section>
+                    <section id="help-canvas" class="help-page" role="tabpanel" aria-labelledby="help-tab-canvas" hidden>
+<ul>
+<li><b>Two fingers:</b> pinch to zoom, twist to turn, slide to move.</li>
+<li><span class="help-icon" data-icon="handTool" role="img" aria-label="Hand"></span> <b>Hand:</b> move the painting with one finger.</li>
+<li><b>Back to the whole painting:</b> double tap with two fingers (with one finger when the hand is selected). After you zoom or turn, the label at the bottom right shows the zoom: tap it to fit the painting to the screen.</li>
+<li><b>Mouse or trackpad:</b> the wheel moves the painting; <b>Ctrl</b> (<b>⌘</b> on a Mac) and the wheel zoom; <b>R</b> and the wheel turn it. With the hand selected, the wheel zooms.</li>
+<li>On a phone or tablet, the painting turns with the screen and stays as large. You can turn this off in Settings.</li>
+<li>With a pen, a hand resting on the screen does not paint.</li>
+</ul>
+                    </section>
+                    <section id="help-layers" class="help-page" role="tabpanel" aria-labelledby="help-tab-layers" hidden>
+<ul>
+<li><span class="help-icon" data-icon="layers" role="img" aria-label="Layers"></span> <b>Layers:</b> opens the layers panel. Its top bar adds, copies, merges down and deletes layers.</li>
+<li><b>Tap a layer</b> to paint on it.</li>
+<li>The <b>eye</b> shows or hides a layer. The <b>lock</b> stops painting on it.</li>
+<li><b>Opacity:</b> slide sideways on the round dial, or tap it for a slider.</li>
+<li><b>Blend mode:</b> tap its name, then pick one.</li>
+<li><b>Order:</b> drag a layer by its handle (≡) at the right, or touch and hold it, then drag.</li>
+</ul>
+                    </section>
+                    <section id="help-reference" class="help-page" role="tabpanel" aria-labelledby="help-tab-reference" hidden>
+<ul>
+<li><span class="help-icon" data-icon="reference" role="img" aria-label="Reference"></span> <b>Reference:</b> a picture to paint from, beside your painting.</li>
+<li>Tap <b>Browse…</b> to load a picture. Drag the panel by its top bar; drag its corner to make it bigger or smaller.</li>
+<li><b>Touch the picture</b> to take a colour from it.</li>
+<li>With the hand <span class="help-icon" data-icon="handTool" role="img" aria-label="Hand"></span> selected, move and zoom the picture.</li>
+</ul>
+                    </section>
+                    <section id="help-saving" class="help-page" role="tabpanel" aria-labelledby="help-tab-saving" hidden>
+<ul>
+<li>Paintings are kept in this browser, on this device.</li>
+<li><b>Export:</b> in the gallery, touch and hold a painting, then <b>Export</b>. <b>Image</b> saves a picture (PNG). <b>Project</b> saves a file you can bring back with <b>Import</b>: a backup. <b>Share</b> sends the picture to other apps, where the device offers it.</li>
+<li>The browser may clear stored paintings after a while: export the ones you want to keep.</li>
+<li><b>Without a connection:</b> install Paletta (<b>Add to Home Screen</b>, or <b>Install</b> in the browser menu). On an iPhone or iPad, the installed app keeps its own paintings, apart from Safari's.</li>
+</ul>
+                    </section>
+                    <section id="help-shortcuts" class="help-page" role="tabpanel" aria-labelledby="help-tab-shortcuts" hidden>
+<table class="help-keys">
+<tr><th>Esc</th><td>Close the panel on top</td></tr>
+<tr><th>[ &nbsp; ]</th><td>Smaller / bigger tool</td></tr>
+<tr><th>Shift + [ &nbsp; ]</th><td>Opacity 10 % less / more</td></tr>
+<tr><th>1 … 9, 0</th><td>Opacity 10 % … 90 %, 100 %</td></tr>
+<tr><th>Ctrl / ⌘ + 0</th><td>Fit the painting to the screen</td></tr>
+<tr><th>Wheel</th><td>Move the painting (Shift: sideways)</td></tr>
+<tr><th>Ctrl / ⌘ + wheel</th><td>Zoom</td></tr>
+<tr><th>R + wheel</th><td>Turn the painting</td></tr>
+<tr><th>← &nbsp; →</th><td>Help: the tab before / after</td></tr>
+</table>
+                    </section>
+                    <section id="help-about" class="help-page" role="tabpanel" aria-labelledby="help-tab-about" hidden>
+<p><b>Paletta</b>, a painting app by Blaise Tine.</p>
+<p>Version: <span id="help-version"></span></p>
+<p><a href="privacy.html" target="_blank" rel="noopener">Privacy</a> · <a href="https://github.com/blaisetine/paletta" target="_blank" rel="noopener">Source code</a></p>
+                    </section>
+                </div>
+            </div>
             <div id="valuePreview" hidden aria-live="polite">
                 <div class="value-swatch"><div class="value-dab"></div></div>
                 <div class="value-label"></div>

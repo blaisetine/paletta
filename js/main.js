@@ -217,6 +217,7 @@ Application.prototype.start = async function () {
 Application.prototype.restorePreferences = async function () {
     //--
     var v = await this.preferences.restore();
+    this.info.restore(v);
     var device = this.device;
     if (v['tool.sizes']) {
         v['tool.sizes'].forEach(function (size, tool) {

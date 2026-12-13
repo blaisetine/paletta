@@ -1,4 +1,5 @@
 // End-to-end offline checks (Phase 2.4): the service worker, served under a subpath as on GitHub Pages.
+import fs from 'node:fs';
 import { test, expect } from '@playwright/test';
 
 test.use({ serviceWorkers: 'allow', baseURL: 'http://127.0.0.1:4173/paletta/' });
@@ -28,6 +29,28 @@ test.describe('offline', () => {
     await page.goto('./?from=homescreen');
     await page.waitForFunction(() => window.app && window.app.started);
     expect(await stroke(page)).toBe(true);
+    await context.setOffline(false);
+  });
+
+  test('offline, Help opens, its icons load from the cache, and About shows the running version', async ({ page, context }) => {
+    await controlled(page);
+    await context.setOffline(true);
+    await page.reload();
+    await page.waitForFunction(() => window.app && window.app.started && !!navigator.serviceWorker.controller);
+    await page.evaluate(() => { app.gallery.open(); app.gallery.__newProject(); app.info.open('about'); });
+    await expect(page.locator('#help')).toBeVisible();
+    const version = fs.readFileSync(new URL('../sw.js', import.meta.url), 'utf8').match(/const VERSION = '([0-9a-f]+)';/)[1];
+    await expect(page.locator('#help-version')).toHaveText(version);
+    const icons = await page.evaluate(async () => {
+      const urls = [...new Set([...document.querySelectorAll('#help .help-icon')]
+        .map((el) => getComputedStyle(el).backgroundImage.match(/url\("(.+)"\)/)[1]))];
+      const bad = [];
+      for (const url of urls) {
+        try { if (!(await fetch(url)).ok) bad.push(url); } catch { bad.push(url); }
+      }
+      return { n: urls.length, bad };
+    });
+    expect(icons).toEqual({ n: 18, bad: [] });
     await context.setOffline(false);
   });
 

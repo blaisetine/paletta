@@ -36,6 +36,7 @@ var Gallery = function () {
     this.busy = false;
     this.touchHoldTimeoutID = null;
     this.menuVisible = false;
+    this.userOpen = false;          // the user asked for the painting being opened (Help may open once)
 };
 
 Gallery.prototype.init = function () {
@@ -77,7 +78,7 @@ Gallery.prototype.init = function () {
 
     //--
     var createButton = document.getElementById('gallery-create-btn');
-    createButton.addEventListener('click', function (event) { that.__newProject(); }, false);
+    createButton.addEventListener('click', function (event) { that.userOpen = true; that.__newProject(); }, false);
     document.getElementById('gallery-menu-close').addEventListener('click', function () { that.__onSelectProject(null); }, false);
     ['screen', 'portrait', 'landscape'].forEach(function (preset) {
         document.getElementById('gallery-size-' + preset).addEventListener('click', function () { that.__presetSize(preset); }, false);
@@ -85,7 +86,7 @@ Gallery.prototype.init = function () {
 
     //--
     var openButton = document.getElementById('gallery-open-btn');
-    openButton.addEventListener('click', function (event) { that.__openProject(); }, false);
+    openButton.addEventListener('click', function (event) { that.userOpen = true; that.__openProject(); }, false);
 
     //--
     var deleteButton = document.getElementById('gallery-delete-btn');
@@ -140,6 +141,7 @@ Gallery.prototype.init = function () {
 // Shows the gallery, asking to save unsaved work first; `after` runs once that is settled.
 Gallery.prototype.open = function (after) {
     //--
+    this.userOpen = false;
     this.mainframe.style.display = 'none';
     this.gallery.style.display = 'block';
     //--
@@ -190,6 +192,10 @@ Gallery.prototype.close = function () {
 
     //--
     app.toolbar.firstUse();
+    if (this.userOpen) {
+        this.userOpen = false;
+        app.info.openFirstTime();
+    }
 };
 
 // A gallery tile for a stored project record, or the "new project" tile when record is null.
@@ -343,6 +349,7 @@ Gallery.prototype.__onThumbNailTouch = function (event) {
         }
         if (!this.menuVisible) {
             if (project.id) {
+                this.userOpen = true;
                 this.__openProject();
             } else {
                 this.__onTouchHold();       // the new-painting form: size, background, Create

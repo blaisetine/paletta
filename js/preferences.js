@@ -24,6 +24,8 @@ const VALID = {
     // per paint tool; a single number (older versions) is every tool's
     'tool.opacity': (v) => inRange(v, 0, 100) || (Array.isArray(v) && v.length <= 8 && v.every((o) => o === null || inRange(o, 0, 100))),
     'brush.color': (v) => isInt(v, 0, 0xffffff),
+    'help.tab': (v) => typeof v === 'string' && /^[a-z]{1,16}$/.test(v),      // js/info.js checks it is a tab
+    'help.seen': (v) => typeof v === 'boolean',
     'swatches': (v) => Array.isArray(v) && v.length <= 64 && v.every((c) => c === '' || (typeof c === 'string' && HEX.test(c))),
     'reference.image': (v) => typeof Blob !== 'undefined' && v instanceof Blob && v.size > 0,
     'reference.size': (v) => v && inRange(v.width, 1, 10000) && inRange(v.height, 1, 10000),
