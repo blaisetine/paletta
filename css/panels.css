@@ -80,6 +80,23 @@
     color: #ffffff;
 }
 
+/* never taller than the window: the layer list and the settings scroll inside */
+.panel {
+    max-height: calc(100% - 16px);
+}
+
+.panel.is-sheet {
+    max-height: 100%;
+}
+
+.panel-body {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    touch-action: pan-y;        /* #viewport takes every other touch (touch-action: none) */
+    overscroll-behavior: contain;
+}
+
 /* phones: docked at the bottom, with a grab bar; swipe the header down to close */
 .panel.is-sheet,
 .panel.is-sheet .panel-header {

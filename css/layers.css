@@ -9,15 +9,17 @@
 	height: 444px;
 	left: 20px;
 	top: 20px;
+	display: flex;
+	flex-direction: column;
 }
 
+/* the rows below the header, as many as the panel's height (capped to the window) shows */
 #layers-container {
-	position: absolute;
+	position: relative;
+	flex: 1 1 0;
+	min-height: 0;
 	background: #b0b0b0;
-	top: 44px;
-	left: 0px;
 	width: 280px;
-	height: 400px;
 	overflow: hidden;
 }
 

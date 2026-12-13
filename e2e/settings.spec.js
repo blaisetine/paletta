@@ -147,7 +147,7 @@ test.describe('settings', () => {
     expect(await page.evaluate(() => ({ values: app.settings.values, curve: app.device.penCurve,
       size: app.device.pressureSize, opacity: app.device.pressureOpacity,
       checked: document.querySelector('input[name="settings-pen-curve"]:checked').value })))
-      .toEqual({ values: { 'brush.mixing': 'paint', 'brush.blending': 2.5, 'pen.curve': 'firm', 'pen.size': true, 'pen.opacity': false }, curve: 2, size: true, opacity: false, checked: 'firm' });
+      .toEqual({ values: { 'brush.mixing': 'paint', 'brush.blending': 2.5, 'pen.curve': 'firm', 'pen.size': true, 'pen.opacity': false, 'view.rotate': true }, curve: 2, size: true, opacity: false, checked: 'firm' });
   });
 
   test('brush mixing: yellow over blue is green in Paint, a grey in Light; the choice is remembered', async ({ page }) => {

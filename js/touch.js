@@ -71,9 +71,13 @@ class TouchInput {
         document.addEventListener('contextmenu', prevent, false);
         document.addEventListener('selectstart', prevent, false);
         document.addEventListener('MSHoldVisual', prevent, false);
-        // iPadOS system gestures and Scribble may otherwise cancel Pencil strokes
+        // iPadOS system gestures and Scribble may otherwise cancel Pencil strokes; a panel's body scrolls
         const viewport = document.getElementById('viewport');
-        if (viewport) viewport.addEventListener('touchmove', prevent, { passive: false });
+        const preventUnlessScroll = (/** @type {Event} */ e) => {
+            const t = /** @type {any} */ (e.target);
+            if (!(t && t.closest && t.closest('.panel-body'))) e.preventDefault();
+        };
+        if (viewport) viewport.addEventListener('touchmove', preventUnlessScroll, { passive: false });
     }
 
     /** The MULTI gesture, when one is active. */

@@ -9,6 +9,22 @@
 	overflow: hidden;
 }
 
+/* more tools above or below: the cut edge fades out */
+#toolbar.more-below {
+	-webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 28px), transparent);
+	mask-image: linear-gradient(to bottom, #000 calc(100% - 28px), transparent);
+}
+
+#toolbar.more-above {
+	-webkit-mask-image: linear-gradient(to top, #000 calc(100% - 28px), transparent);
+	mask-image: linear-gradient(to top, #000 calc(100% - 28px), transparent);
+}
+
+#toolbar.more-above.more-below {
+	-webkit-mask-image: linear-gradient(to bottom, transparent, #000 28px, #000 calc(100% - 28px), transparent);
+	mask-image: linear-gradient(to bottom, transparent, #000 28px, #000 calc(100% - 28px), transparent);
+}
+
 #toolbar-page {
 	position: absolute;
 	top: 0px;

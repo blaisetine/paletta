@@ -100,7 +100,7 @@ class PanelManager {
     open(owner) {
         var p = this.__find(owner);
         p.isOpen = true;
-        p.el.style.display = 'block';
+        p.el.style.display = '';            // the panel's own CSS display (the layer panel is a flex column)
         this.raise(p);
         this.__place(p);
         this.__updateScrim();

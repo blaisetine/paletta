@@ -9,6 +9,12 @@
     border-radius: 5px;
     color: white;
     font: 14px/1.4 sans-serif;
+    display: flex;
+    flex-direction: column;
+}
+
+#settings .panel-header {
+    flex: none;
 }
 
 #settings .panel-body {

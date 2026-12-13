@@ -33,6 +33,7 @@ const VALID = {
     'pen.curve': (v) => v === 'soft' || v === 'medium' || v === 'firm',
     'pen.size': (v) => typeof v === 'boolean',
     'pen.opacity': (v) => typeof v === 'boolean',
+    'view.rotate': (v) => typeof v === 'boolean',
     'toolbar.order': (v) => Array.isArray(v) && v.length <= 64 && v.every((id) => typeof id === 'string' && /^[A-Za-z]+$/.test(id)),
 };
 

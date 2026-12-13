@@ -7,6 +7,8 @@ import { PaintTool } from './paintTools.js';
 
 //--
 var WIDGET_SIZE = 48;
+var MAX_COLUMNS = 3;        // a landscape phone: every tool in view, in up to 3 columns
+var PHONE_HEIGHT = 480;     // shorter than this in landscape: a phone on its side
 
 var Toolbar = function () {
     //--
@@ -59,6 +61,7 @@ Toolbar.prototype.init = function () {
     this.pageSlider.onClick = function (event, index) { that.onWidgetClick(event, index); };
     this.pageSlider.onTouch = function (event, index) { return that.onWidgetTouch(event, index); };
     this.pageSlider.onMove = function () { app.preferences.save('toolbar.order', that.__order()); };
+    this.pageSlider.onScroll = function (offset, max) { that.__showOverflow(offset, max); };
 
     //--
     var widgets = this.widgets;
@@ -106,6 +109,9 @@ Toolbar.prototype.restoreOrder = function (ids) {
         items[i] = item;
         item.style.top = i * WIDGET_SIZE + 'px';
     });
+    if (this.toolbar) {
+        this.onResize();
+    }
 };
 
 Toolbar.prototype.firstUse = function () {
@@ -196,16 +202,30 @@ Toolbar.prototype.__widgetFromElement = function (element) {
     return null;
 };
 
+// One column, scrolled when it does not fit; on a phone on its side, as many columns (up to
+// MAX_COLUMNS) as it takes to show every tool. Reordering needs one column: larger screens keep it.
 Toolbar.prototype.onResize = function () {
     //--
     var toolbar = this.toolbar;
+    var slider  = this.pageSlider;
     var bottom  = toolbar.parentNode.getBoundingClientRect().bottom;
-    var top     = toolbar.getBoundingClientRect().top;
-    var viewportSize = Math.floor((bottom - top) / WIDGET_SIZE) * WIDGET_SIZE;
-    toolbar.style.height = Math.min(viewportSize, this.pageSlider.pageSize) + 'px';
+    var top     = parseFloat(getComputedStyle(toolbar).top) || 0;     // also while it is hidden
+    var rows    = Math.max(1, Math.floor((bottom - top) / WIDGET_SIZE));
+    var n       = slider.items.length;
+    var phoneOnSide = window.innerWidth > window.innerHeight && window.innerHeight < PHONE_HEIGHT;
+    var columns = (phoneOnSide && rows < n) ? Math.min(MAX_COLUMNS, Math.ceil(n / rows)) : 1;
+    slider.setColumns(columns);
+    toolbar.style.width = columns * WIDGET_SIZE + 'px';
+    slider.page.style.width = columns * WIDGET_SIZE + 'px';
+    toolbar.style.height = Math.min(rows * WIDGET_SIZE, slider.pageSize) + 'px';
+    this.__showOverflow(slider.scrollOffset, Math.max(0, slider.pageSize - rows * WIDGET_SIZE));
+};
 
+// A fade at the edge that hides more tools.
+Toolbar.prototype.__showOverflow = function (offset, max) {
     //--
-    this.pageSlider.positionChanged();
+    this.toolbar.classList.toggle('more-above', offset > 0);
+    this.toolbar.classList.toggle('more-below', offset < max);
 };
 
 Toolbar.prototype.toggle = function () {
@@ -216,6 +236,7 @@ Toolbar.prototype.toggle = function () {
     } else {
         this.toolbar.style.display = 'block';
         this.__visible = true;
+        this.onResize();                // the window may have changed while it was hidden
     }
 };
 

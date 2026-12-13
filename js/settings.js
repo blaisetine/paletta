@@ -26,7 +26,8 @@ var PEN_CURVES = { soft: 0.5, medium: 1, firm: 2 };
 var Settings = function () {
     //--
     this.panel = null;
-    this.values = { 'brush.mixing': 'paint', 'brush.blending': 2.5, 'pen.curve': 'medium', 'pen.size': true, 'pen.opacity': true };
+    this.values = { 'brush.mixing': 'paint', 'brush.blending': 2.5, 'pen.curve': 'medium', 'pen.size': true, 'pen.opacity': true,
+                    'view.rotate': true };
 };
 
 Settings.prototype.init = function () {
@@ -45,6 +46,10 @@ Settings.prototype.init = function () {
     });
     document.getElementById('settings-pen-size').addEventListener('change', function (e) { that.set('pen.size', e.target.checked); }, false);
     document.getElementById('settings-pen-opacity').addEventListener('change', function (e) { that.set('pen.opacity', e.target.checked); }, false);
+    document.getElementById('settings-view-rotate').addEventListener('change', function (e) { that.set('view.rotate', e.target.checked); }, false);
+    // turning the screen is for phones and tablets
+    var touch = window.matchMedia && window.matchMedia('(any-pointer: coarse)').matches;
+    document.getElementById('settings-view').hidden = !touch;
     this.__apply();
 };
 
@@ -76,12 +81,14 @@ Settings.prototype.__apply = function () {
     app.device.penCurve = PEN_CURVES[v['pen.curve']];
     app.device.pressureSize = v['pen.size'];
     app.device.pressureOpacity = v['pen.opacity'];
+    app.device.rotateWithDevice = v['view.rotate'];
     if (this.panel) {
         this.panel.querySelectorAll('input[name="settings-mixing"]').forEach(function (input) { input.checked = (input.value == v['brush.mixing']); });
         this.panel.querySelectorAll('input[name="settings-blending"]').forEach(function (input) { input.checked = (Number(input.value) == v['brush.blending']); });
         this.panel.querySelectorAll('input[name="settings-pen-curve"]').forEach(function (input) { input.checked = (input.value == v['pen.curve']); });
         document.getElementById('settings-pen-size').checked = v['pen.size'];
         document.getElementById('settings-pen-opacity').checked = v['pen.opacity'];
+        document.getElementById('settings-view-rotate').checked = v['view.rotate'];
     }
 };
 

@@ -194,6 +194,9 @@ Application.prototype.start = async function () {
     }
     window.addEventListener('resize', onResize, false);
     window.addEventListener('orientationchange', onResize, false);
+    if (window.screen && screen.orientation && screen.orientation.addEventListener) {
+        screen.orientation.addEventListener('change', onResize, false);
+    }
 
     //--
     if (this.playback.enabled) {

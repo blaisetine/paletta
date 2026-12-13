@@ -32,19 +32,25 @@
             <div id="gallery-header">
                 <div id="gallery-header-content"><div id="gallery-logo"></div></div>
             </div>
-            <div id="gallery-new" style="display:none">
-                <input id="gallery-color" type="color" value="#ffffff">
-                <input id="gallery-width" type="number" min="1" max="2048" value="0">
-                <input id="gallery-height" type="number" min="1" max="2048" value="0">
-                <input id="gallery-create-btn" class="button" type="submit" value="Create">
+            <div id="gallery-new" class="gallery-menu" style="display:none">
+                <label class="field">Width <input id="gallery-width" type="number" min="64" max="2048" step="1" value="0" inputmode="numeric"></label>
+                <label class="field">Height <input id="gallery-height" type="number" min="64" max="2048" step="1" value="0" inputmode="numeric"></label>
+                <label class="field">Background <input id="gallery-color" type="color" value="#ffffff"></label>
+                <span class="presets" role="group" aria-label="Size">
+                    <button id="gallery-size-screen" class="button" type="button">Screen</button>
+                    <button id="gallery-size-portrait" class="button" type="button">Portrait</button>
+                    <button id="gallery-size-landscape" class="button" type="button">Landscape</button>
+                </span>
+                <input id="gallery-create-btn" class="button primary" type="submit" value="Create">
                 <label id="gallery-import-btn" class="button">Import<input id="gallery-import-file" type="file" hidden></label>
+                <button id="gallery-menu-close" class="panel-close" type="button" aria-label="Close" title="Close">×</button>
             </div>
-            <div id="gallery-edit" style="display:none">
+            <div id="gallery-edit" class="gallery-menu" style="display:none">
                 <input id="gallery-open-btn" class="button" type="submit" value="Open">
                 <input id="gallery-delete-btn" class="button" type="submit" value="Erase">
                 <input id="gallery-export-btn" class="button" type="submit" value="Export">
             </div>
-            <div id="gallery-export" style="display:none">
+            <div id="gallery-export" class="gallery-menu" style="display:none">
                 <input id="gallery-export-share-btn" class="button" type="submit" value="Share" style="display:none">
                 <input id="gallery-export-gallery-btn" class="button" type="submit" value="Image">
                 <input id="gallery-export-project-btn" class="button" type="submit" value="Project">
@@ -110,6 +116,10 @@
                         <label><input type="radio" name="settings-pen-curve" value="firm"> Firm</label>
                         <label><input type="checkbox" id="settings-pen-size"> Changes the size</label>
                         <label><input type="checkbox" id="settings-pen-opacity"> Changes the opacity</label>
+                    </fieldset>
+                    <fieldset id="settings-view">
+                        <legend>Turning the device</legend>
+                        <label><input type="checkbox" id="settings-view-rotate"> The painting turns with it and stays as large</label>
                     </fieldset>
                 </div>
             </div>

@@ -210,6 +210,10 @@ var Device = function () {
     this.projectCreated = 0;            // ms since epoch, kept across saves of an opened painting
     this.viewIsFit = false;             // the view is the automatic fit (it follows window resizes)
     this.__fitting = false;
+    this.fitRotation = 0;               // the automatic fit's rotation: quarter turns, see refit
+    this.rotateWithDevice = true;       // a device rotation turns the painting with it (Settings)
+    this.screenAngle = screenAngle();   // the screen orientation at the last refit
+    this.windowSize = {w: 0, h: 0};     // the window at the last fit or refit
     this.stage = null;                  // the frame behind the canvas, see init
     this.viewInfo = null;               // the zoom readout and fit button
     this.gestureStart = {x: 0, y: 0};
@@ -420,6 +424,8 @@ Device.prototype.reset = function (canvasWidth, canvasHeight, bgColor) {
     this.doc.reset(canvasWidth, canvasHeight, bgColor);
 
     //--
+    this.fitRotation = 0;                       // a painting opens upright, whichever way the screen is
+    this.screenAngle = screenAngle();
     this.__applyFit();
 };
 
@@ -431,17 +437,27 @@ Device.prototype.__applyFit = function () {
     var w = this.canvasWidth, h = this.canvasHeight;
     var W = window.innerWidth, H = window.innerHeight, dpr = window.devicePixelRatio || 1;
     var s = this.__fitScale();
-    // the transform scales about the canvas centre
-    var left = Math.round((W - w * s) / 2 * dpr) / dpr;
-    var top  = Math.round((H - h * s) / 2 * dpr) / dpr;
+    var turned = this.__quarterTurned();
+    var bw = (turned ? h : w) * s, bh = (turned ? w : h) * s;         // the box it covers on screen
+    // the transform scales and rotates about the canvas centre; the box corner is on a device pixel
+    var left = Math.round((W - bw) / 2 * dpr) / dpr;
+    var top  = Math.round((H - bh) / 2 * dpr) / dpr;
     this.__fitting = true;
-    this.updateTransform({ tx: left - w * (1 - s) / 2, ty: top - h * (1 - s) / 2, s: s, r: 0 });
+    this.updateTransform({ tx: left + (bw - w) / 2, ty: top + (bh - h) / 2, s: s, r: this.fitRotation });
     this.__fitting = false;
+    this.windowSize = {w: W, h: H};
+};
+
+// The fit is turned a quarter (or three quarters): the canvas's width runs up the screen.
+Device.prototype.__quarterTurned = function () {
+    //--
+    return Math.round(this.fitRotation / (Math.PI / 2)) % 2 != 0;
 };
 
 Device.prototype.__fitScale = function () {
     //--
-    var w = this.canvasWidth, h = this.canvasHeight, dpr = window.devicePixelRatio || 1;
+    var turned = this.__quarterTurned(), dpr = window.devicePixelRatio || 1;
+    var w = turned ? this.canvasHeight : this.canvasWidth, h = turned ? this.canvasWidth : this.canvasHeight;
     var s = Math.min(window.innerWidth / w, window.innerHeight / h);
     return (Math.abs(s * dpr - 1) * Math.max(w, h) <= 2) ? 1 / dpr : s;
 };
@@ -482,20 +498,54 @@ Device.prototype.setView = function (cvTransform) {
 
 // After a window resize or rotation: the automatic fit follows the window; a view the user zoomed
 // or moved keeps its scale and rotation, with the canvas centre pulled back into the window.
+//
+// When the screen turns (a phone rotated to landscape) and rotateWithDevice is on, the painting turns
+// the other way, so it stays put on the device, as large as before: the fit gains a quarter turn, and
+// a user's view is turned about the window centre.
 Device.prototype.refit = function () {
     //--
+    var angle = screenAngle();
+    var turn = ((angle - this.screenAngle) % 360 + 540) % 360 - 180;       // -90, 90 or 180 degrees
+    this.screenAngle = angle;                   // a turn without a painting open changes nothing
     if (!this.cvTransform || !this.canvasWidth) {
         return;
     }
+    var a = (this.rotateWithDevice && turn) ? -turn * Math.PI / 180 : 0;
+    var t = this.cvTransform;
+    var W = window.innerWidth, H = window.innerHeight;
     if (this.viewIsFit) {
+        this.fitRotation = normalizeQuarter(this.fitRotation + a);
         this.__applyFit();
         return;
     }
-    var t = this.cvTransform;
-    var cx = Math.min(Math.max(t.tx + this.canvasWidth / 2, 0), window.innerWidth);
-    var cy = Math.min(Math.max(t.ty + this.canvasHeight / 2, 0), window.innerHeight);
-    this.updateTransform({tx: cx - this.canvasWidth / 2, ty: cy - this.canvasHeight / 2, s: t.s, r: t.r});
+    var c0x = this.canvas.offsetLeft + this.canvasWidth / 2, c0y = this.canvas.offsetTop + this.canvasHeight / 2;
+    var cx = c0x + t.tx, cy = c0y + t.ty;
+    if (a) {
+        var dx = cx - this.windowSize.w / 2, dy = cy - this.windowSize.h / 2, cos = Math.cos(a), sin = Math.sin(a);
+        cx = W / 2 + dx * cos - dy * sin;
+        cy = H / 2 + dx * sin + dy * cos;
+    }
+    cx = Math.min(Math.max(cx, 0), W);
+    cy = Math.min(Math.max(cy, 0), H);
+    this.windowSize = {w: W, h: H};
+    this.updateTransform({tx: cx - c0x, ty: cy - c0y, s: t.s, r: t.r + a});
 };
+
+// The screen's orientation in degrees (0, 90, 180, 270), from the Screen Orientation API or iOS's
+// window.orientation; 0 where neither exists.
+function screenAngle() {
+    //--
+    var o = (typeof screen !== 'undefined') && screen.orientation;
+    var angle = (o && typeof o.angle === 'number') ? o.angle
+              : (typeof window !== 'undefined' && typeof window.orientation === 'number') ? window.orientation : 0;
+    return ((angle % 360) + 360) % 360;
+}
+
+function normalizeQuarter(r) {
+    //--
+    var q = ((Math.round(r / (Math.PI / 2)) % 4) + 4) % 4;
+    return (q > 2 ? q - 4 : q) * (Math.PI / 2);        // 0, ±90° or 180°
+}
 
 // Decodes a project file (v1, or v0 from older versions) and makes it the open document.
 Device.prototype.loadStorageData = async function (data) {

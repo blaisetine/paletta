@@ -78,6 +78,10 @@ Gallery.prototype.init = function () {
     //--
     var createButton = document.getElementById('gallery-create-btn');
     createButton.addEventListener('click', function (event) { that.__newProject(); }, false);
+    document.getElementById('gallery-menu-close').addEventListener('click', function () { that.__onSelectProject(null); }, false);
+    ['screen', 'portrait', 'landscape'].forEach(function (preset) {
+        document.getElementById('gallery-size-' + preset).addEventListener('click', function () { that.__presetSize(preset); }, false);
+    });
 
     //--
     var openButton = document.getElementById('gallery-open-btn');
@@ -240,12 +244,29 @@ Gallery.prototype.__makeProjectFile = function (project, record) {
     return project;
 };
 
+// The new-painting sizes: the screen's own (it then follows a rotation again), or it turned upright
+// or on its side.
+Gallery.prototype.__presetSize = function (preset) {
+    //--
+    var size = defaultCanvasSize();
+    var long = Math.max(size.width, size.height), short = Math.min(size.width, size.height);
+    var w = (preset == 'portrait') ? short : (preset == 'landscape') ? long : size.width;
+    var h = (preset == 'portrait') ? long : (preset == 'landscape') ? short : size.height;
+    this.newProjWidth.value = w;
+    this.newProjHeight.value = h;
+    this.sizeTyped = (preset != 'screen');
+};
+
+// The action bar shows above the paintings, which slide down by its height.
 Gallery.prototype.__onTouchHold = function (event) {
     //--
     var that = this;
 
     //--
     this.touchHoldTimeoutID = null;
+    if (this.active_menu) {
+        this.files.style.setProperty('--menu-height', this.active_menu.offsetHeight + 'px');
+    }
 
     //--
     function __webkitTransitionEndHandler(event) {
@@ -273,7 +294,10 @@ Gallery.prototype.__onSelectProject = function (project) {
             this.active_project = null;
             this.active_menu = this.menuNew;
         }
-        this.active_menu.style.display = 'block';
+        this.active_menu.style.display = '';
+        if (this.menuVisible) {
+            this.files.style.setProperty('--menu-height', this.active_menu.offsetHeight + 'px');
+        }
     } else {
         //--
         this.files.classList.remove('files-slidedown');
@@ -321,7 +345,7 @@ Gallery.prototype.__onThumbNailTouch = function (event) {
             if (project.id) {
                 this.__openProject();
             } else {
-                this.__newProject();
+                this.__onTouchHold();       // the new-painting form: size, background, Create
             }
         }
         break;

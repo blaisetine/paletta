@@ -18,6 +18,9 @@ var PageSlider = function () {
     this.onClick = null;
     this.onTouch = null;
     this.onMove = null;
+    this.onScroll = null;       // after the list settles at a new scroll offset
+    this.columns = 1;           // items fill columns top to bottom, `rows` to a column (the toolbar
+    this.rows = 0;              // on a landscape phone); reordering is for a single column only
     this.touchHandler = null;
     this.viewportTop = 0;
     this.viewportBottom = 0;
@@ -120,6 +123,35 @@ PageSlider.prototype.moveItem = function (fromIndex, toIndex) {
     fromItem.style.top = toIndex * this.itemSize + 'px';
 };
 
+// Lays the items out in `columns` columns of equal length, top to bottom then left to right.
+PageSlider.prototype.setColumns = function (columns) {
+    //--
+    var n = this.items.length, size = this.itemSize;
+    this.columns = Math.max(1, columns);
+    this.rows = Math.ceil(n / this.columns);
+    for (var i = 0; i < n; ++i) {
+        this.items[i].style.left = Math.floor(i / this.rows) * size + 1 + 'px';
+        this.items[i].style.top = (i % this.rows) * size + 'px';
+    }
+    this.pageSize = this.rows * size;
+    this.positionChanged();
+};
+
+// The furthest the list scrolls: its last row at the bottom of the viewport.
+PageSlider.prototype.__maxScroll = function () {
+    //--
+    return Math.max(0, this.pageSize - this.viewportSize);
+};
+
+PageSlider.prototype.__setScroll = function (offset) {
+    //--
+    this.scrollOffset = offset;
+    this.page.style.webkitTransform = this.page.style.transform = offset ? 'translateY(-' + offset + 'px)' : '';
+    if (this.onScroll) {
+        this.onScroll(offset, this.__maxScroll());
+    }
+};
+
 PageSlider.prototype.getElement = function (index) {
     //--
     return this.items[index];
@@ -134,8 +166,7 @@ PageSlider.prototype.__updatePosition = function () {
     var viewportSize = rect.height;
     if (viewportSize != this.viewportSize) {
         this.viewportSize = viewportSize;
-        this.scrollOffset = 0;
-        this.page.style.webkitTransform = null;
+        this.__setScroll(0);
     }
 
     //--
@@ -184,10 +215,12 @@ PageSlider.prototype.__onTouch = function (event) {
         this.touchPosY = event.touches[0].pageY;
         this.touchStartY = this.touchPosY;
         //--
+        // the row under the finger: the item to reorder (owners resolve a click from its target)
         this.activeIndex = Math.floor((this.touchStartY + this.scrollOffset - this.viewportTop) / this.itemSize);
-        console.assert(this.activeIndex >= 0 && this.activeIndex < this.items.length);
-        this.activeItem = this.items[this.activeIndex];
-        this.touchHoldTimeoutID = window.setTimeout(function () { that.__touchHold(); }, DRAG_TIMEOUT);
+        this.activeItem = this.items[this.activeIndex] || null;
+        if (this.activeItem && this.columns == 1) {
+            this.touchHoldTimeoutID = window.setTimeout(function () { that.__touchHold(); }, DRAG_TIMEOUT);
+        }
         //--
         this.clickEvent = event;
         break;
@@ -225,13 +258,9 @@ PageSlider.prototype.__onTouch = function (event) {
             this.slideEnabled = true;
 
             //--
-            var scrollValue = this.scrollOffset - offsetY;
-            if (scrollValue > 0) {
-                if ((this.pageSize - scrollValue) > this.viewportSize) {
-                    this.page.style.webkitTransform = 'translateY(-' + scrollValue + 'px)';
-                    this.scrollValue = scrollValue;
-                }
-            }
+            var scrollValue = Math.min(Math.max(this.scrollOffset - offsetY, 0), this.__maxScroll());
+            this.page.style.webkitTransform = this.page.style.transform = 'translateY(-' + scrollValue + 'px)';
+            this.scrollValue = scrollValue;
         }
         break;
     case TouchEvent.END:
@@ -252,8 +281,7 @@ PageSlider.prototype.__onTouch = function (event) {
         } else {
             if (this.scrollValue != -1) {
                 //--
-                this.scrollOffset = Math.round(this.scrollValue / this.itemSize) * this.itemSize;
-                this.page.style.webkitTransform = 'translateY(-' + this.scrollOffset + 'px)';
+                this.__setScroll(Math.min(Math.round(this.scrollValue / this.itemSize) * this.itemSize, this.__maxScroll()));
                 this.scrollValue = -1;
             } else {
                 //--
