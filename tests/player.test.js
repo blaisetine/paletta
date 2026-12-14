@@ -8,7 +8,7 @@ import { PaintTool } from '../js/tools/paintTools.js';
 import { setupPanel, stroke } from './helpers.js';
 import { SyncPeer, documentHash } from '../js/collab/sync.js';
 import { LayerActions } from '../js/collab/layerActions.js';
-import { wire } from '../js/collab/session.js';
+import { wire } from '../js/collab/canvas.js';
 import { encodeProject } from '../js/projectFile.js';
 import { RecordingWriter, readRecording } from '../js/recording/recordingFile.js';
 import { ReplayEngine, RecordingPlayer } from '../js/recording/player.js';

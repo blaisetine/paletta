@@ -8,7 +8,7 @@ import { PaintTool } from '../js/tools/paintTools.js';
 import { makeDevice, stroke } from './helpers.js';
 import { TileJournal } from '../js/collab/journal.js';
 import { SyncPeer, InMemoryHost, documentHash, LOG_SIZE } from '../js/collab/sync.js';
-import { wire, unwire } from '../js/collab/session.js';
+import { wire, unwire } from '../js/collab/canvas.js';
 
 const W = 64, H = 48;
 const TOOLS = [PaintTool.BRUSH, PaintTool.PENCIL, PaintTool.ERASER, PaintTool.KNIFE];
@@ -374,5 +374,77 @@ describe('TileJournal unit', () => {
     j.restoreInto(copy);
     expect(copy).toEqual(original);
     expect(j.size).toBeGreaterThan(0);
+  });
+});
+
+// ── V2: the access op and reject ─────────────────────────────────────────────
+
+describe('access op and reject (V2)', () => {
+  const sq = (y, color, x0 = 0) => ({ tool: PaintTool.BRUSH, size: 10, opacity: 100, color, clean: true,
+                                      pts: [[x0, y], [x0 + 50, y + 4]], p0: 1 });
+
+  it('an access op is numbered as a no-op log entry on every device and cannot be undone', () => {
+    const { a, b, host, a1, b1, a2 } = undoScenario();
+    const h0 = hashOf(a);
+    const acc = { kind: 'access', id: a.sync.nextId(), level: 'ro' };
+    host.sequence(acc);
+    expect(hashOf(a)).toBe(h0);
+    expect(a.sync.log.length).toBe(4);
+    expect(b.sync.log.length).toBe(4);
+    expect(a.sync.log[3]).toMatchObject({ op: acc, effect: null, undone: false });
+    expect(a.sync.undoTarget()).toBe(a2.id);            // skips its own access op
+    host.sequence({ kind: 'undo', id: a.sync.nextId(), target: acc.id });
+    expect(a.sync.log[3].undone).toBe(false);
+    host.sequence({ kind: 'undo', id: a.sync.nextId(), target: a1.id });   // from under the access entry
+    expect(equalDocs(a, b)).toBe(true);
+    expect(equalDocs(a, reference([b1, a2]))).toBe(true);
+  });
+
+  it('reject removes a tentative stroke from under the others and from under a numbered one', () => {
+    const a = painter('a'), b = painter('b');
+    const host = new InMemoryHost(a.sync, b.sync);
+    const a1 = paint(a, sq(10, 0xff0000));
+    const a2 = paint(a, sq(14, 0x00ff00, 6));           // over a1
+    const b1 = paint(b, sq(12, 0x0000ff, 3));
+    host.sequence(b1);
+    expect(a.sync.reject(a1.id)).toBe(true);
+    expect(a.sync.pending.map(p => p.id)).toEqual([a2.id]);
+    host.sequence(a2);
+    expect(equalDocs(a, b)).toBe(true);
+    expect(equalDocs(a, reference([b1, a2]))).toBe(true);
+    expect(a.sync.reject('a:999')).toBe(false);         // not pending: nothing to do
+  });
+
+  it('reject during a local stroke waits for its end, in order with the deferred numbered ops', () => {
+    const a = painter('a'), b = painter('b');
+    const host = new InMemoryHost(a.sync, b.sync);
+    const a1 = paint(a, sq(16, 0xff0000));
+    const bOp = paint(b, sq(18, 0x0000ff, 2));
+    setup(sq(20, 0x00ffff), a);
+    a.device.setBrushSize(PaintTool.BRUSH, 10);
+    a.device.beginStroke(0, 20, 1, 'pen');
+    a.device.moveStroke(30, 20, 1);
+    bOp.seq = ++host.seq;
+    expect(a.sync.applyNumbered(bOp)).toBe(false);      // overlaps the stroke being drawn: deferred
+    b.sync.applyNumbered(bOp);
+    expect(a.sync.reject(a1.id)).toBe(false);           // deferred too
+    expect(a.sync.clean).toBe(false);
+    a.device.moveStroke(60, 30, 1);
+    a.device.endStroke();
+    const a2 = a.done.shift();
+    expect(a.sync.pending.map(p => p.id)).toEqual([a2.id]);
+    host.sequence(a2);
+    expect(a.sync.clean).toBe(true);
+    expect(equalDocs(a, b)).toBe(true);
+    expect(equalDocs(a, reference([bOp, a2]))).toBe(true);
+  });
+
+  it('control: a dropped stroke left in place (no reject) diverges', () => {
+    const a = painter('a'), b = painter('b');
+    const host = new InMemoryHost(a.sync, b.sync);
+    paint(a, sq(10, 0xff0000));
+    const b1 = paint(b, sq(12, 0x0000ff, 3));
+    host.sequence(b1);
+    expect(equalDocs(a, reference([b1]))).toBe(false);
   });
 });
