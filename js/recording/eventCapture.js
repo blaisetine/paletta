@@ -3,7 +3,8 @@
 // through the app and compares the painting it makes with the recorded one.
 //
 // Events are arrays [t, kind, …], t in ms (performance.now() until stop(), since the recording's start after):
-//   [t, 'v', s, r, cx, cy, vw, vh]   the view: scale, rotation (rad), the canvas centre on the window, the window (CSS px)
+//   [t, 'v', s, r, cx, cy, vw, vh, tx, ty, fit]   the view: scale, rotation (rad), the canvas centre on the window, the
+//        window (CSS px), the transform's own translation and whether it is the automatic fit (1) or the painter's (0)
 //   [t, 'u', action, …values]        the toolbar and the brush:
 //        'tool' paintTool · 'color' rgb · 'size' paintTool size · 'opacity' paintTool opacity · 'mixing' mode ·
 //        'blending' percent · 'clean' · 'layer' index · 'tap' buttonId · 'open' buttonId · 'close' buttonId ·
@@ -12,6 +13,7 @@
 //        a pointer sample (each coalesced one): type 0 down, 1 move, 2 up, 3 cancel; pointerType 0 mouse, 1 pen,
 //        2 touch; x, y on the window (CSS px). Moves with no button down (hovering) are left out. The values
 //        are kept exactly as the browser gave them (and the view's): a replay must paint the same pixels.
+//   [t, 'c', x, y, detail, mods]     a click the browser made from a press (not a script's, not a key's: those come again)
 //   [t, 'k', type, key, code, mods]   a key: type 0 down, 1 up; mods 1 shift, 2 ctrl, 4 alt, 8 meta. Not typed text.
 //   [t, 'w', x, y, dx, dy, mode, mods]   a wheel turn
 //
@@ -37,10 +39,10 @@ function editable(el) {
 }
 
 /** The view of `device` as an event (canvas centre on the window, the window's size). */
-export function viewEvent(device, t, tf = device.cvTransform) {
+export function viewEvent(device, t, tf = device.cvTransform, fit = device.viewIsFit) {
     if (!tf) return null;
     return [t, 'v', tf.s, tf.r, tf.tx + device.canvasWidth / 2, tf.ty + device.canvasHeight / 2,
-            window.innerWidth, window.innerHeight];
+            window.innerWidth, window.innerHeight, tf.tx, tf.ty, fit ? 1 : 0];
 }
 
 /** The brush and toolbar state a player starts from. */
@@ -89,7 +91,7 @@ export class EventCapture {
 
         this._wrap(d, 'updateTransform', (orig) => function (tf) {
             const r = orig.apply(this, arguments);
-            self._viewChanged(tf);
+            self._viewChanged(tf, this.viewIsFit);
             return r;
         });
         this._wrap(tb, 'selectPaintTool', (orig) => function (tool) {
@@ -165,6 +167,7 @@ export class EventCapture {
         this._listen('pointermove', (e) => this._pointer(e));
         this._listen('pointerup', (e) => this._pointer(e));
         this._listen('pointercancel', (e) => this._pointer(e));
+        this._listen('click', (e) => { if (e.detail > 0) this._push([e.timeStamp || now(), 'c', e.clientX, e.clientY, e.detail, mods(e)]); });
         this._listen('keydown', (e) => this._key(e, 0));
         this._listen('keyup', (e) => this._key(e, 1));
         this._listen('wheel', (e) => this._push([e.timeStamp || now(), 'w', e.clientX, e.clientY,
@@ -216,8 +219,8 @@ export class EventCapture {
         this._undo.push(() => window.removeEventListener(type, fn, opts));
     }
 
-    _viewChanged(tf) {
-        this._view = { t: now(), tf: { s: tf.s, r: tf.r, tx: tf.tx, ty: tf.ty } };
+    _viewChanged(tf, fit) {
+        this._view = { t: now(), tf: { s: tf.s, r: tf.r, tx: tf.tx, ty: tf.ty }, fit };
         const wait = this._viewAt + VIEW_EVERY_MS - this._view.t;
         if (wait <= 0) {
             this._flushView();
@@ -233,7 +236,7 @@ export class EventCapture {
         this._view = null;
         if (!v) return;
         this._viewAt = v.t;
-        const e = viewEvent(this.app.device, v.t, v.tf);
+        const e = viewEvent(this.app.device, v.t, v.tf, v.fit);
         if (e) this._push(e);
     }
 

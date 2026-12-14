@@ -8,12 +8,12 @@ import { EventTrack, mapView } from '../js/recording/player.js';
 class FakeDevice {
   constructor() {
     this.canvasWidth = 400; this.canvasHeight = 300;
-    this.cvTransform = { tx: 100, ty: 50, s: 1, r: 0 };
+    this.cvTransform = { tx: 100, ty: 50, s: 1, r: 0 }; this.viewIsFit = true;
     this.brushColor = 0x332211; this.toolSizes = [10, 4]; this.toolOpacity = [100]; this.mixing = 'paint';
     this.loading = Math.round(2.5 * 0x10000 / 100); this.paintTool = 0; this.calls = [];
     this.layerPanel = new FakeLayers();
   }
-  updateTransform(tf) { this.cvTransform = tf; this.calls.push('view'); }
+  updateTransform(tf) { this.cvTransform = tf; this.viewIsFit = !!this.__fitting; this.calls.push('view'); }
   setBrushColor(c) { this.calls.push(['color', c]); }
   setBrushSize(tool, size) { this.calls.push(['size', tool, size]); }
   setBrushOpacity(o, tool) { this.calls.push(['opacity', o, tool]); }
@@ -90,6 +90,8 @@ describe('EventCapture', () => {
       { timeStamp: 1512, clientX: 13, clientY: 23, pressure: 0.25 }] });
     fire('pointerup', { timeStamp: 1520, pointerId: 3, pointerType: 'pen', clientX: 13, clientY: 23, pressure: 0, buttons: 0 });
     fire('pointermove', { timeStamp: 1530, pointerId: 3, pointerType: 'pen', clientX: 14, clientY: 24, buttons: 0 });
+    fire('click', { timeStamp: 1521, clientX: 13, clientY: 23, detail: 1 });
+    fire('click', { timeStamp: 1522, clientX: 13, clientY: 23, detail: 0 });        // a script's or a key's: not kept
     fire('keydown', { timeStamp: 1540, key: 'z', code: 'KeyZ', ctrlKey: true, target: { nodeType: 1, tagName: 'DIV' } });
     fire('keydown', { timeStamp: 1541, key: 'a', code: 'KeyA', target: { nodeType: 1, tagName: 'INPUT', type: 'text' } });
     // a view gesture: the first change at once, the rest at most every 33 ms with the last kept
@@ -106,8 +108,10 @@ describe('EventCapture', () => {
       [500, 'p', 0, 3, 1, 10.123, 20, 0.1, 5, -3, 1], [504, 'p', 1, 3, 1, 11, 21, 0.2, 0, 0, 1],
       [508, 'p', 1, 3, 1, 12, 22, 0.3, 0, 0, 1], [512, 'p', 1, 3, 1, 13, 23, 0.25, 0, 0, 1], [520, 'p', 2, 3, 1, 13, 23, 0, 0, 0, 0]]);
     expect(ev.filter(e => e[1] === 'k')).toEqual([[540, 'k', 0, 'z', 'KeyZ', 2]]);
+    expect(ev.filter(e => e[1] === 'c')).toEqual([[521, 'c', 13, 23, 1, 0]]);
     expect(ev.filter(e => e[1] === 'v')).toEqual([
-      [0, 'v', 1, 0, 300, 200, 1024, 600], [600, 'v', 2, 0.5, 200, 150, 1024, 600], [620, 'v', 3, 0.5, 220, 150, 1024, 600]]);
+      [0, 'v', 1, 0, 300, 200, 1024, 600, 100, 50, 1], [600, 'v', 2, 0.5, 200, 150, 1024, 600, 0, 0, 0],
+      [620, 'v', 3, 0.5, 220, 150, 1024, 600, 20, 0, 0]]);
     expect(ev.every((e, i) => i === 0 || e[0] >= ev[i - 1][0])).toBe(true);
     expect(d.calls.filter(c => c[0] === 'color')).toEqual([['color', 0x0000ff], ['color', 0x00ff00]]);    // the app's own calls go on
   });

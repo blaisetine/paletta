@@ -1,13 +1,15 @@
 // Plays a recording's raw input (eventCapture.js) back through the app, as the painter's hand did it:
-// the pointer samples go to the element under them, a tap ends with a click, keys go to the focused
-// element. The recording's ops are not applied: the app paints the document again from the input, and
+// the pointer samples go to the element under them (a press's later samples to the element pressed), the
+// clicks the browser made go where they were made, keys go to the focused element. The recording's ops are not applied: the app paints the document again from the input, and
 // the result can be compared with the one recorded (header.finalHash, a canvas.js pictureHash) when the
 // recording was made alone (header.solo): in a session, others' strokes are in the picture, not in the input. Tests use it to replay real
 // sessions; on a desktop, it replays an iPad's pen input to study what the app made of it.
 //
 // The window must have the recorded size (header.viewport): the input is in window coordinates. The view
 // events are applied at their times (a pinch or a trackpad gesture is not input a page can replay); a
-// wheel turn is left out for that reason. With `ui` (default), the brush and toolbar values recorded are
+// wheel turn is left out for that reason. The notices (toasts) are hidden while it plays: they come and go
+// on their own clocks (a stored-paintings warning, a saved notice), not with the input, and one lying
+// over the canvas at another moment than in the recording would take a stroke. With `ui` (default), the brush and toolbar values recorded are
 // also set at their times: the input sets most of them, but not a value a script set, nor the toolbar's
 // scroll by a wheel; without them the replayed taps can land on other buttons. Gaps between events shorter than `minGap` ms are not waited for; longer ones
 // are, up to `maxGap`.
@@ -51,9 +53,16 @@ function applyUI(app, e) {
     }
 }
 
+// The recorded transform exactly, and as the automatic fit when it was one (the app shows the view's zoom
+// and angle on a button otherwise, which would lie over the canvas).
 function applyView(app, e) {
-    const d = app.device, [, , s, r, cx, cy] = e;
-    d.updateTransform({ tx: cx - d.canvasWidth / 2, ty: cy - d.canvasHeight / 2, s, r });
+    const d = app.device, [, , s, r, cx, cy, , , tx = cx - d.canvasWidth / 2, ty = cy - d.canvasHeight / 2, fit = 0] = e;
+    d.__fitting = !!fit;
+    try {
+        d.updateTransform({ tx, ty, s, r });
+    } finally {
+        d.__fitting = false;
+    }
 }
 
 /**
@@ -71,7 +80,17 @@ export async function replayInput(app, recording, { ui = true, minGap = 30, maxG
     }
     await app.device.loadStorageData(recording.project);
     applyStartState(app, header.start);
+    const toasts = document.getElementById('toasts');
+    const shown = toasts ? toasts.style.visibility : '';
+    if (toasts) toasts.style.visibility = 'hidden';
+    try {
+        return await play(app, events, { ui, minGap, maxGap, onProgress });
+    } finally {
+        if (toasts) toasts.style.visibility = shown;
+    }
+}
 
+async function play(app, events, { ui, minGap, maxGap, onProgress }) {
     const down = new Map();         // pointerId → the element pressed
     const counts = { pointers: 0, keys: 0, clicks: 0 };
     let last = events.length ? events[0][0] : 0;
@@ -92,7 +111,11 @@ export async function replayInput(app, recording, { ui = true, minGap = 30, maxG
             break;
         case 'p':
             counts.pointers++;
-            if (pointer(e, down)) counts.clicks++;
+            pointer(e, down);
+            break;
+        case 'c':
+            counts.clicks++;
+            click(e);
             break;
         case 'k':
             counts.keys++;
@@ -104,7 +127,7 @@ export async function replayInput(app, recording, { ui = true, minGap = 30, maxG
     return counts;
 }
 
-/** Dispatches one pointer sample. @returns whether it ended a tap with a click */
+/** Dispatches one pointer sample. */
 function pointer(e, down) {
     const [, , type, id, pt, x, y, pressure, tiltX, tiltY, buttons] = e;
     let target = down.get(id);
@@ -119,14 +142,15 @@ function pointer(e, down) {
         button: (type === 0 || type === 2) ? 0 : -1, width: 1, height: 1,
     };
     target.dispatchEvent(new PointerEvent(POINTER_EVENTS[type], init));
-    if (type < 2) return false;
-    down.delete(id);
-    if (type !== 2) return false;
-    const under = document.elementFromPoint(x, y);
-    if (!under || !(under === target || target.contains(under) || under.contains(target))) return false;
+    if (type >= 2) down.delete(id);
+}
+
+function click(e) {
+    const [, , x, y, detail, m] = e;
+    const target = document.elementFromPoint(x, y) || document.body;
     target.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, composed: true, view: window,
-                                                   clientX: x, clientY: y, button: 0, detail: 1 }));
-    return true;
+                                                   clientX: x, clientY: y, screenX: x, screenY: y, button: 0, detail,
+                                                   shiftKey: !!(m & 1), ctrlKey: !!(m & 2), altKey: !!(m & 4), metaKey: !!(m & 8) }));
 }
 
 function key(e) {

@@ -1929,10 +1929,15 @@ Device.prototype.__strokeState = function () {
     //--
     // Capture the brush footprint so remote replays start from the exact same brush state.
     // cbrushBufferP holds the most-recently-written corner (the carry into the next stroke).
-    var n = this.cbrushSize + 1, stride = this.maxBrushSize + 1;
-    var fp = new Float32Array(n * n * 3);
-    for (var r = 0; r < n; ++r)
-        fp.set(this.cbrushBufferP.subarray(r * stride * 3, (r * stride + n) * 3), r * n * 3);
+    // A brush to be cleaned (a new colour, Clean) is cleaned whole at the first sample, before any dab,
+    // and the clean is sent (StrokeEvent.CLEAN): its footprint would be replaced unread, so none is sent.
+    var fp = null;
+    if (!(this.paintTool == PaintTool.BRUSH && this.resetBrushColor)) {
+        var n = this.cbrushSize + 1, stride = this.maxBrushSize + 1;
+        fp = new Float32Array(n * n * 3);
+        for (var r = 0; r < n; ++r)
+            fp.set(this.cbrushBufferP.subarray(r * stride * 3, (r * stride + n) * 3), r * n * 3);
+    }
     return { tool: this.paintTool, color: this.brushColor, mixing: (this.mixing == 'light') ? 1 : 0,
              loading: this.loading, knifePickup: this.knifePickup, dabSpacing: this.dabSpacing,
              brushSize: this.cbrushSize, brushFootprint: fp };
