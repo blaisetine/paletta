@@ -143,11 +143,15 @@ Gallery.prototype.init = function () {
     }
 };
 
-// While painting together the canvas is the session's: nothing in the gallery may replace it.
+// While painting together (or recording) the canvas is the session's: nothing in the gallery may replace it.
 function blockedBySession() {
     //--
     if (app.collabUI && app.collabUI.isSessionActive) {
         toast('End the session to open the gallery.');
+        return true;
+    }
+    if (app.collabUI && app.collabUI.isRecording) {
+        toast('Stop recording to open the gallery.');
         return true;
     }
     return false;
