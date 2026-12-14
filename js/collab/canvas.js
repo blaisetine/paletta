@@ -317,6 +317,16 @@ export class CanvasSession {
         return this._idleNow() ? Promise.resolve(begin()) : this._whenIdle().then(begin);
     }
 
+    /** When the recording started (performance.now()), null before its mark is numbered. */
+    get recordingT0() {
+        return this._recording ? this._recording.t0 : null;
+    }
+
+    /** The picture's hash now (pictureHash), as a replay of the recording ends on it; null when it would not. */
+    recordingHash() {
+        return (this._recording && this._shown && this.sync.clean) ? pictureHash(this.device) : null;
+    }
+
     stopRecording() {
         this._recording = null;
         this._recToken = null;
@@ -672,8 +682,7 @@ export class CanvasSession {
     }
 
     _hash() {
-        const layers = this.device.layers;
-        return documentHash(layers.map(l => ({ ...l, opacity: l.canonicalOpacity })), layers.map(l => l.colorBuffer));
+        return deviceHash(this.device);
     }
 
     /** An autosave once one is wanted: never while one runs, never sooner than the interval after the last. */
@@ -912,6 +921,21 @@ export class CanvasSession {
         if (this.isOwner) this._ownerReceive(type, msg, from);
         else if (from === this.owner) this._viewerReceive(type, msg);
     }
+}
+
+/** The hash of the document on `device`: what the owner checks viewers against, and a replay's end. */
+export function deviceHash(device) {
+    const layers = device.layers;
+    return documentHash(layers.map(l => ({ ...l, opacity: l.canonicalOpacity })), layers.map(l => l.colorBuffer));
+}
+
+/**
+ * The hash of the picture on `device`: its layers' pixels and properties, not their ids. A recording ends
+ * with it: replaying the recorded input paints the same picture, though a new layer gets a new id.
+ */
+export function pictureHash(device) {
+    const layers = device.layers;
+    return documentHash(layers.map(l => ({ ...l, ID: 0, opacity: l.canonicalOpacity })), layers.map(l => l.colorBuffer));
 }
 
 // ── wire format ──────────────────────────────────────────────────────────────

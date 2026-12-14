@@ -1,0 +1,188 @@
+// The capture of what the painter did (eventCapture.js) and the player's reading of it (EventTrack,
+// mapView in player.js), without a browser: the app's objects are small fakes with the methods the
+// capture wraps, the window a listener table.
+import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { EventCapture } from '../js/recording/eventCapture.js';
+import { EventTrack, mapView } from '../js/recording/player.js';
+
+class FakeDevice {
+  constructor() {
+    this.canvasWidth = 400; this.canvasHeight = 300;
+    this.cvTransform = { tx: 100, ty: 50, s: 1, r: 0 };
+    this.brushColor = 0x332211; this.toolSizes = [10, 4]; this.toolOpacity = [100]; this.mixing = 'paint';
+    this.loading = Math.round(2.5 * 0x10000 / 100); this.paintTool = 0; this.calls = [];
+    this.layerPanel = new FakeLayers();
+  }
+  updateTransform(tf) { this.cvTransform = tf; this.calls.push('view'); }
+  setBrushColor(c) { this.calls.push(['color', c]); }
+  setBrushSize(tool, size) { this.calls.push(['size', tool, size]); }
+  setBrushOpacity(o, tool) { this.calls.push(['opacity', o, tool]); }
+  setMixing(m) { this.calls.push(['mixing', m]); }
+  setBlending(p) { this.calls.push(['blending', p]); }
+  cleanBrush() { this.calls.push(['clean']); }
+}
+class FakeLayers {
+  constructor() { this.doc = { activeIndex: 1 }; }
+  setActiveLayer(i) { this.doc.activeIndex = i; }
+}
+class FakeToolbar {
+  constructor() {
+    this.paintTool = 0; this.__visible = true;
+    this.pageSlider = { scrollOffset: 0, __setScroll(o) { this.scrollOffset = o; } };
+    this.widgets = [{ buttonId: 'brushTool', opened: false, button: { id: 'toolbar-brushTool' } },
+                    { buttonId: 'layers', opened: false, button: { id: 'toolbar-layers' } }];
+  }
+  selectPaintTool(t) { this.paintTool = t; }
+  __widgetFromElement(el) { return this.widgets.find(w => w.button === el) || null; }
+  onWidgetClick(e) { const w = this.__widgetFromElement(e.target); if (w.opened) this.__close(w); else w.opened = true; }
+  __close(w) { w.opened = false; }
+  toggle() { this.__visible = !this.__visible; }
+  __order() { return this.widgets.map(w => w.buttonId); }
+}
+
+const WRAPPED = { device: ['updateTransform', 'setBrushColor', 'setBrushSize', 'setBrushOpacity', 'setMixing', 'setBlending', 'cleanBrush'],
+                  toolbar: ['selectPaintTool', 'onWidgetClick', '__close', 'toggle'] };
+
+let listeners, clock, realNow;
+beforeEach(() => {
+  listeners = new Map();
+  globalThis.addEventListener = (type, fn) => listeners.set(type, [...(listeners.get(type) || []), fn]);
+  globalThis.removeEventListener = (type, fn) => listeners.set(type, (listeners.get(type) || []).filter(f => f !== fn));
+  clock = 1000;
+  realNow = performance.now;
+  performance.now = () => clock;
+  globalThis.innerHeight = 600;
+});
+afterEach(() => {
+  performance.now = realNow;
+  delete globalThis.addEventListener;
+  delete globalThis.removeEventListener;
+});
+const fire = (type, e) => { for (const f of listeners.get(type) || []) f({ type, ...e }); };
+
+function fakeApp() {
+  return { device: new FakeDevice(), toolbar: new FakeToolbar() };
+}
+
+describe('EventCapture', () => {
+  it('records the view, the toolbar, the brush and each pen sample, in time order from the recording start', () => {
+    const app = fakeApp(), d = app.device, tb = app.toolbar;
+    const cap = new EventCapture(app);
+    cap.start();
+    expect(cap.state).toMatchObject({ tool: 0, color: 0x112233, sizes: [10, 4], blending: 2.5, layer: 1, toolbar: true,
+                                      order: ['brushTool', 'layers'] });
+    expect(cap.viewport).toEqual({ w: 1024, h: 600, dpr: 1 });
+
+    clock = 1010; d.setBrushColor(0x0000ff);
+    clock = 1020; d.setBrushColor(0x00ff00);                        // dragged: the last value of the interval
+    clock = 1100; tb.selectPaintTool(1);
+    clock = 1101; tb.selectPaintTool(1);                            // no change, no event
+    clock = 1200; tb.onWidgetClick({ target: tb.widgets[1].button });
+    clock = 1300; tb.onWidgetClick({ target: tb.widgets[1].button });
+    clock = 1400; d.setBrushSize(1, 7); d.setBrushOpacity(50); d.setMixing('light'); d.setBlending(10); d.cleanBrush();
+    d.layerPanel.setActiveLayer(0);
+    tb.toggle();
+    tb.pageSlider.__setScroll(40); tb.pageSlider.__setScroll(80); tb.pageSlider.__setScroll(80);
+    // a pen stroke: the move carries three coalesced samples; a hover (no button) is left out
+    fire('pointerdown', { timeStamp: 1500, pointerId: 3, pointerType: 'pen', clientX: 10.123, clientY: 20, pressure: 0.1, tiltX: 5, tiltY: -3, buttons: 1 });
+    fire('pointermove', { timeStamp: 1512, pointerId: 3, pointerType: 'pen', buttons: 1, getCoalescedEvents: () => [
+      { timeStamp: 1504, clientX: 11, clientY: 21, pressure: 0.2 }, { timeStamp: 1508, clientX: 12, clientY: 22, pressure: 0.3 },
+      { timeStamp: 1512, clientX: 13, clientY: 23, pressure: 0.25 }] });
+    fire('pointerup', { timeStamp: 1520, pointerId: 3, pointerType: 'pen', clientX: 13, clientY: 23, pressure: 0, buttons: 0 });
+    fire('pointermove', { timeStamp: 1530, pointerId: 3, pointerType: 'pen', clientX: 14, clientY: 24, buttons: 0 });
+    fire('keydown', { timeStamp: 1540, key: 'z', code: 'KeyZ', ctrlKey: true, target: { nodeType: 1, tagName: 'DIV' } });
+    fire('keydown', { timeStamp: 1541, key: 'a', code: 'KeyA', target: { nodeType: 1, tagName: 'INPUT', type: 'text' } });
+    // a view gesture: the first change at once, the rest at most every 33 ms with the last kept
+    clock = 1600; d.updateTransform({ tx: 0, ty: 0, s: 2, r: 0.5 });
+    clock = 1610; d.updateTransform({ tx: 10, ty: 0, s: 2.5, r: 0.5 });
+    clock = 1620; d.updateTransform({ tx: 20, ty: 0, s: 3, r: 0.5 });
+
+    const ev = cap.stop(1000);
+    expect(ev.map(e => e.slice(1)).filter(e => e[0] === 'u')).toEqual([
+      ['u', 'color', 0x00ff00], ['u', 'tool', 1], ['u', 'tap', 'layers'], ['u', 'open', 'layers'], ['u', 'tap', 'layers'],
+      ['u', 'close', 'layers'], ['u', 'size', 1, 7], ['u', 'opacity', 0, 50], ['u', 'mixing', 'light'], ['u', 'blending', 10],
+      ['u', 'clean'], ['u', 'layer', 0], ['u', 'toolbar', false], ['u', 'scroll', 80]]);
+    expect(ev.filter(e => e[1] === 'p')).toEqual([
+      [500, 'p', 0, 3, 1, 10.123, 20, 0.1, 5, -3, 1], [504, 'p', 1, 3, 1, 11, 21, 0.2, 0, 0, 1],
+      [508, 'p', 1, 3, 1, 12, 22, 0.3, 0, 0, 1], [512, 'p', 1, 3, 1, 13, 23, 0.25, 0, 0, 1], [520, 'p', 2, 3, 1, 13, 23, 0, 0, 0, 0]]);
+    expect(ev.filter(e => e[1] === 'k')).toEqual([[540, 'k', 0, 'z', 'KeyZ', 2]]);
+    expect(ev.filter(e => e[1] === 'v')).toEqual([
+      [0, 'v', 1, 0, 300, 200, 1024, 600], [600, 'v', 2, 0.5, 200, 150, 1024, 600], [620, 'v', 3, 0.5, 220, 150, 1024, 600]]);
+    expect(ev.every((e, i) => i === 0 || e[0] >= ev[i - 1][0])).toBe(true);
+    expect(d.calls.filter(c => c[0] === 'color')).toEqual([['color', 0x0000ff], ['color', 0x00ff00]]);    // the app's own calls go on
+  });
+
+  it('stop puts the app back: no wrapper and no listener stays', () => {
+    const app = fakeApp(), d = app.device, tb = app.toolbar;
+    const setScroll = tb.pageSlider.__setScroll;
+    const cap = new EventCapture(app);
+    cap.start();
+    expect(Object.hasOwn(d, 'setBrushColor')).toBe(true);
+    expect(tb.pageSlider.__setScroll).not.toBe(setScroll);
+    cap.stop();
+    for (const m of WRAPPED.device) expect(Object.hasOwn(d, m), m).toBe(false);
+    for (const m of WRAPPED.toolbar) expect(Object.hasOwn(tb, m), m).toBe(false);
+    expect(Object.hasOwn(d.layerPanel, 'setActiveLayer')).toBe(false);
+    expect(tb.pageSlider.__setScroll).toBe(setScroll);                 // its own method, back
+    expect([...listeners.values()].flat()).toEqual([]);
+    const n = cap.events.length;
+    d.setBrushColor(1);
+    tb.selectPaintTool(2);
+    fire('pointerdown', { timeStamp: 5, pointerId: 1, pointerType: 'pen', clientX: 0, clientY: 0, buttons: 1 });
+    expect(cap.events.length).toBe(n);
+  });
+
+  it('an own method already on the object is the one put back', () => {
+    const app = fakeApp(), d = app.device;
+    const mine = function () { this.calls.push('mine'); };
+    d.cleanBrush = mine;
+    const cap = new EventCapture(app);
+    cap.start();
+    d.cleanBrush();
+    cap.stop();
+    expect(d.cleanBrush).toBe(mine);
+    expect(d.calls).toEqual(['mine']);
+    expect(cap.events.filter(e => e[1] === 'u')).toEqual([[expect.any(Number), 'u', 'clean']]);
+  });
+});
+
+describe('EventTrack and mapView (the player)', () => {
+  const events = [
+    [0, 'v', 1, 0, 512, 300, 1024, 600],
+    [100, 'u', 'tool', 1], [200, 'u', 'tap', 'layers'], [200, 'u', 'open', 'layers'],
+    [300, 'p', 0, 1, 1, 5, 5, 0.5, 0, 0, 1],
+    [400, 'u', 'color', 0x336699], [500, 'u', 'close', 'layers'], [600, 'v', 2, 0.5, 400, 300, 1024, 600],
+    [5000, 'u', 'size', 1, 12],
+  ];
+  const start = { tool: 0, color: 0x112233, sizes: [10, 4], toolbar: true };
+
+  it('the state at a time, moving forward and back; the caption names the last change while it is recent', () => {
+    const tr = new EventTrack(events, start);
+    expect([tr.hasView, tr.hasUI]).toEqual([true, true]);
+    tr.advance(250);
+    expect([tr.tool, tr.open.has('layers'), tr.view[0], tr.taps]).toEqual([1, true, 0, [[200, 'layers']]]);
+    expect(tr.caption()).toEqual({ text: 'Layers' });
+    tr.advance(700);
+    expect([tr.color, tr.open.has('layers'), tr.view[2], tr.taps]).toEqual([0x336699, false, 2, []]);
+    expect(tr.caption()).toEqual({ text: 'Colour #336699', color: '#336699' });         // a close names nothing
+    tr.advance(4000);
+    expect(tr.caption()).toBe(null);                                                     // no longer recent
+    tr.advance(5100);
+    expect([tr.sizes[1], tr.caption()]).toEqual([12, { text: 'Pencil size 12' }]);
+    tr.advance(150);                                                                     // back: from the start
+    expect([tr.tool, tr.color, tr.sizes[1], tr.open.size, tr.view[0]]).toEqual([1, 0x112233, 4, 0, 0]);
+    expect(tr.caption()).toEqual({ text: 'Pencil' });
+  });
+
+  it('mapView: the same window gives the recorded view; another fits the same part of the painting', () => {
+    const v = [0, 'v', 2, 0.3, 400, 250, 1000, 600];
+    const W = 800, H = 500;
+    expect(mapView(v, 1000, 600, W, H)).toEqual({ tx: 0, ty: 0, s: 2, r: 0.3 });
+    const half = mapView(v, 500, 300, W, H);
+    expect(half).toEqual({ tx: 200 - 400, ty: 125 - 250, s: 1, r: 0.3 });
+    // a taller window: the recorded width fills it, centred vertically
+    const tall = mapView(v, 500, 600, W, H);
+    expect(tall.s).toBe(1);
+    expect([tall.tx + W / 2, tall.ty + H / 2]).toEqual([200, 300 + (250 - 300) / 2]);
+  });
+});

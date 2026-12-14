@@ -1,8 +1,9 @@
 /* Recording player (js/recording/player.js): the painting screen in player mode, its bar, and the
    recording tiles of the gallery. */
 
-/* painting, the toolbar and the panels are off while a recording plays */
-#mainframe.player-mode #toolbar,
+/* painting, the toolbar and the panels are off while a recording plays; a recording that teaches
+   (player-teach) shows its painter's toolbar, inert */
+#mainframe.player-mode:not(.player-teach) #toolbar,
 #mainframe.player-mode #startButton,
 #mainframe.player-mode #collab-session-bar,
 #mainframe.player-mode .panel,
@@ -150,4 +151,47 @@ body:has(#player-bar) #toasts {
     display: flex;
     flex-wrap: wrap;
     gap: 6px 10px;
+}
+
+#mainframe.player-teach #toolbar {
+    pointer-events: none;
+}
+
+#mainframe.player-teach #toolbar .player-tap {
+    animation: player-tap 450ms ease-out;
+}
+
+@keyframes player-tap {
+    from { box-shadow: 0 0 0 3px rgba(255, 214, 102, 0.95); background-color: rgba(255, 214, 102, 0.35); }
+    to   { box-shadow: 0 0 0 12px rgba(255, 214, 102, 0); background-color: transparent; }
+}
+
+/* what the painter just changed: the tool, the colour, a size, the layer… */
+.player-caption {
+    position: fixed;
+    left: 50%;
+    top: max(12px, env(safe-area-inset-top));
+    transform: translateX(-50%);
+    z-index: 20;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 12px;
+    border-radius: 10px;
+    background: rgba(30, 30, 30, 0.85);
+    color: #f0f0f0;
+    font: 15px/1.2 sans-serif;
+    pointer-events: none;
+}
+
+.player-caption[hidden],
+.player-caption-swatch[hidden] {
+    display: none;
+}
+
+.player-caption-swatch {
+    width: 16px;
+    height: 16px;
+    border-radius: 4px;
+    box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.6);
 }
