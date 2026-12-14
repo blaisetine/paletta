@@ -22,7 +22,7 @@
 // and starts `tail`: ops numbered while away are checked, forwarded and recorded, not drawn; show() loads
 // `blob` and applies `tail`. setAccess() numbers {kind:'access', level} before the change takes effect.
 // A recording gets every numbered op on this canvas, shown or away, and nothing from another canvas.
-// onViewer(pid, here) tells the owner who subscribes and who stops (consent for a recording).
+// onViewer(pid, here) tells the owner who subscribes and who stops.
 // resubscribe() (viewer) asks for a new snapshot over a new link, keeping the strokes not yet numbered.
 
 import { SyncPeer, documentHash, authorOf } from './sync.js';

@@ -5,7 +5,7 @@
 // link to each other person. Each person may own one canvas (canvas.js; the host's is the painting it
 // opened); a device shows one canvas at a time, chosen from the avatar strip. Voice and camera are
 // room-wide (roomMedia.js, negotiate.js, video.js) and never follow the canvas shown; pointers do
-// (pointer.js). An owner can record its own canvas; the people concerned are asked first.
+// (pointer.js). An owner can record its own canvas; everyone else is told, nobody has to agree.
 // Recording alone uses the same flow (the toolbar's Record button, the same dialog, bar and file): a
 // canvas session with no network numbers the strokes, as a session would.
 //
@@ -39,7 +39,7 @@ const END_WAIT = 5000;                  // ending: at most this long to bring my
 const NAME_KEY = 'paletta.collab.name';
 const AVATAR_KEY = 'paletta.collab.avatar';
 const LONG_PRESS = 500;                 // ms: a long press on an avatar opens its menu
-const VIEWS = ['collab-idle', 'collab-busy', 'collab-offering', 'collab-join', 'collab-waiting', 'collab-record', 'collab-rec-consent',
+const VIEWS = ['collab-idle', 'collab-busy', 'collab-offering', 'collab-join', 'collab-waiting', 'collab-record',
                'collab-allow', 'collab-session', 'collab-ended', 'collab-error'];
 const ACCESS_TEXT = { rw: 'Can paint', ro: 'Read-only', private: 'Private' };
 const LEVELS = ['private', 'ro', 'rw'];
@@ -131,7 +131,7 @@ export class CollabUI {
         this._avatar = '';              // an animal id, '' for initials
         this._pickers = [];
         this._rec = null;               // my recording of my canvas (see _recordStart)
-        this._consents = [];            // owners whose recording question waits for my answer, first shown
+        this._wake = null;              // Promise<WakeLockSentinel|null> while the screen is kept on
         this._labelTimer = 0;
         this._version = null;           // Promise<string>, fetched once
         this._invite = null;            // host: {rv, link, version, timer}, for the whole session
@@ -200,14 +200,13 @@ export class CollabUI {
         on('collab-rec-start', () => this._recordStart());
         on('collab-rec-cancel', () => this._recordCancelDialog());
         on('collab-bar-mic', () => this._barMute());
-        on('collab-consent-ok', () => this._consent(true));
-        on('collab-consent-leave', () => this._consent(false));
         // the private call prompt in the bar
         on('collab-call-accept', () => this._callAnswer(true));
         on('collab-call-decline', () => this._callAnswer(false));
         on('collab-call-end', () => { this._call(this.session && this.session.media, 'endCall'); this._updateBar(); });
 
         window.addEventListener('hashchange', () => this.openLink(), false);
+        document.addEventListener('visibilitychange', () => this._updateWakeLock());     // a hidden page loses its lock
     }
 
     open() {
@@ -798,7 +797,7 @@ export class CollabUI {
     // this.session: {isHost, room, router, media, hub, overlay, pointMode, video, negotiators (pid → Negotiator),
     //   mine (my CanvasSession), size (my canvas's {w, h}), viewers (who views mine), target (the canvas being
     //   shown), hostLost (guest), ending, known (the roster last seen, others), mics (pid → mic state),
-    //   sentMic, recs (owner → {audio, on, asked}: other people's recordings), videos (pid → stream), lastCall}
+    //   sentMic, recs (owner → {audio}: other people's recordings under way), videos (pid → stream), lastCall}
 
     _createSession(isHost) {
         let s;
@@ -814,7 +813,6 @@ export class CollabUI {
         }
         this.session = s;
         this._unavailable.clear();
-        this._consents = [];
         this._shownName = null;
         if (isHost) {
             this._hostName = this._name;
@@ -898,7 +896,6 @@ export class CollabUI {
         if (cs && !cs.isOwner && cs.owner === pid) {
             cs.resubscribe();               // a new link to that canvas's owner: a new snapshot, my pending strokes kept
         }
-        this._recSync();
         this._updateForced();
         this._updateBar();
     }
@@ -965,7 +962,6 @@ export class CollabUI {
     _personGone(s, pid, reason) {
         this._call(s.router, 'peerLeft', pid, reason);
         s.recs.delete(pid);
-        this._dropConsent(pid);
         this._recLinkDown(pid);
         s.mics.delete(pid);
         this._call(s.overlay, 'clear', pid);
@@ -980,7 +976,7 @@ export class CollabUI {
             s.lastCall = c;
         }
         this._recMediaChanged();
-        this._recSync();                    // someone back in group audio is asked about a recording with audio
+        this._recVoices();
         this._updateBar();
     }
 
@@ -1012,8 +1008,6 @@ export class CollabUI {
         if (this._rec) {
             this._recordStop();             // what was recorded is kept
         }
-        this._consents = [];
-        this._hideBlocker();
         await this._showMineBeforeEnd(s);
         const shown = s.router.shownOn(app.device);
         const mineShown = !!shown && shown === s.mine;
@@ -1075,8 +1069,6 @@ export class CollabUI {
         this._pointOn = false;
         this._tokens.clear();
         for (const a of this._allows.splice(0)) a.resolve(false);
-        this._consents = [];
-        this._hideBlocker();
         this._closeMenu();
         if (this._invite) {
             this._cancelInvite();
@@ -1103,7 +1095,6 @@ export class CollabUI {
             cs.onViewer = (pid, here) => {
                 if (here) s.viewers.add(pid);
                 else s.viewers.delete(pid);
-                if (s === this.session) this._recSync();
             };
         }
     }
@@ -1153,9 +1144,6 @@ export class CollabUI {
             this._call(s.hub, 'setCanvas', canvasByte(pid));
         }
         this._updateBar();
-        if (this._consents.length && this._view === 'collab-rec-consent') {
-            this._showConsent();            // its wording says whether it is this painting
-        }
         return ok;
     }
 
@@ -1290,8 +1278,7 @@ export class CollabUI {
 
     _isRecording(s, pid) {
         if (pid === s.room.pid) return !!this._rec && !this._rec.waiting;
-        const r = s.recs.get(pid);
-        return !!r && r.on;
+        return s.recs.has(pid);
     }
 
     _removePerson(pid) {
@@ -1357,11 +1344,32 @@ export class CollabUI {
               (isIOS() ? ' On iPhone and iPad, the copy is in Paletta in Safari.' : '');
     }
 
+    /** The screen stays on while painting together or recording: a locked tablet or phone drops the connection. */
+    _updateWakeLock() {
+        if (!this.session && !this._rec) {
+            const w = this._wake;
+            this._wake = null;
+            if (w) w.then((lock) => lock && lock.release()).catch(() => {});
+            return;
+        }
+        if (this._wake || !navigator.wakeLock || document.visibilityState !== 'visible') {
+            return;
+        }
+        const p = this._wake = navigator.wakeLock.request('screen').then((lock) => {
+            lock.addEventListener('release', () => { if (this._wake === p) this._wake = null; });
+            return lock;
+        }, () => {
+            if (this._wake === p) this._wake = null;
+            return null;
+        });
+    }
+
     _updateBar() {
         const s = this.session;
         const solo = !s && this._rec && this._rec.solo ? this._rec : null;
         const bar = $('collab-session-bar');
         bar.style.display = s || solo ? 'flex' : 'none';
+        this._updateWakeLock();
         this._renderStrip(s);
         globalThis.app?.recordButton?.update(!!this._rec);
         if (!s) {
@@ -1376,7 +1384,6 @@ export class CollabUI {
             return;
         }
         this._updateForced();
-        this._updateBlocker();
         const media = s.media;
         const micState = this._micState();
         this._renderBarMic();
@@ -1388,18 +1395,14 @@ export class CollabUI {
         const rec = this._rec;
         let note = '';
         if (rec) {
-            note = rec.waiting ? 'Waiting for the people viewing your canvas to agree…'
-                 : rec.audio ? 'Recording your canvas and the conversation' : 'Recording your canvas';
+            note = rec.audio ? 'Recording your canvas and the conversation' : 'Recording your canvas';
         } else {
             for (const [pid, r] of s.recs) {
-                if (r.on && !r.asked) {
-                    note = this._nameOf(s, pid) + (r.audio ? ' is recording their canvas and the conversation' : ' is recording their canvas');
-                    break;
-                }
+                note = this._nameOf(s, pid) + (r.audio ? ' is recording their canvas and the conversation' : ' is recording their canvas');
+                break;
             }
         }
-        // a person still deciding sees the question, not a dot
-        $('collab-rec-dot').hidden = !((rec && !rec.waiting) || [...s.recs.values()].some((r) => r.on && !r.asked));
+        $('collab-rec-dot').hidden = !rec && !s.recs.size;
         $('collab-rec-note').hidden = !note;
         $('collab-rec-note').textContent = note;
 
@@ -1763,11 +1766,10 @@ export class CollabUI {
         this._updateBar();
     }
 
-    // ---- recording: an owner records its own canvas; the people concerned are asked first --------
-    // With audio, everyone in group audio is asked; without, the people viewing the canvas. The
-    // recording starts once the viewers asked at the start agree (nobody viewing: at once), as V1;
-    // later viewers and late joiners are asked on arrival, and a person's voice is mixed only after
-    // they agree. During my private call the audio pauses (the call is never recorded).
+    // ---- recording: an owner records its own canvas; everyone else is told ----------------------
+    // It starts at once. Everyone in the session gets a notice and the bar's dot (late joiners on
+    // arrival); with audio, the voices of the group conversation are mixed in. Anyone who does not
+    // want to be recorded can leave. During my private call the audio pauses (the call is never recorded).
 
     /** The toolbar's Record button: the same flow alone and in a session. */
     recordTap() {
@@ -1791,7 +1793,7 @@ export class CollabUI {
         }
         $('collab-rec-audio').checked = false;      // Include audio is off by default
         $('collab-rec-text').textContent = s
-            ? 'Paletta records your canvas as it happens, everyone’s strokes on it included, so it can be played back later. The people viewing it are asked first.'
+            ? 'Paletta records your canvas as it happens, everyone’s strokes on it included, so it can be played back later. Everyone in the session is told.'
             : 'Paletta records your canvas as it happens, so it can be played back later.';
         $('collab-rec-audio-text').textContent = s ? 'Include audio (the group conversation)' : 'Include audio (your microphone)';
         this._show('collab-record');
@@ -1819,11 +1821,11 @@ export class CollabUI {
         if (!s.mine) {
             return;
         }
-        this._rec = { audio: $('collab-rec-audio').checked, waiting: true, asked: new Set(), agreed: new Set(), streams: new Map(),
+        this._rec = { audio: $('collab-rec-audio').checked, waiting: true, streams: new Map(),
                       ops: null, project: null, capture: null, local: null, started: 0, name: this._pictureName(true), size: { ...s.size } };
         this._show('collab-session');
-        this._recSync();
-        this._updateBar();
+        this._closePanel();
+        this._recBegin();
     }
 
     /** Recording alone: the microphone first (when asked for), then a canvas session with no network. */
@@ -1887,25 +1889,6 @@ export class CollabUI {
         }
     }
 
-    /** Asks whoever should be asked and is not yet; starts once nobody viewing my canvas is still deciding. */
-    _recSync() {
-        const s = this.session, rec = this._rec;
-        if (!s || !rec || rec.solo || !s.mine) {
-            return;
-        }
-        for (const pid of s.room.links.keys()) {
-            if (rec.asked.has(pid)) continue;
-            const group = !!s.media && s.media.audienceOf(pid).mode !== 'call';
-            if (s.viewers.has(pid) || (rec.audio && group)) {
-                rec.asked.add(pid);
-                s.room.send(pid, { type: 'rec', owner: s.room.pid, phase: 'ask', audio: rec.audio, ongoing: !rec.waiting });
-            }
-        }
-        if (rec.waiting && ![...s.viewers].some((pid) => s.room.links.has(pid) && !rec.agreed.has(pid))) {
-            this._recBegin();
-        }
-    }
-
     _recBegin() {
         const s = this.session, rec = this._rec;
         const mine = rec.solo ? rec.solo.cs : s.mine;
@@ -1928,7 +1911,7 @@ export class CollabUI {
                 return c;
             });
             this._recMediaChanged();
-            if (!rec.solo) for (const pid of rec.agreed) this._recAddTracks(pid);
+            this._recVoices();
         }
         if (!rec.solo) {
             s.room.broadcast({ type: 'rec', owner: s.room.pid, phase: 'on', audio: rec.audio });
@@ -2008,10 +1991,22 @@ export class CollabUI {
         }
     }
 
-    /** pid's voice joins the mix, once they agreed. */
+    /** The mix holds the group conversation: a person in a private call leaves it until they are back. */
+    _recVoices() {
+        const s = this.session;
+        for (const pid of s && this._rec ? s.room.links.keys() : []) {
+            this._recAddTracks(pid);
+        }
+    }
+
+    /** pid's voice joins the mix while they are in group audio. */
     _recAddTracks(pid) {
         const s = this.session, rec = this._rec;
-        if (!s || !rec || !rec.capture || !rec.agreed.has(pid) || !s.media) {
+        if (!s || !rec || rec.solo || !rec.capture || !s.media) {
+            return;
+        }
+        if (s.media.audienceOf(pid).mode === 'call') {
+            this._recDropVoice(pid);
             return;
         }
         const ids = rec.streams.get(pid) || new Set();
@@ -2024,7 +2019,7 @@ export class CollabUI {
         }
     }
 
-    /** pid is gone: asked again if they come back; their voice leaves the mix. */
+    /** pid is gone: their voice leaves the mix (told again if they come back, at link-up). */
     _recLinkDown(pid) {
         const s = this.session, rec = this._rec;
         if (s) {
@@ -2033,101 +2028,32 @@ export class CollabUI {
         if (!rec) {
             return;
         }
-        rec.asked.delete(pid);
-        rec.agreed.delete(pid);
+        this._recDropVoice(pid);
+    }
+
+    _recDropVoice(pid) {
+        const rec = this._rec;
+        if (!rec || !rec.streams) {
+            return;
+        }
         for (const id of rec.streams.get(pid) || []) this._call(rec.capture, 'removeStream', id);
         rec.streams.delete(pid);
-        this._recSync();
     }
 
-    /** Another owner's recording: the question, its 'on' state (the dot) and its end. Mine: someone agreed. */
+    /** Another owner's recording: a notice when it starts (or when I arrive), the dot while it runs, a notice when it stops. */
     _onRecMessage(s, m, from) {
-        if (s !== this.session || !m) {
-            return;
-        }
-        if (m.phase === 'ok') {
-            const rec = this._rec;
-            if (rec && m.owner === s.room.pid && rec.asked.has(from)) {
-                rec.agreed.add(from);
-                this._recAddTracks(from);
-                this._recSync();
-                this._updateBar();
-            }
-            return;
-        }
-        if (m.owner !== from) {
+        if (s !== this.session || !m || m.owner !== from) {
             return;                         // only the owner speaks for its recording
         }
-        const r = s.recs.get(from);
-        if (m.phase === 'ask') {
-            s.recs.set(from, { audio: !!m.audio, on: !!m.ongoing || !!(r && r.on), asked: true });
-            if (!this._consents.includes(from)) this._consents.push(from);
-            if (this._consents[0] === from) this._showConsent();
-        } else if (m.phase === 'on') {
-            s.recs.set(from, { audio: !!m.audio, on: true, asked: !!(r && r.asked) });
-        } else if (m.phase === 'off') {
-            if (r && r.on && !r.asked) {
-                toast(this._nameOf(s, from) + ' stopped recording.');
+        const name = this._nameOf(s, from);
+        if (m.phase === 'on') {
+            if (!s.recs.has(from)) {
+                toast(name + (m.audio ? ' is recording their canvas and the conversation, your voice included.'
+                                      : ' is recording their canvas, your strokes on it included.'), { timeout: 8000 });
             }
-            s.recs.delete(from);
-            this._dropConsent(from);
-        }
-        this._updateBar();
-    }
-
-    _showConsent() {
-        const s = this.session;
-        const owner = this._consents[0];
-        if (!s || !owner) {
-            return;
-        }
-        const r = s.recs.get(owner) || {};
-        const name = this._nameOf(s, owner);
-        const shown = s.router.shownOn(app.device);
-        const here = !!shown && shown.owner === owner;
-        $('collab-consent-text').textContent = name + (r.on ? ' is recording ' : ' wants to record ') + (here ? 'this painting' : 'their canvas');
-        $('collab-consent-note').textContent = (r.audio ? 'The recording includes ' + name + '’s canvas and the group conversation, your voice included.'
-                                                        : 'The recording includes ' + name + '’s canvas, your strokes on it included. No audio is recorded.') +
-            ' It stays in ' + name + '’s gallery. Continue to stay, or leave the session.';
-        $('collab-consent-leave').textContent = s.isHost ? 'End session' : 'Leave';
-        this._updateBlocker();
-        this._show('collab-rec-consent');
-        this._openPanel();
-    }
-
-    _dropConsent(owner) {
-        const i = this._consents.indexOf(owner);
-        if (i < 0) {
-            return;
-        }
-        this._consents.splice(i, 1);
-        if (i === 0 && this._view === 'collab-rec-consent') {
-            if (this._consents.length) this._showConsent();
-            else this._show('collab-session');
-        }
-        this._updateBlocker();
-    }
-
-    _consent(ok) {
-        const s = this.session;
-        const owner = this._consents.shift();
-        this._updateBlocker();
-        if (!ok) {
-            this._end();                    // leaving is the way to decline
-            return;
-        }
-        const r = s && s.recs.get(owner);
-        if (r) {
-            r.asked = false;
-        }
-        if (s && owner) {
-            s.room.send(owner, { type: 'rec', owner, phase: 'ok' });
-        }
-        if (this._consents.length) {
-            this._showConsent();
-        } else {
-            this._show('collab-session');
-            this._closePanel();
+            s.recs.set(from, { audio: !!m.audio });
+        } else if (m.phase === 'off') {
+            if (s.recs.delete(from)) toast(name + ' stopped recording.');
         }
         this._updateBar();
     }
@@ -2137,35 +2063,6 @@ export class CollabUI {
         const player = app.gallery && app.gallery.player;
         if (player && player.isOpen) {
             player.close();
-        }
-    }
-
-    /** While I decide about the recording of the canvas on screen, nothing of mine is painted on it. */
-    _updateBlocker() {
-        const s = this.session;
-        const cs = s && s.router.shownOn(app.device);
-        if (cs && this._consents.includes(cs.owner)) {
-            this._showBlocker();
-        } else {
-            this._hideBlocker();
-        }
-    }
-
-    _showBlocker() {
-        let b = $('collab-blocker');
-        if (!b) {
-            b = document.createElement('div');
-            b.id = 'collab-blocker';
-            b.className = 'collab-blocker';
-            $('mainframe').appendChild(b);
-        }
-        b.hidden = false;
-    }
-
-    _hideBlocker() {
-        const b = $('collab-blocker');
-        if (b) {
-            b.hidden = true;
         }
     }
 

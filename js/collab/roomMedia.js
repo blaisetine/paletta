@@ -211,7 +211,7 @@ export class RoomMedia {
         return out;
     }
 
-    /** pid's voice tracks as they arrive here, whatever the audience (a recording mixes those who agreed). */
+    /** pid's voice tracks as they arrive here, whatever the audience (a recording mixes those in group audio). */
     tracksOf(pid) {
         const link = this._links.get(pid);
         return link ? [...link.remoteAudio].filter(t => t.readyState === 'live') : [];

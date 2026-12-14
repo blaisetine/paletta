@@ -202,23 +202,20 @@ test('voice and camera reach the other side over the same connection', async () 
   await expect(A.page.locator('#collab-avatar-g1')).not.toHaveAttribute('data-mic', /./, { timeout: 10000 });   // no badge when off
 });
 
-test('recording starts only once the guest agrees, and is saved in the host\'s gallery', async () => {
+test('recording starts at once, the guest is only told, and it is saved in the host\'s gallery', async () => {
   await converged(A.page, B.page);
   const before = await A.page.evaluate(() => app.storage.list().then(r => r.filter(e => e.kind === 'recording').length));
   await controls(A.page);
   await A.page.locator('#collab-rec-btn').click();
   await expect(A.page.locator('#collab-rec-audio')).not.toBeChecked();
   await A.page.locator('#collab-rec-start').click();
-  // the guest is asked first; nothing is captured meanwhile
-  await expect(B.page.locator('#collab-consent-ok')).toBeVisible({ timeout: 10000 });
-  await expect(B.page.locator('#collab-blocker')).toBeVisible();
-  expect(await A.page.evaluate(() => app.collabUI._rec.waiting && app.collabUI.session.mine._recording === null)).toBe(true);
-  await expect(A.page.locator('#collab-rec-dot')).toBeHidden();
-  await B.page.locator('#collab-consent-ok').click();
-  await expect(A.page.locator('#collab-rec-dot')).toBeVisible({ timeout: 10000 });
-  await expect(B.page.locator('#collab-rec-dot')).toBeVisible({ timeout: 10000 });
-  await expect(B.page.locator('#collab-blocker')).toBeHidden();
-  // what both paint is recorded
+  // nobody has to agree: it records at once, the panel closes, and the guest gets a notice and the dot
+  expect(await A.page.evaluate(() => !app.collabUI._rec.waiting && app.collabUI.session.mine._recording !== null)).toBe(true);
+  await expect(A.page.locator('#collab')).toBeHidden();
+  await expect(A.page.locator('#collab-rec-dot')).toBeVisible();
+  await expect(B.page.locator('.toast', { hasText: 'Ana is recording their canvas, your strokes on it included.' })).toBeVisible({ timeout: 10000 });
+  await expect(B.page.locator('#collab-rec-dot')).toBeVisible();
+  // what both paint is recorded (the guest paints right away: nothing to answer first)
   await paint(B.page, [[0.2, 0.2], [0.7, 0.3]], 0x40c040);
   await paint(A.page, [[0.3, 0.7], [0.6, 0.2]], 0xc04040);
   await converged(A.page, B.page);
@@ -226,6 +223,7 @@ test('recording starts only once the guest agrees, and is saved in the host\'s g
   await controls(A.page);
   await A.page.locator('#collab-rec-btn').click();      // Stop recording
   await expect(B.page.locator('#collab-rec-dot')).toBeHidden({ timeout: 10000 });
+  await expect(B.page.locator('.toast', { hasText: 'Ana stopped recording.' })).toBeVisible();
   await expect.poll(() => A.page.evaluate(() => app.storage.list().then(r => r.filter(e => e.kind === 'recording').length)),
                     { timeout: 15000 }).toBe(before + 1);
 });

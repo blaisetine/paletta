@@ -566,16 +566,6 @@
     font-size: 15px;
 }
 
-/* the guest decides about a recording before painting on */
-.collab-blocker {
-    position: fixed;
-    inset: 0;
-    z-index: 2;                 /* above the canvas, below every panel (js/ui/panels.js BASE_Z) */
-    background: rgba(0, 0, 0, 0.35);
-}
-
-.collab-blocker[hidden] { display: none; }
-
 /* the sharing of my canvas: three choices */
 .collab-access-row {
     display: flex;
