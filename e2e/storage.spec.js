@@ -87,6 +87,22 @@ async function seedOldIndexedDB(page, entries) {
 }
 
 test.describe('storage', () => {
+  test('a save is the painting at the moment it was asked for, though painting goes on while it encodes', async ({ page }) => {
+    await boot(page);
+    await paint(page);
+    const r = await page.evaluate(async () => {
+      const { decodeProject } = await import('/js/projectFile.js');
+      const sums = (layers) => layers.map((l) => (l.colorBuffer || l.pixels).reduce((s, v, i) => (s + v * (i % 97 + 1)) % 1e9, 0));
+      const asked = sums(app.device.layers);
+      const saving = app.device.createStorageData('moment');
+      for (const l of app.device.layers) l.colorBuffer.fill(0xff0000ff);       // painting on, before the encode ends
+      const saved = await decodeProject(await saving);
+      return { asked, saved: sums(saved.layers), now: sums(app.device.layers) };
+    });
+    expect(r.saved).toEqual(r.asked);
+    expect(r.now).not.toEqual(r.asked);
+  });
+
   test('save, reload, open: layers and their properties come back bit-exact', async ({ page }) => {
     await boot(page);
     const painted = await paint(page);

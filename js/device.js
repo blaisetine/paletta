@@ -583,18 +583,23 @@ Device.prototype.loadStorageData = async function (data) {
     this.isCanvasDirty = false;
 };
 
-// Encodes the open document as a v1 project file. Returns a Promise<Blob>.
+// Encodes the open document as a v1 project file. Returns a Promise<Blob>. The layers are copied now:
+// the encoding takes a while, and painting may go on meanwhile; the file is this moment's document.
 Device.prototype.createStorageData = function (name) {
     //--
     var url = utils.generateThumbNail(this.canvas, Globals.GALLERY_THUMBNAIL_SIZE, 'image/png');
+    var layers = this.layers.map(function (l) {
+        return { ID: l.ID, opacity: l.opacity, blendMode: l.blendMode, visible: l.visible, locked: l.locked,
+                 colorBuffer: l.colorBuffer.slice() };
+    });
     return encodeProject({
         name:    name,
         width:   this.canvasWidth,
         height:  this.canvasHeight,
         bgColor: this.bgColor,
         created: this.projectCreated,
-        layers:  this.layers
-    }, utils.dataURItoBlob(url));
+        layers:  layers
+    }, utils.dataURItoBlob(url), { owned: true });
 };
 
 Device.prototype.setInputCallback = function (callback) {

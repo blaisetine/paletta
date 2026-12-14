@@ -513,3 +513,65 @@ describe('viewers and new links', () => {
     expect(allEqual(h, g1)).toBe(true);
   });
 });
+
+describe('the owner\'s autosave and hashes', () => {
+  // A gallery whose saves take a while, as encoding every layer does: records each save's start and end.
+  function slowGallery(ms) {
+    const g = { current: null, saves: [], running: 0, most: 0 };
+    g.saveSession = async () => {
+      const save = { start: Date.now(), end: 0 };
+      g.saves.push(save);
+      g.most = Math.max(g.most, ++g.running);
+      await new Promise(r => setTimeout(r, ms));
+      g.running--;
+      save.end = Date.now();
+    };
+    return g;
+  }
+
+  it('saves run one at a time, at most once per interval, and a save still wanted happens once painting stops', async () => {
+    const net = new Net();
+    const h = person(net, 'h', 0x2080c0);
+    const gallery = slowGallery(40);
+    globalThis.app.gallery = gallery;
+    try {
+      const H0 = h.open('h', { access: 'private', autosaveMs: 150 });
+      await H0.show();
+      const t0 = Date.now();
+      for (let i = 0; i < 200; i++) {                // far more than one autosave's worth, as fast as possible
+        paint(h, line(i % H, 0x101010 * (i % 15)));
+        if (i % 20 === 0) await new Promise(r => setTimeout(r, 10));
+      }
+      const painted = Date.now();
+      await new Promise(r => setTimeout(r, 400));
+      expect(gallery.most).toBe(1);                  // never two saves at once
+      const starts = gallery.saves.map(s => s.start);
+      // the interval runs from each save's decision; the gallery sees it after the strokes painted in the same task
+      for (let i = 1; i < starts.length; i++) expect(starts[i] - starts[i - 1]).toBeGreaterThanOrEqual(120);
+      expect(starts.length).toBeLessThanOrEqual(Math.ceil((painted - t0) / 150) + 1);
+      expect(starts[starts.length - 1]).toBeGreaterThanOrEqual(painted - 150);   // the last strokes were saved after the end
+      H0.destroy();
+    } finally {
+      delete globalThis.app.gallery;
+    }
+  });
+
+  it('an owner alone hashes nothing; with a viewer, every few operations', async () => {
+    const net = new Net();
+    const h = person(net, 'h', 0x2080c0);
+    const H0 = h.open('h', { access: 'rw' });
+    await H0.show();
+    let hashes = 0;
+    const hash = H0._hash.bind(H0);
+    H0._hash = () => { hashes++; return hash(); };
+    for (let i = 0; i < 40; i++) paint(h, line(i % H, 0x303030));
+    expect(hashes).toBe(0);
+    const g1 = person(net, 'g1', 0x00ff00);
+    g1.open('h');
+    await Promise.all([g1.on.h.show(), net.settle()]);
+    for (let i = 0; i < 40; i++) paint(h, line(i % H, 0x505050));
+    await net.settle();
+    expect(hashes).toBeGreaterThanOrEqual(2);
+    expect(allEqual(h, g1)).toBe(true);
+  });
+});
