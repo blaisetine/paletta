@@ -86,7 +86,9 @@ async function connect(host, guest, { allow = true } = {}) {
     expect(hostCode).toMatch(/^\d{4}$/);
     await host.locator('#collab-allow-btn').click();
   }
-  return converged(host, guest);
+  const done = await converged(host, guest);
+  if (allow) await expect(host.locator('#collab')).toBeHidden();             // let in: the panel closes by itself
+  return done;
 }
 
 let A, B;     // host and guest {context, page, errors}

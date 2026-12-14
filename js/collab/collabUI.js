@@ -552,7 +552,7 @@ export class CollabUI {
         if (guest.token) {
             this._tokens.set(pid, guest.token);
         }
-        if (!this._allows.length && this._view !== 'collab-allow') {
+        if (!this._allows.length) {         // nobody else waiting (an Allow still shown was this guest's, answered)
             this._show('collab-session');
             this._closePanel();
         }
