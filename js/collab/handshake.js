@@ -2,8 +2,9 @@
 /* Copyright 2014, Blaise Tine. */
 
 // The first messages on a new connection, before the Session takes it over:
-//   guest → host  {type:'hello', name, version, token}
-//   host → guest  {type:'welcome', hostName, hostColor, guestColor}  or  {type:'decline', reason, version}
+//   guest → host  {type:'hello', name, avatar, version, token}
+//   host → guest  {type:'welcome', hostName, hostAvatar, hostColor, guestColor}  or  {type:'decline', reason, version}
+// `avatar` is an animal id ('' for none: the initials are shown); the receiver checks it against its list.
 // Both sides also show a 4-digit safety code taken from the two DTLS fingerprints, so the two people
 // can check (over the phone) that nobody sits in between.
 //
@@ -35,6 +36,12 @@ export class HandshakeError extends Error {
         this.otherVersion = extra.otherVersion || '';
         this.otherName = extra.otherName || '';
     }
+}
+
+/** An avatar id as received: a short lowercase word, or ''. @param {any} id */
+export function cleanAvatar(id) {
+    const s = String(id || '');
+    return /^[a-z]{1,16}$/.test(s) ? s : '';
 }
 
 /** A name as shown to the other person: single spaces, at most NAME_MAX characters. @param {any} name */
@@ -76,14 +83,16 @@ function listen(peer, timeout, onMessage) {
 /**
  * Host side: waits for the guest's hello, checks the version, asks the user, answers.
  * @param {HandshakePeer} peer
- * @param {{name: string, version: string, askAllow: (guest: {name: string, token: string}) => Promise<boolean> | boolean,
+ * @param {{name: string, avatar?: string, version: string,
+ *          askAllow: (guest: {name: string, avatar: string, token: string}) => Promise<boolean> | boolean,
  *          busy?: () => boolean, timeout?: number}} options
- * @returns {Promise<{guest: {name: string, color: string, token: string}}>}
+ * @returns {Promise<{guest: {name: string, avatar: string, color: string, token: string}}>}
  */
-export function hostHandshake(peer, { name, version, askAllow, busy, timeout = HELLO_TIMEOUT }) {
+export function hostHandshake(peer, { name, avatar = '', version, askAllow, busy, timeout = HELLO_TIMEOUT }) {
     return listen(peer, timeout, (msg, resolve, reject, isDone) => {
         if (msg.type !== 'hello') return;
-        const guest = { name: cleanName(msg.name) || 'Guest', color: GUEST_COLOR, token: String(msg.token || '') };
+        const guest = { name: cleanName(msg.name) || 'Guest', avatar: cleanAvatar(msg.avatar), color: GUEST_COLOR,
+                        token: String(msg.token || '') };
         const decline = (/** @type {HandshakeReason} */ reason, /** @type {string} */ text) => {
             peer.send({ type: 'decline', reason, version });
             reject(new HandshakeError(reason, text, { otherVersion: String(msg.version || ''), otherName: guest.name }));
@@ -98,10 +107,11 @@ export function hostHandshake(peer, { name, version, askAllow, busy, timeout = H
         }
         // no timeout while the user decides; a guest who gives up closes the connection
         // (listen() then rejects with 'closed', and the answer below is dropped)
-        Promise.resolve().then(() => askAllow({ name: guest.name, token: guest.token })).then((allowed) => {
+        Promise.resolve().then(() => askAllow({ name: guest.name, avatar: guest.avatar, token: guest.token })).then((allowed) => {
             if (isDone()) return;
             if (allowed) {
-                peer.send({ type: 'welcome', hostName: cleanName(name) || 'Host', hostColor: HOST_COLOR, guestColor: GUEST_COLOR });
+                peer.send({ type: 'welcome', hostName: cleanName(name) || 'Host', hostAvatar: cleanAvatar(avatar),
+                            hostColor: HOST_COLOR, guestColor: GUEST_COLOR });
                 resolve({ guest });
             } else {
                 decline('declined', guest.name + ' was not let in.');
@@ -115,14 +125,15 @@ export function hostHandshake(peer, { name, version, askAllow, busy, timeout = H
 /**
  * Guest side: says hello and waits for the host's answer (which waits on the host's Allow tap).
  * @param {HandshakePeer} peer
- * @param {{name: string, version: string, token: string, timeout?: number}} options
- * @returns {Promise<{host: {name: string, color: string}, colors: {host: string, guest: string}}>}
+ * @param {{name: string, avatar?: string, version: string, token: string, timeout?: number}} options
+ * @returns {Promise<{host: {name: string, avatar: string, color: string}, colors: {host: string, guest: string}}>}
  */
-export function guestHandshake(peer, { name, version, token, timeout = 0 }) {
+export function guestHandshake(peer, { name, avatar = '', version, token, timeout = 0 }) {
     const answer = listen(peer, timeout, (msg, resolve, reject) => {
         if (msg.type === 'welcome') {
             const colors = { host: String(msg.hostColor || HOST_COLOR), guest: String(msg.guestColor || GUEST_COLOR) };
-            resolve({ host: { name: cleanName(msg.hostName) || 'Host', color: colors.host }, colors });
+            resolve({ host: { name: cleanName(msg.hostName) || 'Host', avatar: cleanAvatar(msg.hostAvatar), color: colors.host },
+                      colors });
         } else if (msg.type === 'decline') {
             const reason = (msg.reason === 'version' || msg.reason === 'busy') ? msg.reason : 'declined';
             const text = reason === 'version' ? 'The two Paletta versions differ.'
@@ -131,7 +142,7 @@ export function guestHandshake(peer, { name, version, token, timeout = 0 }) {
             reject(new HandshakeError(reason, text, { otherVersion: String(msg.version || '') }));
         }
     });
-    peer.send({ type: 'hello', name: cleanName(name) || 'Guest', version, token });
+    peer.send({ type: 'hello', name: cleanName(name) || 'Guest', avatar: cleanAvatar(avatar), version, token });
     return answer;
 }
 
@@ -184,14 +195,9 @@ export function inviteLink(base, code, name) {
     return base + '#join=' + code + (n ? '&from=' + encodeURIComponent(n) : '');
 }
 
-/** @param {string} base @param {string} code */
-export function replyLink(base, code) {
-    return base + '#reply=' + code;
-}
-
 /**
- * The code from a pasted link (`…#join=…` or `…#reply=…`) or a bare code. Line breaks and spaces that
- * a messaging app may add are dropped.
+ * The code from a pasted invitation link (`…#join=…`) or a bare code. Line breaks and spaces that a
+ * messaging app may add are dropped.
  * @param {string} text
  */
 export function parseCode(text) {
@@ -210,11 +216,16 @@ export function parseLinkName(text) {
     try { return cleanName(decodeURIComponent(m[1])); } catch { return ''; }
 }
 
-/** 'offer' (an invitation), 'answer' (a reply) or null (not a code). @param {string} code */
+/**
+ * 'room' (an invitation: a room id and its key), 'old' (a code from the earlier two-link versions,
+ * which carried a WebRTC offer or answer) or null (not a code).
+ * @param {string} code
+ */
 export function codeType(code) {
+    if (/^[A-Za-z0-9_-]{22}\.[A-Za-z0-9_-]{43}$/.test(code)) return 'room';
     try {
         const v = JSON.parse(atob(code));
-        return (v && typeof v.sdp === 'string' && (v.type === 'offer' || v.type === 'answer')) ? v.type : null;
+        return (v && typeof v.sdp === 'string') ? 'old' : null;
     } catch {
         return null;
     }

@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
     hostHandshake, guestHandshake, safetyCode, guestToken, HandshakeError, HOST_COLOR, GUEST_COLOR,
-    parseCode, parseLinkName, inviteLink, replyLink, codeType, parseSwVersion, whoIsBehind, cleanName,
+    parseCode, parseLinkName, inviteLink, codeType, parseSwVersion, whoIsBehind, cleanName,
 } from '../js/collab/handshake.js';
 
 // Two fake peers joined back to back: send() delivers to the other side's onmessage on a later task,
@@ -29,14 +29,14 @@ describe('handshake', () => {
     it('welcomes the guest when the host allows', async () => {
         const { host, guest } = fakePair();
         let asked = null;
-        const h = hostHandshake(host, { name: 'Ana', version: 'v1', askAllow: (g) => { asked = g; return true; } });
-        const g = guestHandshake(guest, { name: '  Sam  ', version: 'v1', token: 'tok' });
+        const h = hostHandshake(host, { name: 'Ana', avatar: 'Fox <b>', version: 'v1', askAllow: (g) => { asked = g; return true; } });
+        const g = guestHandshake(guest, { name: '  Sam  ', avatar: 'panda', version: 'v1', token: 'tok' });
         const [hr, gr] = await Promise.all([h, g]);
-        expect(asked).toEqual({ name: 'Sam', token: 'tok' });
-        expect(hr.guest).toEqual({ name: 'Sam', color: GUEST_COLOR, token: 'tok' });
-        expect(gr.host).toEqual({ name: 'Ana', color: HOST_COLOR });
+        expect(asked).toEqual({ name: 'Sam', avatar: 'panda', token: 'tok' });
+        expect(hr.guest).toEqual({ name: 'Sam', avatar: 'panda', color: GUEST_COLOR, token: 'tok' });
+        expect(gr.host).toEqual({ name: 'Ana', avatar: '', color: HOST_COLOR });      // not an avatar id: dropped
         expect(gr.colors).toEqual({ host: HOST_COLOR, guest: GUEST_COLOR });
-        expect(guest.sent[0]).toEqual({ type: 'hello', name: 'Sam', version: 'v1', token: 'tok' });
+        expect(guest.sent[0]).toEqual({ type: 'hello', name: 'Sam', avatar: 'panda', version: 'v1', token: 'tok' });
         expect(host.sent[0].type).toBe('welcome');
         // the peers are handed back for the Session to take over
         expect(host.onmessage).toBe(null);
@@ -145,14 +145,15 @@ describe('links and tokens', () => {
     });
 
     it('reads the code from a link or a bare code', () => {
-        const code = btoa(JSON.stringify({ type: 'offer', sdp: 'v=0', candidates: [] }));
+        const code = 'A'.repeat(22) + '.' + 'b_-'.repeat(14) + 'c';
         const link = inviteLink('https://x.org/paletta/', code, 'Ana Lee');
         expect(link.startsWith('https://x.org/paletta/#join=' + code)).toBe(true);
         expect(parseCode(link)).toBe(code);
         expect(parseLinkName(link)).toBe('Ana Lee');
         expect(parseCode('  ' + code.slice(0, 10) + '\n' + code.slice(10) + ' ')).toBe(code);
-        expect(parseCode(replyLink('https://x.org/', code))).toBe(code);
-        expect(codeType(code)).toBe('offer');
+        expect(codeType(code)).toBe('room');
+        expect(codeType(code.slice(1))).toBe(null);
+        expect(codeType(btoa(JSON.stringify({ type: 'offer', sdp: 'v=0', candidates: [] })))).toBe('old');
         expect(codeType('not a code')).toBe(null);
     });
 

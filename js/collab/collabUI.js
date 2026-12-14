@@ -1,13 +1,13 @@
 /* Copyright 2014, Blaise Tine. */
 
-// Paint together (one host, one guest): the invitation and reply links, the handshake
-// (handshake.js), then the Session (session.js) with its session bar, pointing (pointer.js), and
+// Paint together (one host, one guest): the invitation link (the two devices meet through public
+// relays, rendezvous.js), the handshake (handshake.js), then the Session (session.js) with its session bar, pointing (pointer.js), and
 // voice and camera (negotiate.js, media.js, video.js).
 //
 // The partner modules are imported as namespaces and every call into them is guarded: a missing
 // class or method turns that feature off with a notice, and painting together goes on.
 
-import { offerSession, answerSession, completeSession } from './signal.js';
+import { newRoom, parseRoomCode, hostRendezvous, guestRendezvous } from './rendezvous.js';
 import { Peer } from './peer.js';
 import * as sessionModule from './session.js';
 import * as negotiateModule from './negotiate.js';
@@ -16,17 +16,21 @@ import * as pointerModule from './pointer.js';
 import * as videoModule from './video.js';
 import {
     hostHandshake, guestHandshake, safetyCode, guestToken, appVersion, serverVersion, whoIsBehind,
-    inviteLink, replyLink, parseCode, parseLinkName, codeType, cleanName, HandshakeError, HOST_COLOR,
+    inviteLink, parseCode, parseLinkName, codeType, cleanName, HandshakeError, HOST_COLOR,
 } from './handshake.js';
+import { AvatarPicker, renderAvatar, isAvatar } from './avatars.js';
+import { RecordingWriter } from '../recording/recordingFile.js';
+import { AudioCapture } from '../recording/audioCapture.js';
 import { saveAs } from '../utils.js';
 import { toast, describeError } from '../ui/toast.js';
 
 const INVITE_LIFETIME = 30 * 60 * 1000;
-const CONNECT_TIMEOUT = 20000;          // from Paste reply to an open channel
+const CONNECT_TIMEOUT = 20000;          // from the answer to an open channel
 const CLOSE_DELAY = 1000;               // lets a decline reach the other side before closing
 const NAME_KEY = 'paletta.collab.name';
-const CHANNEL = 'paletta-collab';       // desktop: a reply link opened in another tab
-const VIEWS = ['collab-idle', 'collab-busy', 'collab-offering', 'collab-join', 'collab-reply', 'collab-waiting',
+const AVATAR_KEY = 'paletta.collab.avatar';
+const LONG_PRESS = 500;                 // ms: a long press on an avatar opens its menu
+const VIEWS = ['collab-idle', 'collab-busy', 'collab-offering', 'collab-join', 'collab-waiting', 'collab-record', 'collab-rec-consent',
                'collab-allow', 'collab-session', 'collab-ended', 'collab-error'];
 
 const $ = (id) => document.getElementById(id);
@@ -35,8 +39,29 @@ function appBase() {
     return location.origin + location.pathname;
 }
 
+function micText(state) {
+    return state === 'live' ? ', microphone on' : state === 'muted' ? ', muted' : '';
+}
+
 function isIOS() {
     return /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+}
+
+/** `promise`, or a rejection with `message` after `ms`. */
+function withTimeout(promise, ms, message) {
+    return new Promise((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error(message)), ms);
+        promise.then((v) => { clearTimeout(timer); resolve(v); }, (e) => { clearTimeout(timer); reject(e); });
+    });
+}
+
+/** A readable message for a failure to make or follow an invitation. */
+function relayError(e, what) {
+    const m = (e && e.message) || '';
+    if (m === 'Could not reach the relays.') {
+        return what + ': Paletta could not reach the meeting points on the internet. Check the connection, then try again.';
+    }
+    return /^(Nobody answered|Could not connect)/.test(m) ? m : what + ' (' + describeError(e) + ').';
 }
 
 /** Resolves once the data channel is open; rejects on close or after `timeout` ms (0: none). */
@@ -59,9 +84,15 @@ export class CollabUI {
         this.session = null;
         this._view = 'collab-idle';
         this._name = '';
+        this._avatar = '';              // an animal id, '' for initials
+        this._pickers = [];
+        this._otherMic = 'off';         // the other person's microphone, from their 'presence' messages
+        this._rec = null;               // host: the recording, {audio, waiting, ...}; guest: {audio} while recorded
+        this._labelTimer = 0;
         this._version = null;           // Promise<string>, fetched once
-        this._invite = null;            // host: {pc, dc, link, version, timer, connecting}
-        this._join = null;              // guest: {pc, timer, hostName, cancelled}
+        this._invite = null;            // host: {rv, link, version, timer}, for the whole session
+        this._join = null;              // guest: {pc, rv, hostName, cancelled}
+        this._joinCode = '';            // guest: the last invitation followed (Join again)
         this._pending = null;           // a connected Peer during the handshake
         this._cancelled = null;         // the pending Peer the user gave up on
         this._allow = null;             // the host's Allow / Decline answer
@@ -76,7 +107,6 @@ export class CollabUI {
         this._pointOn = false;
         this._unavailable = new Set();  // features already reported as unavailable this session
         this._afterSession = [];
-        this._channel = null;           // BroadcastChannel
         this._readyOnce = false;
         this._hostName = '';            // whose painting it is (kept after the end, for Keep a copy)
         this._preparing = null;         // the invitation being made
@@ -91,23 +121,25 @@ export class CollabUI {
         try { this._name = cleanName(localStorage.getItem(NAME_KEY)); } catch { /* storage disabled */ }
         $('collab-name').value = this._name;
         $('collab-join-name').value = this._name;
+        try {
+            const a = localStorage.getItem(AVATAR_KEY) || '';
+            this._avatar = isAvatar(a) ? a : '';
+        } catch { /* storage disabled */ }
+        this._pickers = ['collab-avatar-pick', 'collab-join-avatar-pick'].map((id) =>
+            this._guard('Avatars', () => new AvatarPicker($(id), { value: this._avatar, onChange: (v) => this._setAvatar(v) })));
+        this._initStrip();
 
         const on = (id, fn) => $(id).addEventListener('click', fn, false);
         // the panel
         on('collab-invite-btn', () => this._startInvite());
         on('collab-join-btn', () => this._showJoin('', ''));
         on('collab-busy-cancel', () => this._busyCancel && this._busyCancel());
-        on('collab-invite-share', () => this._share($('collab-invite-link').value, 'Paint with me in Paletta',
-                                                    'Tap the link to paint with me in Paletta.'));
+        on('collab-invite-share', () => this._shareLink($('collab-invite-link').value, 'Paint with me in Paletta',
+                                                        'Tap the link to paint with me in Paletta.', 'collab-invite-link'));
         on('collab-invite-copy', () => this._copy('collab-invite-link'));
-        on('collab-reply-paste', () => this._pasteReply());
         on('collab-invite-cancel', () => this._cancelInvite());
         on('collab-join-go', () => this._joinTap());
         on('collab-join-cancel', () => this._home());
-        on('collab-reply-share', () => this._share($('collab-reply-link').value, 'Paletta reply',
-                                                   'My reply to paint together in Paletta.'));
-        on('collab-reply-copy', () => this._copy('collab-reply-link'));
-        on('collab-reply-cancel', () => this._cancelJoin());
         on('collab-wait-cancel', () => this._cancelPending());
         on('collab-allow-btn', () => this._answerAllow(true));
         on('collab-decline-btn', () => this._answerAllow(false));
@@ -123,14 +155,15 @@ export class CollabUI {
         on('collab-keep-btn', () => this._keepCopy());
         on('collab-remove-btn', () => this._removeGuest());
         on('collab-invite-again-btn', () => this._inviteAgain());
-        on('collab-rejoin-btn', () => this._showJoin('', this._other ? this._other.name : ''));
+        on('collab-rejoin-btn', () => this._showJoin(this._joinCode, this._other ? this._other.name : ''));
         on('collab-end-btn', () => this._end());
+        on('collab-rec-btn', () => this._recordTap());
+        on('collab-rec-start', () => this._recordStart());
+        on('collab-rec-cancel', () => this._show('collab-session'));
+        on('collab-consent-ok', () => this._consent(true));
+        on('collab-consent-leave', () => this._consent(false));
 
         window.addEventListener('hashchange', () => this.openLink(), false);
-        try {
-            this._channel = new BroadcastChannel(CHANNEL);
-            this._channel.onmessage = (e) => this._onChannel(e.data);
-        } catch { /* no BroadcastChannel: paste only */ }
     }
 
     open() {
@@ -157,7 +190,7 @@ export class CollabUI {
         }
     }
 
-    /** Opens an invitation (#join=…) or a reply (#reply=…) link in the address, then clears it. */
+    /** Opens an invitation link (#join=…) in the address, then clears it. */
     openLink() {
         const hash = location.hash;
         const m = /^#(join|reply)=/.exec(hash);
@@ -165,10 +198,11 @@ export class CollabUI {
             return;
         }
         history.replaceState(null, '', location.pathname + location.search);
+        this._closePlayer();                // an invitation opened while a recording plays
         if (m[1] === 'join') {
             this._openInvitation(hash);
         } else {
-            this._receiveReplyLink(hash);
+            toast('This is a reply link from an older Paletta. Ask for a new invitation.', { timeout: 10000 });
         }
     }
 
@@ -247,7 +281,7 @@ export class CollabUI {
         return this._version;
     }
 
-    _copy(textareaId) {
+    _copy(textareaId, done = 'Copied.') {
         const area = $(textareaId);
         const text = area.value;
         const fallback = () => {
@@ -255,63 +289,65 @@ export class CollabUI {
             area.select();
             let ok = false;
             try { ok = document.execCommand('copy'); } catch { /* not supported */ }
-            toast(ok ? 'Copied.' : 'Select the text and copy it.');
+            toast(ok ? done : 'Select the link and copy it.');
         };
         if (navigator.clipboard && navigator.clipboard.writeText) {
-            navigator.clipboard.writeText(text).then(() => toast('Copied.'), fallback);
+            navigator.clipboard.writeText(text).then(() => toast(done), fallback);
         } else {
             fallback();
         }
     }
 
-    _share(url, title, text) {
+    /** Share Link: the system share sheet (installed apps) where the browser has one; else the link is copied. */
+    _shareLink(url, title, text, textareaId) {
         if (!navigator.share) {
+            this._copy(textareaId, 'This browser has no share menu. The link is copied: paste it in a message.');
             return;
         }
         // no await before share(): it must run inside the tap
         navigator.share({ title, text, url }).catch((e) => {
             if (e && e.name !== 'AbortError') {
-                toast('Sharing did not work. Use Copy instead.', { kind: 'error' });
+                toast('Sharing did not work. Use Copy Link instead.', { kind: 'error' });
             }
         });
     }
 
     // ---- host: the invitation --------------------------------------------------------------
+    // One link, for the whole session: the guest's Paletta meets the host's through public relays
+    // (rendezvous.js), so the host only lets the guest in. A guest who lost the connection taps the
+    // same link again.
 
     async _startInvite() {
         const name = this._takeName('collab-name');
         if (!name || this._invite || this._preparing) {
             return;
         }
+        this._closePlayer();
         const ticket = {};
         this._preparing = ticket;
         $('collab-invite-link').value = '';
-        $('collab-reply-input').value = '';
         this._busy('Preparing the invitation…', () => { this._preparing = null; this._home(); });
-        let offer, version;
+        const inv = { rv: null, link: '', version: '', timer: 0 };
+        const room = newRoom();
         try {
-            version = await this._appVersion();
-            offer = await offerSession();
+            inv.version = await this._appVersion();
+            inv.rv = await hostRendezvous({ ...room, onPeer: (peer) => this._onGuestPeer(inv, peer) });
         } catch (e) {
             if (this._preparing === ticket) {
                 this._preparing = null;
-                this._error('The invitation could not be made (' + describeError(e) + ').');
+                this._error(relayError(e, 'The invitation could not be made'));
             }
             return;
         }
         if (this._preparing !== ticket) {
-            offer.pc.close();               // cancelled meanwhile
+            inv.rv.close();                 // cancelled meanwhile
             return;
         }
         this._preparing = null;
-        const link = inviteLink(appBase(), offer.offerBlob, name);
-        this._invite = {
-            pc: offer.pc, dc: offer.dc, peer: new Peer(offer.pc, offer.dc), link, version, connecting: false,
-            timer: setTimeout(() => this._expireInvite(), INVITE_LIFETIME),
-        };
-        $('collab-invite-link').value = link;
-        $('collab-reply-input').value = '';
-        $('collab-invite-share').hidden = !navigator.share;
+        inv.link = inviteLink(appBase(), room.room + '.' + room.key, name);
+        inv.timer = setTimeout(() => this._expireInvite(), INVITE_LIFETIME);
+        this._invite = inv;
+        $('collab-invite-link').value = inv.link;
         this._show('collab-offering');
     }
 
@@ -326,7 +362,7 @@ export class CollabUI {
     }
 
     _expireInvite() {
-        if (this._invite && !this._invite.connecting) {
+        if (this._invite && !this.session) {
             this._cancelInvite();
             toast('The invitation has expired. Tap Invite to make a new one.', { timeout: 8000 });
         }
@@ -337,116 +373,43 @@ export class CollabUI {
         this._invite = null;
         if (inv) {
             clearTimeout(inv.timer);
-            try { inv.pc.close(); } catch { /* already closed */ }
+            try { inv.rv.close(); } catch { /* closed */ }
         }
         this._home();
     }
 
-    async _pasteReply() {
-        const inv = this._invite;
-        if (!inv || inv.connecting) {
-            return;
-        }
-        const input = $('collab-reply-input');
-        let text = input.value;
-        if (!text.trim() && navigator.clipboard && navigator.clipboard.readText) {
-            try {
-                text = await navigator.clipboard.readText();
-                input.value = text;
-            } catch { /* no permission: the box is the way */ }
-        }
-        if (!text.trim()) {
-            input.focus();
-            toast('Paste their reply in the box, then tap Paste reply.');
-            return;
-        }
-        const code = parseCode(text);
-        const type = codeType(code);
-        if (type !== 'answer') {
-            toast(type === 'offer' ? 'That is an invitation, not a reply. Paste the reply they sent back.'
-                                   : 'That is not a reply. Copy the whole reply they sent, then try again.', { kind: 'error' });
-            return;
-        }
-        if (this._invite !== inv) {
-            return;
-        }
-        inv.connecting = true;
-        clearTimeout(inv.timer);
-        this._busy('Connecting…', () => this._cancelInvite());
-        try {
-            await completeSession(inv.pc, code);
-            await waitOpen(inv.dc, CONNECT_TIMEOUT);
-        } catch {
-            if (this._invite === inv) {
-                this._invite = null;
-                try { inv.pc.close(); } catch { /* already closed */ }
-                this._error('Could not connect. The two devices may not reach each other on these networks: ' +
-                            'try with both on the same Wi-Fi, then invite again.');
+    /** A guest's Paletta answered through the relays: the direct connection is opening. */
+    _onGuestPeer(inv, peer) {
+        waitOpen(peer.dc, CONNECT_TIMEOUT).then(() => {
+            if (this._invite !== inv) {
+                peer.close();
+                return;
             }
-            return;
-        }
-        if (this._invite !== inv) {
-            return;                         // cancelled meanwhile
-        }
-        this._invite = null;
-        // the Peer was made with the channel, so a hello that arrived during completeSession is queued
-        this._hostHandshake(inv.peer, inv.version);
-    }
-
-    /** Desktop: a reply link opened in another tab of this browser. */
-    _onChannel(data) {
-        if (!data || data.type !== 'reply' || !this._invite || this._invite.connecting) {
-            return;
-        }
-        this._channel.postMessage({ type: 'reply-taken' });
-        $('collab-reply-input').value = String(data.code || '');
-        this._show('collab-offering');
-        this._openPanel();
-        toast('A reply arrived in another tab.', { timeout: 0, action: { label: 'Connect', run: () => this._pasteReply() } });
-    }
-
-    _receiveReplyLink(hash) {
-        const code = parseCode(hash);
-        if (this._invite) {
-            $('collab-reply-input').value = code;
-            this._show('collab-offering');
-            this._openPanel();
-            return;
-        }
-        const help = 'This is a reply to an invitation. Copy the link, then tap Paste reply in the Paletta that sent the invitation.';
-        const bc = this._channel;
-        if (!bc) {
-            toast(help, { timeout: 12000 });
-            return;
-        }
-        const listener = (e) => {
-            if (e.data && e.data.type === 'reply-taken') {
-                clearTimeout(timer);
-                bc.removeEventListener('message', listener);
-                toast('The reply went to your other Paletta tab. You can close this one.', { timeout: 0 });
-            }
-        };
-        const timer = setTimeout(() => {
-            bc.removeEventListener('message', listener);
-            toast(help, { timeout: 12000 });
-        }, 1500);
-        bc.addEventListener('message', listener);
-        bc.postMessage({ type: 'reply', code });
+            this._hostHandshake(peer, inv.version);
+        }, () => {
+            try { peer.close(); } catch { /* closed */ }
+        });
     }
 
     _hostHandshake(peer, version) {
-        this._pending = peer;
+        const first = !this._pending;       // one guest at a time is asked; another is told it is busy
+        if (first) {
+            this._pending = peer;
+        }
         hostHandshake(peer, {
-            name: this._name, version,
-            busy: () => this._connected,
+            name: this._name, avatar: this._avatar, version,
+            busy: () => !first || this._connected,
             askAllow: (guest) => this._askAllow(peer, guest),
         }).then(({ guest }) => {
             this._pending = null;
             this._startHost(peer, guest);
         }, (e) => {
+            setTimeout(() => { try { peer.close(); } catch { /* closed */ } }, CLOSE_DELAY);
+            if (!first) {
+                return;
+            }
             this._pending = null;
             this._allow = null;
-            setTimeout(() => { try { peer.close(); } catch { /* closed */ } }, CLOSE_DELAY);
             this._handshakeFailed(e, version, e.otherName || 'Your guest', true);
         });
     }
@@ -484,13 +447,14 @@ export class CollabUI {
         this._guestToken = guest.token;
         let s = this.session;
         if (!s) {
-            s = this._createSession(true, { name: this._name, color: HOST_COLOR }, { name: guest.name, color: guest.color });
+            s = this._createSession(true, { name: this._name, avatar: this._avatar, color: HOST_COLOR },
+                                    { name: guest.name, avatar: guest.avatar, color: guest.color });
             if (!s) {
                 peer.close();
                 return;
             }
         } else {
-            this._other = { name: guest.name, color: guest.color };
+            this._other = { name: guest.name, avatar: guest.avatar, color: guest.color };
             try { if (s.other) { s.other.name = guest.name; } } catch { /* read-only */ }
         }
         this._attach(peer);
@@ -539,79 +503,56 @@ export class CollabUI {
         if (!name || this._join) {
             return;
         }
+        this._closePlayer();
         const text = $('collab-join-code').value;
         const code = parseCode(text);
         const type = codeType(code);
-        if (type !== 'offer') {
-            toast(type === 'answer' ? 'That is a reply, not an invitation.'
-                                    : 'That is not an invitation. Copy the whole link you were sent, then try again.', { kind: 'error' });
+        if (type !== 'room') {
+            toast(type === 'old' ? 'This invitation is from an older Paletta. Ask for a new invitation.'
+                                 : 'That is not an invitation. Copy the whole link you were sent, then try again.', { kind: 'error' });
             return;
         }
         if (!this.session) {
             // the host's painting replaces the canvas: a later save must not overwrite the stored painting that was open
             app.gallery.current = null;
         }
+        this._joinCode = code;              // Join again uses the same link
         this._startJoin(code, name, parseLinkName(text) || this._joinHostName);
     }
 
     async _startJoin(code, name, hostName) {
-        const join = { pc: null, timer: 0, hostName, cancelled: false };
+        const join = { pc: null, rv: null, hostName, cancelled: false };
         this._join = join;
-        $('collab-reply-link').value = '';
-        this._busy('Preparing your reply…', () => this._cancelJoin());
-        let answer, version;
+        const who = hostName || 'the host';
+        this._busy('Connecting to ' + who + '…', () => this._cancelJoin());
+        let version, dc;
         try {
             version = await this._appVersion();
             if (join.cancelled) {
                 return;
             }
-            answer = await answerSession(code);
-        } catch {
+            join.rv = guestRendezvous(parseRoomCode(code));
+            const conn = await join.rv.done;
+            if (join.cancelled) {
+                conn.pc.close();
+                return;
+            }
+            join.pc = conn.pc;
+            dc = await withTimeout(conn.channel.then((ch) => waitOpen(ch, 0)), CONNECT_TIMEOUT,
+                                   'Could not connect. The two devices may not reach each other on these networks: ' +
+                                   'try with both on the same Wi-Fi.');
+        } catch (e) {
             if (this._join === join) {
                 this._join = null;
-                this._error('This invitation could not be opened. Ask for a new one.');
-            }
-            return;
-        }
-        if (join.cancelled) {
-            answer.pc.close();
-            return;
-        }
-        join.pc = answer.pc;
-        join.pc.addEventListener('connectionstatechange', () => {
-            if (join.pc.connectionState === 'failed' && this._join === join) {
-                this._cancelJoin();
-                this._error('Could not connect. The two devices may not reach each other on these networks: ' +
-                            'try with both on the same Wi-Fi, then ask for a new invitation.');
-            }
-        });
-        join.timer = setTimeout(() => {
-            if (this._join === join) {
-                this._cancelJoin();
-                this._error('Nobody connected in 30 minutes. Ask for a new invitation.');
-            }
-        }, INVITE_LIFETIME);
-        const who = hostName || 'the person who invited you';
-        $('collab-reply-text').textContent = 'Send this reply back to ' + who + '. You are connected as soon as they paste it.';
-        $('collab-reply-wait').textContent = 'Waiting for ' + who + '…';
-        $('collab-reply-link').value = replyLink(appBase(), answer.answerBlob);
-        $('collab-reply-share').hidden = !navigator.share;
-        this._show('collab-reply');
-
-        let dc;
-        try {
-            dc = await waitOpen(await answer.channel, 0);
-        } catch {
-            if (this._join === join) {
-                this._cancelJoin();
-                this._error('The connection closed. Ask for a new invitation.');
+                try { join.rv && join.rv.abort(); } catch { /* closed */ }
+                try { join.pc && join.pc.close(); } catch { /* closed */ }
+                this._error(relayError(e, 'Joining did not work'));
             }
             return;
         }
         if (this._join !== join) {
             return;
         }
-        clearTimeout(join.timer);
         this._join = null;
         this._guestHandshake(new Peer(join.pc, dc), name, version, hostName);
     }
@@ -621,10 +562,8 @@ export class CollabUI {
         this._join = null;
         if (join) {
             join.cancelled = true;
-            clearTimeout(join.timer);
-            if (join.pc) {
-                try { join.pc.close(); } catch { /* closed */ }
-            }
+            try { join.rv && join.rv.abort(); } catch { /* closed */ }
+            try { join.pc && join.pc.close(); } catch { /* closed */ }
         }
         this._home();
     }
@@ -640,7 +579,7 @@ export class CollabUI {
 
     _guestHandshake(peer, name, version, hostName) {
         this._pending = peer;
-        const handshake = guestHandshake(peer, { name, version, token: guestToken() });
+        const handshake = guestHandshake(peer, { name, avatar: this._avatar, version, token: guestToken() });
         $('collab-wait-text').textContent = 'Connected. Waiting for ' + (hostName || 'the host') + ' to let you in…';
         $('collab-wait-code').textContent = '····';
         this._show('collab-waiting');
@@ -653,7 +592,8 @@ export class CollabUI {
             // attached at once, with no await: the host sends the painting right after its welcome
             let s = this.session;
             if (!s) {
-                s = this._createSession(false, { name, color: colors.guest }, { name: host.name, color: colors.host });
+                s = this._createSession(false, { name, avatar: this._avatar, color: colors.guest },
+                                        { name: host.name, avatar: host.avatar, color: colors.host });
                 if (!s) {
                     peer.close();
                     return;
@@ -721,6 +661,10 @@ export class CollabUI {
             s.on('sdp', (m) => this._call(this._wired && this._wired.negotiator, 'handle', m));
             s.on('ice', (m) => this._call(this._wired && this._wired.negotiator, 'handle', m));
         });
+        s.on('presence', (m) => { this._otherMic = ['live', 'muted'].includes(m.mic) ? m.mic : 'off'; this._updateBar(); });
+        s.on('rec', (m) => this._onRecMessage(s, m));
+        this._otherMic = 'off';
+        this._sentMic = null;
         this._overlay = this._guard('Pointing', () => new pointerModule.PointerOverlay(app.device));
         this._video = this._guard('Camera', () => new videoModule.VideoOverlay());
         return s;
@@ -767,6 +711,7 @@ export class CollabUI {
             if (w.media) {
                 w.media.onRemoteVideo = (stream) => this._onRemoteVideo(stream);
                 w.media.onStateChange = () => this._updateBar();
+                w.media.onRemoteAudio = (track) => this._recAddRemote(track);
                 this._call(w.media, 'unlockAudio');
             }
         }
@@ -807,9 +752,13 @@ export class CollabUI {
         if (s !== this.session) {
             return;
         }
+        this._sentMic = null;               // tell them our microphone state again
         this._updateBar();
         this._renderSessionView();
         const other = this._other ? this._other.name : '';
+        if (s.isHost && this._rec) {
+            this._recAsk(s);                // a guest joining an ongoing recording is told first
+        }
         if (!this._readyOnce) {
             this._readyOnce = true;
             toast(s.isHost ? other + ' is painting with you.' : 'You are painting with ' + other + '.');
@@ -827,11 +776,15 @@ export class CollabUI {
         }
         this._connected = false;
         this._unwire();
+        this._otherMic = 'off';
+        if (s.isHost && this._rec) {
+            this._recGuestOut();
+        }
         this._updateBar();
         this._renderSessionView();
         const other = this._other ? this._other.name : '';
-        toast(s.isHost ? 'The connection to ' + other + ' was lost. Tap Invite again to send a new invitation.'
-                       : 'The connection was lost. Ask ' + other + ' to invite you again.', { timeout: 8000 });
+        toast(s.isHost ? 'The connection to ' + other + ' was lost. They can tap the same link to come back.'
+                       : 'The connection was lost. Tap Join again to come back.', { timeout: 8000 });
     }
 
     _onEnded(s, reason) {
@@ -840,6 +793,11 @@ export class CollabUI {
         }
         const isHost = s.isHost;
         const other = this._other ? this._other.name : '';
+        if (isHost && this._rec) {
+            this._recordStop(s);            // what was recorded is kept
+        }
+        this._rec = null;
+        this._hideBlocker();
         this._unwire();
         this._call(this._overlay, 'destroy');
         this._call(this._video, 'destroy');
@@ -878,6 +836,20 @@ export class CollabUI {
         if (!s) {
             return;
         }
+        const people = $('collab-session-people');
+        people.textContent = '';
+        for (const [person, away] of [[this._me, false], [this._other, !this._connected]]) {
+            const item = document.createElement('div');
+            item.className = 'collab-person';
+            const pic = document.createElement('span');
+            pic.className = 'collab-avatar is-large';
+            renderAvatar(pic, person || {}, { away });
+            const label = document.createElement('span');
+            label.className = 'collab-person-name';
+            label.textContent = (person && person.name) || '';
+            item.append(pic, label);
+            people.append(item);
+        }
         const other = this._other ? this._other.name : '';
         $('collab-session-text').textContent = !this._connected ? 'Connection to ' + other + ' lost'
                                               : s.isHost ? other + ' is painting with you' : 'Painting with ' + other;
@@ -897,26 +869,44 @@ export class CollabUI {
             return;
         }
         const me = this._me || {}, other = this._other || {};
-        const meEl = $('collab-me-name'), otherEl = $('collab-other-name');
-        meEl.textContent = me.name || '';
-        meEl.style.color = me.color || '';
-        otherEl.textContent = other.name || '';
-        otherEl.style.color = other.color || '';
-        $('collab-session-status').textContent = !this._connected ? 'connection lost'
-                                               : s.state === 'syncing' ? (s.isHost ? 'sending the painting…' : 'joining…') : '';
         const w = this._wired;
         const media = w && w.media;
+        const micState = media ? this._get(media, 'micState', 'off') : 'off';
+        const meEl = $('collab-me-avatar'), otherEl = $('collab-other-avatar');
+        renderAvatar(meEl, me, { away: false });
+        renderAvatar(otherEl, other, { away: !this._connected });
+        const mark = (el, state) => {
+            if (state === 'live' || state === 'muted') el.dataset.mic = state; else delete el.dataset.mic;
+        };
+        mark(meEl, micState);
+        if (this._connected && micState !== this._sentMic) {
+            this._sentMic = micState;
+            this._call(s, 'send', { type: 'presence', mic: micState });
+        }
+        mark(otherEl, this._connected ? this._otherMic : 'off');
+        meEl.setAttribute('aria-label', (me.name || 'You') + ' (you)' + micText(micState));
+        otherEl.setAttribute('aria-label', (other.name || '') + micText(this._connected ? this._otherMic : 'off') +
+                                           (this._connected ? '' : ', connection lost'));
+        const rec = this._rec && !this._rec.asked ? this._rec : null;    // a guest still deciding sees the question, not a dot
+        const recording = !!rec && !rec.waiting;
+        $('collab-rec-dot').hidden = !recording;
+        $('collab-rec-note').hidden = !rec;
+        $('collab-rec-note').textContent = this._rec && this._rec.waiting ? 'Waiting for ' + (other.name || 'your guest') + ' to agree…'
+                                         : this._rec && this._rec.audio ? 'Recording the painting and the conversation'
+                                         : 'Recording the painting';
+        $('collab-session-status').textContent = !this._connected ? 'connection lost'
+                                               : s.state === 'syncing' ? (s.isHost ? 'sending the painting…' : 'joining…') : '';
         const point = $('collab-point-btn');
         point.classList.toggle('active', this._pointOn);
         point.setAttribute('aria-pressed', String(this._pointOn));
         point.disabled = !this._connected;
 
         const mic = $('collab-mic-btn');
-        const micState = media ? this._get(media, 'micState', 'off') : 'off';
         mic.classList.toggle('is-live', micState === 'live');
         mic.classList.toggle('is-muted', micState === 'muted');
         mic.title = micState === 'live' ? 'Microphone on: tap to mute' : micState === 'muted' ? 'Muted: tap to talk' : 'Microphone';
         mic.setAttribute('aria-label', mic.title);
+        mic.querySelector('.collab-ctl-label').textContent = micState === 'live' ? 'Mute' : micState === 'muted' ? 'Unmute' : 'Microphone';
         mic.disabled = !media;
         $('collab-micoff-btn').hidden = micState === 'off';
 
@@ -926,16 +916,342 @@ export class CollabUI {
         cam.setAttribute('aria-pressed', String(camOn));
         cam.disabled = !media;
 
+        const recBtn = $('collab-rec-btn');
+        recBtn.hidden = !s.isHost;
+        recBtn.classList.toggle('is-recording', !!rec);
+        recBtn.querySelector('.collab-ctl-label').textContent = recording ? 'Stop recording' : rec ? 'Cancel recording' : 'Record';
         $('collab-keep-btn').hidden = s.isHost;
         $('collab-remove-btn').hidden = !s.isHost || !this._connected;
         $('collab-invite-again-btn').hidden = !s.isHost || this._connected;
         $('collab-rejoin-btn').hidden = s.isHost || this._connected;
         const end = $('collab-end-btn');
-        end.textContent = s.isHost ? 'End' : 'Leave';
+        end.textContent = s.isHost ? 'End session' : 'Leave';
         end.title = s.isHost ? 'End the session for both of you' : 'Leave the session';
     }
 
-    // ---- session bar actions ---------------------------------------------------------------
+    // ---- the avatar strip: a tap shows who it is; a long press or right-click opens the menu ----
+
+    _initStrip() {
+        for (const [id, who] of [['collab-me-avatar', 'me'], ['collab-other-avatar', 'other']]) {
+            const el = $(id);
+            let timer = 0, long = false;
+            el.addEventListener('pointerdown', (e) => {
+                long = false;
+                clearTimeout(timer);
+                timer = setTimeout(() => { long = true; this._openMenu(who, el); }, LONG_PRESS);
+                e.preventDefault();
+            });
+            const cancel = () => clearTimeout(timer);
+            el.addEventListener('pointerup', () => {
+                cancel();
+                if (!long) this._showLabel(who, el);
+            });
+            el.addEventListener('pointerleave', cancel);
+            el.addEventListener('pointercancel', cancel);
+            el.addEventListener('contextmenu', (e) => {
+                e.preventDefault();
+                cancel();
+                this._openMenu(who, el);
+            });
+            el.addEventListener('keydown', (e) => {
+                if (e.key === 'Enter' || e.key === ' ' || e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10')) {
+                    e.preventDefault();
+                    this._openMenu(who, el);
+                }
+            });
+        }
+        document.addEventListener('pointerdown', (e) => {
+            const menu = $('collab-menu');
+            if (!menu.hidden && !menu.contains(e.target)) this._closeMenu();
+        }, true);
+        document.addEventListener('keydown', (e) => { if (e.key === 'Escape') this._closeMenu(); });
+    }
+
+    _showLabel(who, el) {
+        const person = (who === 'me' ? this._me : this._other) || {};
+        const label = $('collab-avatar-label');
+        const mic = who === 'me' ? (this._wired && this._wired.media ? this._get(this._wired.media, 'micState', 'off') : 'off')
+                                 : this._otherMic;
+        label.textContent = (person.name || '') + (who === 'me' ? ' (you)' : '') + micText(who === 'me' || this._connected ? mic : 'off') +
+                            (who === 'other' && !this._connected ? ', connection lost' : '');
+        const bar = $('collab-session-bar').getBoundingClientRect(), r = el.getBoundingClientRect();
+        label.style.left = (r.left + r.width / 2 - bar.left) + 'px';
+        label.hidden = false;
+        clearTimeout(this._labelTimer);
+        this._labelTimer = setTimeout(() => { label.hidden = true; }, 1800);
+    }
+
+    /** The menu for my avatar or the other's: the panel's controls for that person that apply now. */
+    _openMenu(who, el) {
+        const menu = $('collab-menu');
+        const items = [...document.querySelectorAll('#collab-session [data-menu="' + who + '"]')]
+            .filter((b) => !b.hidden && !b.disabled);
+        if (!items.length) {
+            this._showLabel(who, el);       // no action: just who it is
+            return;
+        }
+        const person = (who === 'me' ? this._me : this._other) || {};
+        menu.textContent = '';
+        const title = document.createElement('div');
+        title.className = 'collab-menu-title';
+        title.textContent = (person.name || '') + (who === 'me' ? ' (you)' : '');
+        menu.append(title);
+        for (const b of items) {
+            const item = document.createElement('button');
+            item.type = 'button';
+            item.className = 'collab-menu-item' + (b.id === 'collab-end-btn' || b.id === 'collab-remove-btn' ? ' is-danger' : '');
+            item.setAttribute('role', 'menuitem');
+            item.dataset.for = b.id;
+            const icon = b.querySelector('.collab-icon');
+            if (icon) item.append(icon.cloneNode(true));
+            item.append(document.createTextNode((b.querySelector('.collab-ctl-label') || b).textContent));
+            item.addEventListener('click', () => { this._closeMenu(); b.click(); });
+            menu.append(item);
+        }
+        menu.hidden = false;
+        const r = el.getBoundingClientRect(), m = menu.getBoundingClientRect();
+        menu.style.left = Math.max(8, Math.min(window.innerWidth - m.width - 8, r.left + r.width / 2 - m.width / 2)) + 'px';
+        menu.style.top = Math.min(window.innerHeight - m.height - 8, r.bottom + 6) + 'px';
+        const first = menu.querySelector('.collab-menu-item');
+        if (first) first.focus();
+    }
+
+    _closeMenu() {
+        $('collab-menu').hidden = true;
+    }
+
+    _setAvatar(id) {
+        this._avatar = isAvatar(id) ? id : '';
+        for (const p of this._pickers) {
+            if (p) this._guard('Avatars', () => { p.value = this._avatar; });
+        }
+        try { localStorage.setItem(AVATAR_KEY, this._avatar); } catch { /* storage disabled */ }
+    }
+
+    // ---- recording (the host's canvas; the guest is asked first, Zoom-style) -----------------
+
+    _recordTap() {
+        const s = this.session;
+        if (!s || !s.isHost) {
+            return;
+        }
+        if (this._rec) {
+            this._recordStop(s);
+            return;
+        }
+        $('collab-rec-audio').checked = false;      // Include audio is off by default
+        this._show('collab-record');
+        this._openPanel();
+    }
+
+    _recordStart() {
+        const s = this.session;
+        if (!s || !s.isHost || this._rec) {
+            return;
+        }
+        const audio = $('collab-rec-audio').checked;
+        this._rec = { audio, waiting: true, consented: false, ops: null, project: null, capture: null, name: this._pictureName() };
+        this._show('collab-session');
+        if (this._connected) {
+            this._recAsk(s);                // capture starts once the guest agrees
+        } else {
+            this._recBegin(s);              // nobody else here: they are asked when they come back
+        }
+        this._updateBar();
+    }
+
+    _recAsk(s) {
+        this._rec.consented = false;
+        this._recRemoveRemote();
+        this._call(s, 'send', { type: 'rec', phase: 'ask', audio: this._rec.audio, ongoing: !this._rec.waiting });
+        this._updateBar();
+    }
+
+    _recBegin(s) {
+        const rec = this._rec;
+        rec.waiting = false;
+        rec.ops = [];
+        rec.started = Date.now();
+        try {
+            rec.project = s.startRecording((op, t) => rec.ops.push({ op, t }));
+        } catch (e) {
+            this._rec = null;
+            toast('The recording could not start (' + describeError(e) + ').', { kind: 'error' });
+            this._updateBar();
+            return;
+        }
+        if (rec.audio) {
+            rec.capture = this._guard('Recording audio', () => {
+                const c = new AudioCapture();
+                const media = this._wired && this._wired.media;
+                const mic = media && this._get(media, 'micStream', null);
+                if (mic) c.addStream('local', mic);
+                c.start();
+                return c;
+            });
+        }
+        if (rec.consented) {
+            this._recAddAllRemote();
+        }
+        if (this._connected) {
+            this._call(s, 'send', { type: 'rec', phase: 'on', audio: rec.audio });
+        }
+        toast(rec.audio ? 'Recording the painting and the conversation.' : 'Recording the painting.');
+        this._updateBar();
+    }
+
+    async _recordStop(s) {
+        const rec = this._rec;
+        this._rec = null;
+        this._updateBar();
+        if (!rec) {
+            return;
+        }
+        if (this._connected) {
+            this._call(s, 'send', { type: 'rec', phase: 'off' });
+        }
+        if (rec.waiting) {
+            toast('The recording did not start.');
+            return;
+        }
+        this._call(s, 'stopRecording');
+        try {
+            const captured = rec.capture ? await rec.capture.stop() : null;
+            const audio = captured && captured.blob ? captured : null;
+            const project = await rec.project;
+            const w = new RecordingWriter({ name: rec.name, width: app.device.canvasWidth, height: app.device.canvasHeight, audio: !!audio });
+            w.start(project);
+            for (const { op, t } of rec.ops) w.addOp(op, t);
+            const blob = await w.finish({ audioBlob: audio ? audio.blob : null, audioType: audio ? audio.type : '',
+                                          duration: Date.now() - rec.started });
+            const record = await app.gallery.saveRecording(blob, rec.name);
+            toast('The recording is saved in your gallery.', { timeout: 8000, action: {
+                label: 'Open', run: () => { if (!this.session) app.gallery.openRecording(record.id); } } });
+        } catch (e) {
+            toast('The recording could not be saved (' + describeError(e) + ').', { kind: 'error' });
+        }
+    }
+
+    /** The guest's answer to 'ask', or their microphone joining the mix later. */
+    _onRecMessage(s, m) {
+        if (s !== this.session) {
+            return;
+        }
+        if (s.isHost) {
+            if (m.phase === 'ok' && this._rec) {
+                this._rec.consented = true;
+                if (this._rec.waiting) {
+                    this._recBegin(s);
+                } else {
+                    this._recAddAllRemote();
+                    this._call(s, 'send', { type: 'rec', phase: 'on', audio: this._rec.audio });
+                }
+                this._updateBar();
+            }
+            return;
+        }
+        // guest
+        if (m.phase === 'ask') {
+            this._rec = { audio: !!m.audio, asked: true };
+            const host = (this._other && this._other.name) || 'The host';
+            $('collab-consent-text').textContent = host + (m.ongoing ? ' is recording this painting' : ' wants to record this painting');
+            $('collab-consent-note').textContent = (m.audio ? 'The recording includes the painting and your conversation, your voice included.'
+                                                            : 'The recording includes the painting, your strokes included. No audio is recorded.') +
+                ' It stays in ' + host + '’s gallery. Continue to stay, or leave the session.';
+            this._showBlocker();
+            this._show('collab-rec-consent');
+            this._openPanel();
+        } else if (m.phase === 'on') {
+            this._rec = { audio: !!m.audio };
+        } else if (m.phase === 'off') {
+            if (this._rec && !this._rec.asked) {
+                toast(((this._other && this._other.name) || 'The host') + ' stopped recording.');
+            }
+            this._rec = null;
+            this._hideBlocker();
+            if (this._view === 'collab-rec-consent') {
+                this._show('collab-session');
+            }
+        }
+        this._updateBar();
+    }
+
+    _consent(ok) {
+        const s = this.session;
+        this._hideBlocker();
+        if (!ok) {
+            this._end();                    // leaving is the way to decline
+            return;
+        }
+        if (this._rec) {
+            this._rec.asked = false;
+        }
+        this._call(s, 'send', { type: 'rec', phase: 'ok' });
+        this._show('collab-session');
+        this._closePanel();
+        this._updateBar();
+    }
+
+    _recGuestOut() {
+        this._recRemoveRemote();
+        if (this._rec) {
+            this._rec.consented = false;
+        }
+    }
+
+    _recAddRemote(track) {
+        const rec = this._rec;
+        if (rec && rec.capture && rec.consented && track && track.kind === 'audio') {
+            this._call(rec.capture, 'addStream', 'remote-' + track.id, new MediaStream([track]));
+        }
+    }
+
+    _recAddAllRemote() {
+        const media = this._wired && this._wired.media;
+        for (const t of (media && this._get(media, 'remoteAudioTracks', [])) || []) {
+            this._recAddRemote(t);
+        }
+    }
+
+    _recRemoveRemote() {
+        const rec = this._rec;
+        const media = this._wired && this._wired.media;
+        if (!rec || !rec.capture) {
+            return;
+        }
+        for (const t of (media && this._get(media, 'remoteAudioTracks', [])) || []) {
+            this._call(rec.capture, 'removeStream', 'remote-' + t.id);
+        }
+    }
+
+    /** A recording playing in the gallery's player gives the canvas back before a session. */
+    _closePlayer() {
+        const player = app.gallery && app.gallery.player;
+        if (player && player.isOpen) {
+            player.close();
+        }
+    }
+
+    /** While the guest decides about a recording, nothing of theirs is painted. */
+    _showBlocker() {
+        let b = $('collab-blocker');
+        if (!b) {
+            b = document.createElement('div');
+            b.id = 'collab-blocker';
+            b.className = 'collab-blocker';
+            $('mainframe').appendChild(b);
+        }
+        b.hidden = false;
+    }
+
+    _hideBlocker() {
+        const b = $('collab-blocker');
+        if (b) {
+            b.hidden = true;
+        }
+    }
+
+    // ---- session actions ---------------------------------------------------------------------
 
     _togglePoint() {
         const pm = this._wired && this._wired.pointMode;

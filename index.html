@@ -7,7 +7,7 @@
     <meta name="description" content="Online Digital Canvas" />
     <meta name="viewport" content="initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
     <!-- 'unsafe-eval': the blend kernels are generated (blendOps.js); 'unsafe-inline' styles: the style attributes below -->
-    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; connect-src 'self'; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; connect-src 'self' wss://broker.emqx.io:8084 wss://broker.hivemq.com:8884 wss://test.mosquitto.org:8081; media-src 'self' blob:; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'">
     <meta name="mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-capable" content="yes">
     <link rel="manifest" href="manifest.webmanifest">
@@ -24,6 +24,8 @@
     <link type="text/css" rel="stylesheet" href="css/reference.css" />
     <link type="text/css" rel="stylesheet" href="css/settings.css" />
     <link type="text/css" rel="stylesheet" href="css/collab.css" />
+    <link type="text/css" rel="stylesheet" href="css/avatars.css" />
+    <link type="text/css" rel="stylesheet" href="css/player.css" />
     <link type="text/css" rel="stylesheet" href="css/info.css" />
     <link type="text/css" rel="stylesheet" href="css/panels.css" />
     <link type="text/css" rel="stylesheet" href="css/main.css" />
@@ -62,25 +64,13 @@
         </div>
         <div id="mainframe" style="display:none">
             <div id="collab-session-bar" role="toolbar" aria-label="Painting together">
-                <div id="collab-session-info">
-                    <span id="collab-me-name" class="collab-name"></span>
-                    <span class="collab-name-sep">+</span>
-                    <span id="collab-other-name" class="collab-name"></span>
-                    <span id="collab-session-status"></span>
-                </div>
-                <div id="collab-session-controls">
-                    <button id="collab-point-btn" class="collab-icon-btn" type="button" aria-pressed="false" aria-label="Point" title="Point: show a spot without painting"><span class="collab-icon collab-icon-point"></span></button>
-                    <button id="collab-mic-btn" class="collab-icon-btn" type="button" aria-label="Microphone" title="Microphone"><span class="collab-icon collab-icon-mic"></span></button>
-                    <button id="collab-micoff-btn" class="collab-icon-btn collab-icon-btn-small" type="button" hidden aria-label="Turn the microphone off" title="Turn the microphone off"><span class="collab-icon collab-icon-off"></span></button>
-                    <button id="collab-cam-btn" class="collab-icon-btn" type="button" aria-pressed="false" aria-label="Camera" title="Camera"><span class="collab-icon collab-icon-cam"></span></button>
-                    <button id="collab-share-btn" class="collab-icon-btn" type="button" aria-label="Share picture" title="Share picture"><span class="collab-icon collab-icon-share"></span></button>
-                    <button id="collab-keep-btn" class="collab-icon-btn" type="button" hidden aria-label="Keep a copy" title="Keep a copy in your gallery"><span class="collab-icon collab-icon-keep"></span></button>
-                    <button id="collab-remove-btn" class="collab-icon-btn" type="button" hidden aria-label="Remove guest" title="Remove guest"><span class="collab-icon collab-icon-remove"></span></button>
-                    <button id="collab-rejoin-btn" class="collab-text-btn" type="button" hidden>Join again</button>
-                    <button id="collab-invite-again-btn" class="collab-text-btn collab-text-btn-primary" type="button" hidden>Invite again</button>
-                    <button id="collab-end-btn" class="collab-text-btn collab-text-btn-danger" type="button">End</button>
-                </div>
+                <span id="collab-me-avatar" class="collab-avatar collab-strip-avatar" role="button" tabindex="0" aria-haspopup="menu"></span>
+                <span id="collab-other-avatar" class="collab-avatar collab-strip-avatar" role="button" tabindex="0" aria-haspopup="menu"></span>
+                <span id="collab-rec-dot" class="collab-rec-dot" hidden role="img" aria-label="Recording" title="Recording"></span>
+                <span id="collab-session-status"></span>
+                <span id="collab-avatar-label" class="collab-avatar-label" hidden></span>
             </div>
+            <div id="collab-menu" class="collab-menu" role="menu" hidden></div>
             <div id="stage"></div>
             <canvas id="canvas" width="0" height="0" class="canvas_draw">Sorry, your browser doesn't support canvas technology.</canvas>
             <button id="view-info" hidden title="Fit the painting to the screen (Ctrl+0)"></button>
@@ -157,8 +147,10 @@
                     <button id="collab-close" class="panel-close" aria-label="Close" title="Close">×</button>
                 </div>
                 <div class="collab-view" id="collab-idle">
-                    <p class="collab-text">Invite one person to paint on this painting with you. They get a link; you paste back their reply.</p>
+                    <p class="collab-text">Invite one person to paint on this painting with you. They tap the link you send; you let them in.</p>
                     <label class="collab-field">Your name <input id="collab-name" type="text" maxlength="24" autocomplete="nickname" placeholder="Your name"></label>
+                    <div class="collab-field-label">Your picture</div>
+                    <div id="collab-avatar-pick" class="collab-avatar-pick"></div>
                     <button id="collab-invite-btn" class="collab-btn collab-btn-primary" type="button">Invite</button>
                     <button id="collab-join-btn" class="collab-btn" type="button">I have an invitation</button>
                 </div>
@@ -167,34 +159,24 @@
                     <button id="collab-busy-cancel" class="collab-btn" type="button">Cancel</button>
                 </div>
                 <div class="collab-view" id="collab-offering" style="display:none">
-                    <p class="collab-text">Send this invitation to the person you want to paint with.</p>
-                    <textarea id="collab-invite-link" class="collab-code" readonly spellcheck="false" rows="3" aria-label="Invitation link"></textarea>
+                    <p class="collab-text">Send this link to the person you want to paint with. When they tap it and join, Paletta asks you to let them in.</p>
+                    <textarea id="collab-invite-link" class="collab-code" readonly spellcheck="false" rows="2" aria-label="Invitation link"></textarea>
                     <div class="collab-row">
-                        <button id="collab-invite-share" class="collab-btn collab-btn-primary" type="button" hidden>Share invitation</button>
-                        <button id="collab-invite-copy" class="collab-btn" type="button">Copy link</button>
+                        <button id="collab-invite-share" class="collab-btn collab-btn-primary" type="button">Share Link</button>
+                        <button id="collab-invite-copy" class="collab-btn" type="button">Copy Link</button>
                     </div>
-                    <p class="collab-text">When their reply comes back, copy it and tap Paste reply.</p>
-                    <textarea id="collab-reply-input" class="collab-code" spellcheck="false" rows="3" placeholder="Their reply goes here" aria-label="Reply"></textarea>
-                    <button id="collab-reply-paste" class="collab-btn collab-btn-primary" type="button">Paste reply</button>
+                    <p class="collab-hint collab-waiting">Waiting for them to join…</p>
                     <button id="collab-invite-cancel" class="collab-btn collab-btn-danger" type="button">Cancel invitation</button>
-                    <p class="collab-hint" id="collab-invite-expiry">The invitation works for 30 minutes, for one person.</p>
+                    <p class="collab-hint" id="collab-invite-expiry">The link works for 30 minutes, for one person, and stays valid during the session so they can rejoin.</p>
                 </div>
                 <div class="collab-view" id="collab-join" style="display:none">
                     <p class="collab-text collab-title" id="collab-join-title">Join the painting?</p>
                     <textarea id="collab-join-code" class="collab-code" spellcheck="false" rows="3" placeholder="Paste the invitation here" aria-label="Invitation"></textarea>
                     <label class="collab-field">Your name <input id="collab-join-name" type="text" maxlength="24" autocomplete="nickname" placeholder="Your name"></label>
+                    <div class="collab-field-label">Your picture</div>
+                    <div id="collab-join-avatar-pick" class="collab-avatar-pick"></div>
                     <button id="collab-join-go" class="collab-btn collab-btn-primary" type="button">Join</button>
                     <button id="collab-join-cancel" class="collab-btn" type="button">Cancel</button>
-                </div>
-                <div class="collab-view" id="collab-reply" style="display:none">
-                    <p class="collab-text" id="collab-reply-text">Send this reply back.</p>
-                    <textarea id="collab-reply-link" class="collab-code" readonly spellcheck="false" rows="3" aria-label="Reply link"></textarea>
-                    <div class="collab-row">
-                        <button id="collab-reply-share" class="collab-btn collab-btn-primary" type="button" hidden>Share reply</button>
-                        <button id="collab-reply-copy" class="collab-btn" type="button">Copy reply</button>
-                    </div>
-                    <p class="collab-hint collab-waiting" id="collab-reply-wait">Waiting for the connection…</p>
-                    <button id="collab-reply-cancel" class="collab-btn" type="button">Cancel</button>
                 </div>
                 <div class="collab-view" id="collab-waiting" style="display:none">
                     <p class="collab-text collab-waiting" id="collab-wait-text">Connected. Waiting to be let in…</p>
@@ -212,9 +194,43 @@
                     </div>
                 </div>
                 <div class="collab-view" id="collab-session" style="display:none">
+                    <div class="collab-people" id="collab-session-people"></div>
                     <p class="collab-text collab-title" id="collab-session-text">Painting together</p>
                     <p class="collab-safety" id="collab-session-code-row">Code <span id="collab-session-code"></span></p>
                     <p class="collab-text" id="collab-session-note"></p>
+                    <p class="collab-rec-note" id="collab-rec-note" hidden>Recording</p>
+                    <div id="collab-session-controls" class="collab-controls">
+                        <button id="collab-mic-btn" class="collab-ctl-btn" type="button" data-menu="me"><span class="collab-icon collab-icon-mic"></span><span class="collab-ctl-label">Microphone</span></button>
+                        <button id="collab-micoff-btn" class="collab-ctl-btn" type="button" hidden data-menu="me"><span class="collab-icon collab-icon-off"></span><span class="collab-ctl-label">Microphone off</span></button>
+                        <button id="collab-cam-btn" class="collab-ctl-btn" type="button" aria-pressed="false" data-menu="me"><span class="collab-icon collab-icon-cam"></span><span class="collab-ctl-label">Camera</span></button>
+                        <button id="collab-point-btn" class="collab-ctl-btn" type="button" aria-pressed="false" data-menu="me"><span class="collab-icon collab-icon-point"></span><span class="collab-ctl-label">Point</span></button>
+                        <button id="collab-rec-btn" class="collab-ctl-btn" type="button" hidden data-menu="me"><span class="collab-icon collab-icon-rec"></span><span class="collab-ctl-label">Record</span></button>
+                        <button id="collab-share-btn" class="collab-ctl-btn" type="button" data-menu="me"><span class="collab-icon collab-icon-share"></span><span class="collab-ctl-label">Share picture</span></button>
+                        <button id="collab-keep-btn" class="collab-ctl-btn" type="button" hidden data-menu="me"><span class="collab-icon collab-icon-keep"></span><span class="collab-ctl-label">Keep a copy</span></button>
+                        <button id="collab-remove-btn" class="collab-ctl-btn" type="button" hidden data-menu="other"><span class="collab-icon collab-icon-remove"></span><span class="collab-ctl-label">Remove guest</span></button>
+                    </div>
+                    <div class="collab-row">
+                        <button id="collab-rejoin-btn" class="collab-btn collab-btn-primary" type="button" hidden>Join again</button>
+                        <button id="collab-invite-again-btn" class="collab-btn collab-btn-primary" type="button" hidden>Invite again</button>
+                        <button id="collab-end-btn" class="collab-btn collab-btn-danger" type="button" data-menu="me">End</button>
+                    </div>
+                </div>
+                <div class="collab-view" id="collab-record" style="display:none">
+                    <p class="collab-text collab-title">Record this painting</p>
+                    <p class="collab-text">Paletta records the painting as it happens, both of you included, so it can be played back later. Your guest is asked first.</p>
+                    <label class="collab-check"><input id="collab-rec-audio" type="checkbox"> Include audio (your conversation)</label>
+                    <div class="collab-row">
+                        <button id="collab-rec-start" class="collab-btn collab-btn-primary" type="button">Start</button>
+                        <button id="collab-rec-cancel" class="collab-btn" type="button">Cancel</button>
+                    </div>
+                </div>
+                <div class="collab-view" id="collab-rec-consent" style="display:none">
+                    <p class="collab-text collab-title" id="collab-consent-text">This painting is being recorded</p>
+                    <p class="collab-text" id="collab-consent-note"></p>
+                    <div class="collab-row">
+                        <button id="collab-consent-ok" class="collab-btn collab-btn-primary" type="button">Continue</button>
+                        <button id="collab-consent-leave" class="collab-btn collab-btn-danger" type="button">Leave</button>
+                    </div>
                 </div>
                 <div class="collab-view" id="collab-ended" style="display:none">
                     <p class="collab-text collab-title" id="collab-ended-text">The session has ended.</p>
@@ -324,7 +340,7 @@
 <li><span class="help-icon" data-icon="imageTool" role="img" aria-label="Picture"></span> <b>Picture:</b> puts a picture from your device on the painting.</li>
 <li><span class="help-icon" data-icon="historyPrev" role="img" aria-label="Undo"></span> <span class="help-icon" data-icon="historyNext" role="img" aria-label="Redo"></span> <b>Undo</b> and <b>redo</b>.</li>
 <li><span class="help-icon" data-icon="settings" role="img" aria-label="Settings"></span> <b>Settings:</b> how much paint the brush picks up (<b>Blending</b>), how colours mix, and what pen pressure changes.</li>
-<li><span class="help-icon" data-icon="collab" role="img" aria-label="Paint together"></span> <b>Paint together:</b> invite one other person to paint on this painting with you. Send them the invite code, then paste back the reply code they send you.</li>
+<li><span class="help-icon" data-icon="collab" role="img" aria-label="Paint together"></span> <b>Paint together:</b> invite one other person to paint on this painting with you. Send them the link; when they tap it and join, let them in. Long-press (or right-click) an avatar at the top for the microphone, camera, pointing and recording.</li>
 </ul>
                     </section>
                     <section id="help-colour" class="help-page" role="tabpanel" aria-labelledby="help-tab-colour" hidden>

@@ -1,0 +1,97 @@
+/* Participant avatars (js/collab/avatars.js): the round icon and the picker in the Invite and Join views.
+   Base size, initials font and the away look come from .collab-avatar in collab.css; this adds the
+   animal faces, the large size and the picker. */
+
+.collab-avatar {
+    width: 24px;
+    height: 24px;
+    overflow: hidden;
+}
+
+.collab-avatar.is-large {
+    width: 44px;
+    height: 44px;
+    font-size: 17px;
+}
+
+/* an animal: its own light disc, the participant's colour as the ring */
+.collab-avatar.has-animal {
+    background: #f4f1ea;
+    box-shadow: 0 0 0 2px var(--avatar-color, #808080);
+}
+
+.collab-avatar svg {
+    display: block;
+    width: 100%;
+    height: 100%;
+}
+
+.collab-avatar.is-away {
+    opacity: 0.4;
+    filter: grayscale(1);
+}
+
+/* ---- picker ---- */
+
+.avatar-picker {
+    container-type: inline-size;
+}
+
+.avatar-picker-group {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);      /* two rows of four in the 300px panel */
+    justify-items: center;
+    gap: 6px 4px;
+}
+
+@container (min-width: 380px) {
+    .avatar-picker-group {
+        grid-template-columns: repeat(8, 1fr);
+    }
+}
+
+.avatar-choice {
+    box-sizing: border-box;
+    width: 44px;
+    height: 44px;
+    padding: 4px;
+    border: none;
+    border-radius: 50%;
+    background: none;
+    color: #9a9a9a;
+    cursor: pointer;
+    touch-action: manipulation;
+    -webkit-tap-highlight-color: transparent;
+}
+
+.avatar-choice svg {
+    display: block;
+    width: 100%;
+    height: 100%;
+    border-radius: 50%;
+}
+
+.avatar-choice[data-avatar=""] svg {
+    background: #1a1a1a;
+}
+
+.avatar-choice:hover {
+    background: rgba(255, 255, 255, 0.1);
+}
+
+.avatar-choice[aria-checked="true"] {
+    box-shadow: inset 0 0 0 2.5px #6ab0ff;
+}
+
+.avatar-choice[aria-checked="true"][data-avatar=""] {
+    color: #d0d0d0;
+}
+
+.avatar-choice:focus {
+    outline: none;
+}
+
+.avatar-choice:focus-visible {
+    outline: 2px solid #ffffff;
+    outline-offset: 1px;
+}

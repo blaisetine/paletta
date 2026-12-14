@@ -1,0 +1,153 @@
+/* Recording player (js/recording/player.js): the painting screen in player mode, its bar, and the
+   recording tiles of the gallery. */
+
+/* painting, the toolbar and the panels are off while a recording plays */
+#mainframe.player-mode #toolbar,
+#mainframe.player-mode #startButton,
+#mainframe.player-mode #collab-session-bar,
+#mainframe.player-mode .panel,
+#mainframe.player-mode #toolPopover {
+    display: none !important;
+}
+
+#mainframe.player-mode #canvas,
+#mainframe.player-mode #stage {
+    cursor: default;
+}
+
+.player-bar {
+    position: fixed;
+    left: 50%;
+    bottom: max(12px, env(safe-area-inset-bottom));
+    transform: translateX(-50%);
+    width: min(720px, calc(100vw - 16px));
+    box-sizing: border-box;
+    z-index: 20;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 10px;
+    padding: 6px 10px;
+    border-radius: 12px;
+    background: rgba(30, 30, 30, 0.92);
+    box-shadow: 0 2px 10px rgba(0, 0, 0, 0.45);
+    color: #e0e0e0;
+    font: 14px/1.2 sans-serif;
+    touch-action: manipulation;
+    -webkit-user-select: none;
+    user-select: none;
+}
+
+/* toasts rise above the bar instead of covering it */
+body:has(#player-bar) #toasts {
+    bottom: calc(max(12px, env(safe-area-inset-bottom)) + 72px);
+}
+
+.player-icon-btn {
+    flex: none;
+    width: 44px;
+    height: 44px;
+    padding: 0;
+    border: 0;
+    border-radius: 50%;
+    background: transparent;
+    color: #ffffff;
+    font: 26px/44px sans-serif;
+    text-align: center;
+    cursor: pointer;
+}
+
+.player-icon-btn:hover { background: rgba(255, 255, 255, 0.12); }
+.player-icon-btn:disabled { opacity: 0.4; cursor: default; }
+
+/* play: a triangle; playing: two bars */
+#player-play::before {
+    content: '';
+    display: block;
+    margin: 0 auto;
+    width: 0;
+    height: 0;
+    border-style: solid;
+    border-width: 10px 0 10px 17px;
+    border-color: transparent transparent transparent currentColor;
+    transform: translateX(2px);
+}
+
+#player-play.is-playing::before {
+    width: 6px;
+    height: 20px;
+    border: 0;
+    border-left: 5px solid currentColor;
+    border-right: 5px solid currentColor;
+    transform: none;
+}
+
+#player-slider {
+    flex: 1 1 160px;
+    min-width: 120px;
+    height: 32px;
+    margin: 0;
+    accent-color: #6ab0ff;
+    cursor: pointer;
+}
+
+.player-time {
+    flex: none;
+    min-width: 6.5em;
+    text-align: center;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+}
+
+.player-text-btn {
+    flex: none;
+    min-height: 40px;
+    padding: 0 14px;
+    border: 1px solid #6a6a6a;
+    border-radius: 20px;
+    background: #3a3a3a;
+    color: #ffffff;
+    font: 14px sans-serif;
+    cursor: pointer;
+}
+
+.player-text-btn-primary { background: #3a5a1a; border-color: #6a8a4a; }
+.player-text-btn:disabled { opacity: 0.45; cursor: default; }
+
+.player-close {
+    margin-left: auto;
+}
+
+/* gallery: a recording's tile carries a play mark over its picture */
+.fileItem.is-recording .img {
+    position: relative;
+}
+
+.fileItem-play {
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    width: 48px;
+    height: 48px;
+    margin: -24px 0 0 -24px;
+    border-radius: 50%;
+    background: rgba(0, 0, 0, 0.55);
+    box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.85);
+    pointer-events: none;           /* the tile underneath takes the touch */
+}
+
+.fileItem-play::before {
+    content: '';
+    position: absolute;
+    left: 18px;
+    top: 13px;
+    border-style: solid;
+    border-width: 11px 0 11px 18px;
+    border-color: transparent transparent transparent #ffffff;
+}
+
+#gallery-export-recording {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px 10px;
+}

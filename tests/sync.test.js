@@ -246,6 +246,17 @@ describe('per-person undo and redo (canonical log)', () => {
     host.sequence({ kind: 'undo', id: a.sync.nextId(), target: first.id });   // not in the log: ignored
     expect(equalDocs(a, b)).toBe(true);
   });
+
+  it('a mark (a recording starts) empties every log: nothing before it can be undone', () => {
+    const { a, b, host, a1, b1, a2 } = undoScenario();
+    host.sequence({ kind: 'mark', id: a.sync.nextId() });
+    expect(a.sync.log.length).toBe(0);
+    expect(b.sync.log.length).toBe(0);
+    expect(a.sync.undoTarget()).toBe(null);
+    host.sequence({ kind: 'undo', id: a.sync.nextId(), target: a2.id });      // before the mark: ignored
+    expect(equalDocs(a, b)).toBe(true);
+    expect(equalDocs(a, reference([a1, b1, a2]))).toBe(true);
+  });
 });
 
 // ── layer actions ────────────────────────────────────────────────────────────
