@@ -351,7 +351,11 @@ export class CanvasSession {
         clearTimeout(this._saveTimer);
         this._saveTimer = 0;
         if (this.isOwner) {
-            if (this._attached) this._save();
+            if (this._attached) {                   // its last strokes; the gallery waits for this save (finalSaving)
+                const saved = this._save();
+                finalSaves.add(saved);
+                saved.then(() => finalSaves.delete(saved));
+            }
             const closed = { type: 'canvas-closed', canvas: this.owner, reason: 'ended' };
             for (const pid of new Set([...this._viewers, ...this._wanted])) this.room.send(pid, closed);
             this._viewers.clear();
@@ -921,6 +925,16 @@ export class CanvasSession {
         if (this.isOwner) this._ownerReceive(type, msg, from);
         else if (from === this.owner) this._viewerReceive(type, msg);
     }
+}
+
+const finalSaves = new Set();
+
+/**
+ * The saves closing owners' canvases started (the painting after a session or a recording alone ends), or
+ * null when none runs: until they settle, the painting only looks unsaved. They never reject.
+ */
+export function finalSaving() {
+    return finalSaves.size ? Promise.all(finalSaves).then(() => {}) : null;
 }
 
 /** The hash of the document on `device`: what the owner checks viewers against, and a replay's end. */
