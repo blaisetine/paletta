@@ -18,8 +18,10 @@
 //   [t, 'w', x, y, dx, dy, mode, mods]   a wheel turn
 //
 // The capture wraps a few methods of the app's own objects for its duration and puts them back at stop.
+// The events are kept in an EventLog: the pointer samples as columns of numbers, not an array each.
 
 import { rgba2bgra } from '../utils.js';
+import { EventLog } from './eventLog.js';
 
 const VIEW_EVERY_MS = 33;           // a view gesture is kept at about 30 per second, and its end
 const MERGE_MS = 33;                // a value dragged (a colour, a size) keeps its last value per interval
@@ -67,7 +69,7 @@ export class EventCapture {
     /** @param {any} app */
     constructor(app) {
         this.app = app;
-        this.events = [];
+        this.log = new EventLog();
         this._undo = [];            // fns putting back what start() changed, in reverse order
         this._view = null;          // a view not written yet: {t, tf}
         this._viewAt = -Infinity;
@@ -79,15 +81,18 @@ export class EventCapture {
 
     get running() { return this._undo.length > 0; }
 
+    /** The events as arrays [t, kind, …] (in arrival order while running, in time order after stop). */
+    get events() { return this.log.toArray(); }
+
     start() {
         if (this.running) return;
         const app = this.app, d = app.device, tb = app.toolbar, self = this;
-        this.events = [];
+        this.log = new EventLog();
         this.started = now();
         this.state = uiState(app);
         this.viewport = { w: window.innerWidth, h: window.innerHeight, dpr: window.devicePixelRatio || 1 };
         const v = viewEvent(d, this.started);
-        if (v) this.events.push(v);
+        if (v) this.log.push(v);
 
         this._wrap(d, 'updateTransform', (orig) => function (tf) {
             const r = orig.apply(this, arguments);
@@ -179,18 +184,21 @@ export class EventCapture {
      * the events' times become ms since it (earlier ones at 0). @returns the events, in time order
      */
     stop(t0 = this.started) {
-        if (!this.running) return this.events;
+        return this.stopLog(t0).toArray();
+    }
+
+    /** stop(), the events left in their EventLog (what a recording file encodes, without an array per sample). */
+    stopLog(t0 = this.started) {
+        if (!this.running) return this.log;
         this._flushView();
         while (this._undo.length) this._undo.pop()();
-        const events = this.events.map((e, i) => [e[0], i, e]);
-        events.sort((a, b) => a[0] - b[0] || a[1] - b[1]);      // input timestamps may come before the call that saw them
-        this.events = events.map(([t, , e]) => { e[0] = Math.max(0, Math.round((t - t0) * 10) / 10); return e; });
-        return this.events;
+        this.log.finish(t0);
+        return this.log;
     }
 
     /** A toolbar or brush event now. */
     ui(action, ...values) {
-        const t = now(), last = this.events[this.events.length - 1];
+        const t = now(), last = this.log.lastOther();
         if (MERGED.has(action) && last && last[1] === 'u' && last[2] === action && t - last[0] < MERGE_MS &&
                     (action === 'color' || action === 'blending' || action === 'scroll' || last[3] === values[0])) {
             last.length = 3;
@@ -203,7 +211,7 @@ export class EventCapture {
     // ── internals ────────────────────────────────────────────────────────────
 
     _push(e) {
-        this.events.push(e);
+        this.log.push(e);
     }
 
     _wrap(obj, name, make) {
@@ -246,8 +254,8 @@ export class EventCapture {
         const pt = POINTER_TYPES[e.pointerType] ?? 0;
         const samples = (type === 1 && e.getCoalescedEvents) ? e.getCoalescedEvents() : [];
         for (const s of samples.length ? samples : [e]) {
-            this._push([s.timeStamp || e.timeStamp || now(), 'p', type, e.pointerId, pt, s.clientX, s.clientY,
-                        s.pressure || 0, s.tiltX || 0, s.tiltY || 0, e.buttons]);
+            this.log.pointer(s.timeStamp || e.timeStamp || now(), type, e.pointerId, pt, s.clientX, s.clientY,
+                             s.pressure || 0, s.tiltX || 0, s.tiltY || 0, e.buttons);
         }
     }
 

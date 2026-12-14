@@ -73,7 +73,7 @@ test('recording alone with audio: the same dialog and bar as in a session, mute,
   await paint(page, [[0.2, 0.6], [0.8, 0.7]], 0x2040c0);
   await paint(page, [[0.6, 0.1], [0.7, 0.9]], 0x20a040);
   await page.evaluate(() => app.history.prev());                               // undo the green stroke
-  await expect.poll(() => page.evaluate(() => app.collabUI._rec.ops.some(e => e.op.kind === 'undo'))).toBe(true);
+  await expect.poll(() => page.evaluate(() => app.collabUI._rec.writer.opCount)).toBe(4);   // the mark, 2 strokes, the undo
 
   // mute: silence in the mix (the track is off), the bar says so; unmute
   await page.locator('#collab-bar-mic').click();
@@ -122,10 +122,19 @@ test('recording alone with audio: the same dialog and bar as in a session, mute,
   expect(saved.type).toMatch(/^audio\//);
   expect(saved.kinds).toEqual(['mark', 'stroke', 'stroke', 'undo']);
 
-  // Open (from the saved notice) plays it; at its end the painting is the one recorded
+  // Open (from the saved notice) plays it; its pre-roll takes a snapshot after each stroke and undo; at its end
+  // (from the last snapshot) the painting is the one recorded
+  await page.evaluate(() => { app.gallery.__player().snapshotOptions = { every: 0.1, msPerKB: 0 }; });
   await page.locator('.toast button', { hasText: 'Open' }).click();
   await expect.poll(() => page.evaluate(() => !!(app.gallery.player && app.gallery.player.isOpen)), { timeout: 15000 }).toBe(true);
+  await expect.poll(() => page.evaluate(() => app.gallery.player.preroll && app.gallery.player.preroll.done), { timeout: 15000 }).toBe(true);
+  expect(await page.evaluate(() => ({ error: app.gallery.player.preroll.error, at: app.gallery.player.engine.segments[0].snapshots.map(s => s.index) })))
+    .toEqual({ error: null, at: [2, 3, 4] });
   await page.evaluate(() => app.gallery.player.seek(app.gallery.player.duration));
+  await expect.poll(() => hash(page), { timeout: 10000 }).toBe(painted);
+  // back a little, past every operation still: from the last snapshot, the same painting
+  await page.evaluate(() => app.gallery.player.seek(app.gallery.player.duration - 1));
+  await expect.poll(() => page.evaluate(() => app.gallery.player.engine.base), { timeout: 10000 }).toBe(4);
   await expect.poll(() => hash(page), { timeout: 10000 }).toBe(painted);
   expect(errors).toEqual([]);
 });

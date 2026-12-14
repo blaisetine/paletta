@@ -3,8 +3,9 @@
 //   node scripts/sw-manifest.mjs          rewrite sw.js
 //   node scripts/sw-manifest.mjs --check  exit 1 when sw.js is out of date
 //
-// The app shell is index.html, everything it links (styles, scripts, manifest, icons), the static
-// import graph of its modules, every url() in its CSS, and the manifest's icons. Each entry carries
+// The app shell is index.html, everything it links (styles, scripts, manifest, icons), the import graph
+// of its modules (static imports, import() of a literal path, and workers' new URL(path, import.meta.url)),
+// every url() in its CSS, and the manifest's icons. Each entry carries
 // a sha256 the worker checks on install, so a half-deployed site can never be cached as one version.
 import fs from 'node:fs';
 import path from 'node:path';
@@ -49,6 +50,10 @@ export function computeManifest() {
             for (const m of text.matchAll(/^\s*(?:import|export)\b[^'"]*?from\s*['"]([^'"]+)['"]|^\s*import\s*['"]([^'"]+)['"]/gm)) {
                 const spec = m[1] || m[2];
                 if (spec.startsWith('.')) add(resolve(rel, spec));
+            }
+            const code = text.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');      // not JSDoc's import() types
+            for (const m of code.matchAll(/\bimport\(\s*['"](\.[^'"]+)['"]\s*\)|\bnew URL\(\s*['"](\.[^'"]+)['"]\s*,\s*import\.meta\.url\s*\)/g)) {
+                add(resolve(rel, m[1] || m[2]));
             }
         } else if (rel.endsWith('.css')) {
             for (const m of text.matchAll(/url\(\s*['"]?([^'")]+)['"]?\s*\)/g)) {

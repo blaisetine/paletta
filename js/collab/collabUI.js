@@ -1916,10 +1916,20 @@ export class CollabUI {
         const s = this.session, rec = this._rec;
         const mine = rec.solo ? rec.solo.cs : s.mine;
         rec.waiting = false;
-        rec.ops = [];
         rec.started = Date.now();
+        // encoded and compressed as it goes
+        const writer = rec.writer = new RecordingWriter({ name: rec.name, width: rec.size.w, height: rec.size.h, audio: !!rec.audio });
+        // called as each operation is numbered: painting goes on whatever happens here
+        const onOp = (op, t) => {
+            if (rec.failed) return;
+            try {
+                writer.addOp(op, t);
+            } catch (e) {
+                rec.failed = e;                 // told when it stops
+            }
+        };
         try {
-            rec.project = mine.startRecording((op, t) => rec.ops.push({ op, t }), { hash: !!rec.resume });
+            rec.project = mine.startRecording(onOp, { hash: !!rec.resume });
             rec.events = new EventCapture(app);
             rec.events.start();
         } catch (e) {
@@ -1970,15 +1980,15 @@ export class CollabUI {
         if (mine) {
             this._call(mine, 'stopRecording');
         }
-        const events = rec.events ? rec.events.stop(t0 === null ? undefined : t0) : [];
+        const events = rec.events ? rec.events.stopLog(t0 === null ? undefined : t0) : [];
         try {
             const captured = rec.capture ? await rec.capture.stop() : null;
             this._soloDone(rec);
             const audio = captured && captured.blob ? captured : null;
             const project = await rec.project;
-            const w = new RecordingWriter({ name: rec.name, width: rec.size.w, height: rec.size.h, audio: !!audio });
+            if (rec.failed) throw rec.failed;
+            const w = rec.writer;
             w.start(project);
-            for (const { op, t } of rec.ops) w.addOp(op, t);
             w.setEvents(events);
             if (rec.events) {
                 w.setMeta({ viewport: rec.events.viewport, start: rec.events.state, solo: !!rec.solo,

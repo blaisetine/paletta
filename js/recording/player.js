@@ -1,8 +1,9 @@
 // Playback of a recording (recordingFile.js).
 //
 // ReplayEngine (no DOM): loads the initial project, then applies the numbered operations in order with
-// the session's own code (SyncPeer and LayerActions, no local strokes). Seeking back reloads the
-// initial project and applies every operation up to the time; seeking forward applies the ones between.
+// the session's own code (SyncPeer and LayerActions, no local strokes). Seeking back starts again from the
+// last snapshot before the time (snapshots.js; the pre-roll takes them: preroll.js), or the initial project,
+// and applies every operation up to the time; seeking forward applies the ones between.
 //
 // RecordingPlayer: the painting screen in player mode (painting and the gallery off) with a bar: play/pause,
 // a time slider, elapsed / total, the painter's view or the whole canvas, Make a painting from here, Export
@@ -16,6 +17,7 @@ import { SyncPeer } from '../collab/sync.js';
 import { LayerActions } from '../collab/layerActions.js';
 import { unwire } from '../collab/canvas.js';
 import { readRecording } from './recordingFile.js';
+import { restoreSnapshots } from './snapshots.js';
 import * as utils from '../utils.js';
 import { toast, describeError } from '../ui/toast.js';
 
@@ -37,6 +39,7 @@ const BUTTON_NAMES = {
     toolPopover: 'Size and opacity',
 };
 
+const SNAPSHOT_SKIP = 32;           // a snapshot ahead is restored rather than replaying more operations than this
 const now = () => (globalThis.performance ? performance.now() : Date.now());
 
 export class ReplayEngine {
@@ -59,7 +62,12 @@ export class ReplayEngine {
         this.segments = list.map((r, k) => {
             const ops = r.ops.map(e => ({ t: e.t, op: unwire(e.op) }));
             const last = ops.length ? ops[ops.length - 1].t : 0;
-            const s = { project: r.project, ops, offset, duration: Math.max(r.header.duration || 0, last), continues: k > 0 && !!continues[k] };
+            // the operation each undo and redo reaches back to (Infinity: none, or one before the segment, which
+            // the undo log never holds)
+            const at = new Map(ops.map((e, i) => [e.op.id, i]));
+            const reach = ops.map(e => ((e.op.kind === 'undo' || e.op.kind === 'redo') && at.has(e.op.target)) ? at.get(e.op.target) : Infinity);
+            const s = { project: r.project, ops, offset, duration: Math.max(r.header.duration || 0, last), continues: k > 0 && !!continues[k],
+                        snapshots: /** @type {{index: number, t: number, blob: Blob}[]} */ ([]), reach };
             offset += s.duration;
             return s;
         });
@@ -70,8 +78,10 @@ export class ReplayEngine {
         this.seg = 0;               // the segment on the canvas
         this.index = 0;             // its operations applied
         this.time = 0;
+        this.base = 0;              // the operations applied when the undo log was empty (the start, or a snapshot's)
         this.loaded = false;
-        this.pending = false;       // the time reached the next segment: advanceTo() loads it
+        this.pending = false;       // advance() stopped: advanceTo() goes on
+        this.rewind = false;        // ... at an undo or redo reaching before `base` (else at the segment's end)
     }
 
     /** Where the segment on the canvas starts in the recording's time. */
@@ -87,6 +97,11 @@ export class ReplayEngine {
     /** The start of segment `k`: its project, an empty undo log, none of its operations applied. */
     async load(k = 0) {
         await this.device.loadStorageData(this.segments[k].project);
+        this._at(k, 0, this.segments[k].offset);
+    }
+
+    /** Segment `k` with `index` of its operations applied, at `time`, the undo log empty. */
+    _at(k, index, time) {
         if (this.sync) {
             this.sync.reset();
         } else {
@@ -96,40 +111,96 @@ export class ReplayEngine {
             }, PLAYER_AUTHOR);
         }
         this.seg = k;
-        this.index = 0;
-        this.time = this.segments[k].offset;
+        this.index = this.base = index;
+        this.time = time;
         this.loaded = true;
-        this.pending = false;
+        this.pending = this.rewind = false;
     }
 
     /**
-     * Applies the operations recorded at or before `t` not applied yet, in the segment on the canvas; past
-     * its end, `pending` says the next one must be loaded (advanceTo). @returns how many
+     * Segment `k`'s next snapshot (the pre-roll's, in order: each holds what changed since the one before).
+     * @param {number} k @param {{index: number, t: number, blob: Blob}} snapshot
+     */
+    addSnapshot(k, { index, t, blob }) {
+        const s = this.segments[k], list = s && s.snapshots;
+        if (!list || !(index > (list.length ? list[list.length - 1].index : 0)) || index > s.ops.length) return;
+        list.push({ index, t, blob });
+    }
+
+    /**
+     * The last snapshot of segment `k` a replay to `count` operations may start from: none of the undos and
+     * redos in between reaches back before it. @returns its position in the segment's snapshots, or -1
+     */
+    snapshotFor(k, count) {
+        const s = this.segments[k], kfs = s.snapshots;
+        let pos = kfs.length - 1, reach = Infinity;
+        for (let q = count; q > 0 && reach > 0; q--) {               // operations q .. count - 1 lie in between
+            while (pos >= 0 && kfs[pos].index > q) pos--;
+            if (pos < 0) break;
+            if (kfs[pos].index === q && reach >= q) return pos;
+            reach = Math.min(reach, s.reach[q - 1]);
+        }
+        return -1;
+    }
+
+    /** The picture at segment `k`'s snapshot `pos`. */
+    async restore(k, pos) {
+        const s = this.segments[k], kf = s.snapshots[pos];
+        await restoreSnapshots(this.device, s.project, s.snapshots.slice(0, pos + 1));
+        this._at(k, kf.index, s.offset + kf.t);
+    }
+
+    /**
+     * Applies the operations recorded at or before `t` not applied yet, in the segment on the canvas. It stops
+     * (`pending`) at the segment's end, the next one to be loaded, and at an undo or redo of an operation
+     * applied before the undo log's start (`rewind`): advanceTo goes on. @returns how many
      */
     advance(t) {
         const s = this.segments[this.seg], local = t - s.offset, start = this.index;
+        this.rewind = false;
         while (this.index < s.ops.length && s.ops[this.index].t <= local) {
+            if (s.reach[this.index] < this.base) {
+                this.rewind = true;
+                break;
+            }
             this.sync.applyNumbered(s.ops[this.index++].op);
         }
         const end = s.offset + s.duration;
-        this.pending = this.seg + 1 < this.segments.length && t >= end;
-        this.time = Math.max(this.time, Math.min(t, this.pending ? end : this.duration));
+        const at = this.rewind ? s.offset + s.ops[this.index].t : t;
+        this.pending = this.rewind || (this.seg + 1 < this.segments.length && t >= end);
+        this.time = Math.max(this.time, Math.min(at, this.pending ? end : this.duration));
         return this.index - start;
     }
 
-    /** advance(t), loading the segments on the way. */
+    /** advance(t), loading the segments on the way, and starting again earlier for an undo that needs it. */
     async advanceTo(t) {
         this.advance(t);
         while (this.pending) {
-            await this.load(this.seg + 1);
+            if (this.rewind) await this.startFor(this.seg, this.index + 1);
+            else await this.load(this.seg + 1);
             this.advance(t);
         }
     }
 
+    /** The last start in segment `k` a replay to `count` operations may begin at: a snapshot, or the segment's. */
+    async startFor(k, count) {
+        const pos = this.snapshotFor(k, count);
+        if (pos >= 0) await this.restore(k, pos);
+        else await this.load(k);
+    }
+
+    /**
+     * Moves to `t`: on from where it is when that is ahead in the same segment, else (or when a snapshot is
+     * well ahead) from the segment's last usable snapshot, or its start.
+     */
     async seek(t) {
         t = Math.max(0, Math.min(this.duration, Number(t) || 0));
-        const k = this.segmentAt(t);
-        if (!this.loaded || k !== this.seg || t < this.time) await this.load(k);
+        const k = this.segmentAt(t), s = this.segments[k], local = t - s.offset;
+        let count = 0, hi = s.ops.length;                              // the operations at or before t
+        while (count < hi) { const m = (count + hi) >> 1; if (s.ops[m].t <= local) count = m + 1; else hi = m; }
+        const pos = this.snapshotFor(k, count);       // (to know whether one is well ahead)
+        const forward = this.loaded && k === this.seg && t >= this.time && this.index <= count;
+        if (!forward || (pos >= 0 && s.snapshots[pos].index > this.index + SNAPSHOT_SKIP)) await this.startFor(k, count);
         await this.advanceTo(t);
         this.time = t;
         this.present();
@@ -298,6 +369,8 @@ export class RecordingPlayer {
         this._frame = 0;
         this._wallBase = 0;
         this._seeks = 0;            // seeks in flight
+        this.snapshotOptions = {};  // the pre-roll's snapshot spacing (SnapshotRecorder; the defaults)
+        this.preroll = null;        // {worker, snapshots, done, error}: the pre-roll of the open recording
         this._seekTarget = null;
         this._queue = Promise.resolve();
         this._export = null;        // {cancel}
@@ -339,7 +412,7 @@ export class RecordingPlayer {
         if (this.engine) this.close();
         const blobs = Array.isArray(source) ? source : [source];
         const segments = [];
-        for (const b of blobs) segments.push(await readRecording(b));
+        for (const b of blobs) segments.push(await readRecording(b, { input: false }));
         const first = segments[0].header;
         const recording = {
             header: { ...first, duration: 0, viewport: (segments.find(r => r.header.viewport) || segments[0]).header.viewport },
@@ -362,11 +435,49 @@ export class RecordingPlayer {
             throw e;
         }
         this.engine = engine;
+        this._startPreroll(blobs, continues);
         this._audios = segments.map(r => (r.audio && typeof Audio !== 'undefined') ? { blob: r.audio, url: '', el: null } : null);
         this._audioSeg = -1;
         this._syncAudio();
         this._buildBar();
         this._render();
+    }
+
+    /**
+     * The pre-roll (preroll.js) in a worker, while the recording is open: its snapshots reach the engine as they
+     * are taken. Without workers, seeks paint from the start of their segment.
+     * @param {Blob[]} blobs @param {boolean[]} continues
+     */
+    _startPreroll(blobs, continues) {
+        if (typeof Worker === 'undefined' || typeof CompressionStream === 'undefined') return;
+        let worker;
+        try {
+            worker = new Worker(new URL('./prerollWorker.js', import.meta.url), { type: 'module' });
+        } catch (e) {
+            console.warn('Pre-roll', e);
+            return;
+        }
+        const engine = this.engine, pre = this.preroll = { worker, snapshots: 0, done: false, error: null };
+        const end = (error) => {
+            pre.done = true;
+            pre.error = error;
+            if (error) console.warn('Pre-roll', error);
+            worker.terminate();
+        };
+        worker.onmessage = (e) => {
+            const m = e.data;
+            if (m.snapshot) {
+                engine.addSnapshot(m.snapshot.seg, m.snapshot);
+                pre.snapshots++;
+            } else {
+                end(m.error || null);
+            }
+        };
+        worker.onerror = (e) => {
+            e.preventDefault();
+            end(e.message || 'failed');
+        };
+        worker.postMessage({ blobs, continues, dpr: globalThis.devicePixelRatio || 1, options: this.snapshotOptions });
     }
 
     /** The audio element of segment `k` (made on first use), or null when it has no audio. */
@@ -792,6 +903,8 @@ export class RecordingPlayer {
         this._crossing = false;
         this.audio = null;
         this.audioURL = '';
+        if (this.preroll) this.preroll.worker.terminate();
+        this.preroll = null;
         this.engine.detach();
         this._leavePlayerMode();
         this.engine = null;

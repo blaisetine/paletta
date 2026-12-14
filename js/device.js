@@ -571,7 +571,12 @@ function normalizeQuarter(r) {
 // Decodes a project file (v1, or v0 from older versions) and makes it the open document.
 Device.prototype.loadStorageData = async function (data) {
     //--
-    var project = await decodeProject(data);
+    this.loadProjectData(await decodeProject(data));
+};
+
+// The document from a decoded project ({meta, layers}, projectFile.js decodeProject), its pixel buffers taken.
+Device.prototype.loadProjectData = function (project) {
+    //--
     var meta = project.meta;
     this.reset(meta.width, meta.height, meta.bgColor);
     this.projectCreated = meta.created;

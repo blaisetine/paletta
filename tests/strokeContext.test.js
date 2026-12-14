@@ -90,6 +90,26 @@ describe('stroke capture and replay', () => {
     }
   }
 
+  it('a stroke writes its per-stroke record (aaBuffer) only in the tiles it marks: clearing those clears it all', () => {
+    const a = makeDevice(2, W, H), b = makeDevice(1, W, H);
+    GROUND(a.layer.colorBuffer); GROUND(b.layer.colorBuffer);
+    const sink = captureSink();
+    a.device.strokeSink = sink;
+    const ctx = b.device.createStrokeContext(a.device.maxBrushSize);
+    let written = 0;
+    randomStrokes(4242, 150).forEach((s, k) => {
+      paint(a.device, s);
+      const got = sink.strokes.shift();
+      b.device.remoteBegin(ctx, got.state, b.layer);
+      b.device.remoteEvents(ctx, got.events);
+      if (got.cancelled) b.device.remoteCancel(ctx); else b.device.remoteEnd(ctx, got.endDab);
+      if (ctx.aaBuffer.some(v => v !== 0)) written++;
+      ctx.recorder.clearLast(ctx.aaBuffer);
+      expect(ctx.aaBuffer.findIndex(v => v !== 0), `stroke ${k}`).toBe(-1);
+    });
+    expect(written).toBeGreaterThan(100);
+  });
+
   it('emits a sample per pointer sample, cleaning and mid-stroke colour changes', () => {
     const a = makeDevice(1, W, H), sink = captureSink();
     a.device.strokeSink = sink;

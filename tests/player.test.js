@@ -12,6 +12,8 @@ import { wire } from '../js/collab/canvas.js';
 import { encodeProject } from '../js/projectFile.js';
 import { RecordingWriter, readRecording } from '../js/recording/recordingFile.js';
 import { ReplayEngine, RecordingPlayer, EventTrack } from '../js/recording/player.js';
+import { SnapshotRecorder, restoreSnapshots } from '../js/recording/snapshots.js';
+import { preroll } from '../js/recording/preroll.js';
 import { TouchEvent } from '../js/touch.js';
 
 const W = 96, H = 64;
@@ -177,6 +179,139 @@ describe('recording playback engine', () => {
     const e2 = new ReplayEngine(q.device, await readRecording(bad.blob));
     await e2.seek(bad.duration);
     expect(hashOf(q)).not.toBe(timeline[timeline.length - 1].hash);
+  });
+});
+
+describe('pre-roll snapshots', () => {
+  // The pre-roll's snapshots of a recording (on a device of its own), one after each stroke, undo and redo. With
+  // `skip`, none after an operation of those kinds (what was painted then goes into the next one).
+  async function snapshotsOf(rec, skip = []) {
+    const proto = SnapshotRecorder.prototype, due = Object.getOwnPropertyDescriptor(proto, 'due'), note = proto.note;
+    proto.note = function (op) { this.lastKind = op.kind; return note.call(this, op); };
+    Object.defineProperty(proto, 'due', { configurable: true, get() { return !skip.includes(this.lastKind) && due.get.call(this); } });
+    try {
+      const out = [];
+      await preroll(studio().device, rec, { options: { every: 0.1, msPerKB: 0 }, onSnapshot: (s) => out.push(s) });
+      return out;
+    } finally {
+      proto.note = note;
+      Object.defineProperty(proto, 'due', due);
+    }
+  }
+
+  const withSnapshots = (engine, snapshots) => {
+    for (const s of snapshots) engine.addSnapshot(s.seg, s);
+    return engine;
+  };
+
+  // A smudge over a stroke later undone, a merge, an undo from before the merge, a redo, a layer id deleted and
+  // added again. Returns the recording and the host's hash after every operation.
+  async function sessionWithMerge() {
+    const host = join(studio(), 'h');
+    const L0 = host.device.layers[0].ID, L1 = host.device.layers[1].ID, d = host.device;
+    const writer = new RecordingWriter({ name: 'Merge', width: W, height: H, audio: false });
+    const hashes = [];
+    let seq = 0;
+    const number = (op) => {
+      op.seq = ++seq;
+      host.sync.applyNumbered(op);
+      writer.addOp(wire(op), seq * 100);
+      hashes.push(hashOf(host));
+    };
+    const mark = { kind: 'mark', id: host.sync.nextId() };
+    number(mark);
+    writer.start(await encodeProject({ name: 'r', width: W, height: H, bgColor: d.bgColor,
+      layers: d.layers.map(l => ({ opacity: l.canonicalOpacity, blendMode: l.blendMode, visible: l.visible, locked: l.locked,
+                                   colorBuffer: l.colorBuffer.slice(), ID: l.ID })) }, null));
+    const a1 = paint(host, { color: 0xff0000, layerId: L0, pts: [[3, 3], [9, 6]], size: 8 });
+    number(a1);
+    number(paint(host, { color: 0x000000, layerId: L0, pts: [[5, 5], [90, 9]], size: 8, tool: PaintTool.KNIFE }));
+    number({ kind: 'undo', id: host.sync.nextId(), target: a1.id });
+    const s1 = paint(host, { color: 0x00a000, layerId: L1, pts: [[10, 40], [80, 50]], size: 12 });
+    number(s1);
+    number({ kind: 'layer', id: host.sync.nextId(), action: 'merge', layerId: L1 });
+    number(paint(host, { color: 0x0000ff, layerId: L0, pts: [[86, 56], [92, 60]], size: 4 }));
+    number({ kind: 'undo', id: host.sync.nextId(), target: s1.id });
+    number({ kind: 'redo', id: host.sync.nextId(), target: a1.id });
+    // a layer added, painted, deleted and added again with its id: empty again
+    number({ kind: 'layer', id: host.sync.nextId(), action: 'add', newId: 0x99 });
+    number(paint(host, { color: 0xc0c000, layerId: 0x99, pts: [[20, 20], [70, 30]], size: 10 }));
+    number({ kind: 'layer', id: host.sync.nextId(), action: 'delete', layerId: 0x99 });
+    number({ kind: 'layer', id: host.sync.nextId(), action: 'add', newId: 0x99 });
+    number(paint(host, { color: 0x00c0c0, layerId: 0x99, pts: [[80, 50], [90, 58]], size: 4 }));
+    return { blob: await writer.finish({ duration: (seq + 1) * 100 }), hashes };
+  }
+
+  it('a smudge, a merge, undos across them, a layer id back: each snapshot and each seek matches the host', async () => {
+    const { blob, hashes } = await sessionWithMerge();
+    const rec = await readRecording(blob);
+    const snaps = await snapshotsOf(rec);
+    expect(snaps.map(k => k.index)).toEqual([2, 3, 4, 5, 7, 8, 9, 11, 14]);
+    for (let j = 0; j < snaps.length; j++) {
+      const p = studio();
+      await restoreSnapshots(p.device, rec.project, snaps.slice(0, j + 1));
+      expect(hashOf(p), `snapshot ${j}`).toBe(hashes[snaps[j].index - 1]);
+    }
+    const p = studio();
+    const engine = withSnapshots(new ReplayEngine(p.device, rec), snaps);
+    for (let i = hashes.length; i >= 1; i--) {
+      await engine.seek(i * 100);
+      expect(hashOf(p), `seek ${i}`).toBe(hashes[i - 1]);
+    }
+  });
+
+  it('each snapshot restores the host\'s picture at its place (a new layer, an undo, a deleted layer)', async () => {
+    const { blob, timeline } = await recordSession();
+    const rec = await readRecording(blob);
+    const snaps = await snapshotsOf(rec);
+    const kinds = snaps.map(k => timeline[k.index - 1].kind);
+    expect(kinds).toContain('undo');
+    expect(kinds).toContain('redo');
+    expect(kinds.filter(k => k === 'stroke').length).toBe(6);
+    for (let j = 0; j < snaps.length; j++) {
+      const p = studio();
+      await restoreSnapshots(p.device, rec.project, snaps.slice(0, j + 1));
+      expect(hashOf(p), `snapshot ${j}`).toBe(timeline[snaps[j].index - 1].hash);
+    }
+  });
+
+  it('seeking from any time to any other matches the host, starting from snapshots', async () => {
+    const { blob, timeline, duration } = await recordSession();
+    const rec = await readRecording(blob);
+    // without snapshots at undos and redos, those reach back before the strokes' snapshots
+    const full = await snapshotsOf(rec), sparse = await snapshotsOf(rec, ['undo', 'redo']);
+    expect(sparse.length).toBeLessThan(full.length);
+    const undoA1 = timeline.findIndex(e => e.kind === 'undo') + 1;              // its op count
+    for (const snaps of [full, sparse]) {
+      const p = studio();
+      const engine = withSnapshots(new ReplayEngine(p.device, rec), snaps);
+      expect(engine.segments[0].snapshots.length).toBe(snaps.length);
+      if (snaps === sparse) {
+        expect(engine.snapshotFor(0, undoA1)).toBe(-1);                         // a1 is before every snapshot
+        expect(snaps[engine.snapshotFor(0, undoA1 - 1)].index).toBe(undoA1 - 1);
+      }
+      let restored = 0;
+      const restore = engine.restore.bind(engine);
+      engine.restore = (k, pos) => { restored++; return restore(k, pos); };
+      const times = [...timeline.map(e => e.t), duration];
+      for (const from of times) {
+        for (const to of times) {
+          await engine.seek(from);
+          await engine.seek(to);
+          expect(hashOf(p), `${from} → ${to}`).toBe(expectedAt(timeline, to));
+        }
+      }
+      expect(restored).toBeGreaterThan(times.length);
+      // playing on from a snapshot (as the player's clock does): past the undo of a stroke from before it
+      await engine.seek(duration);
+      await engine.seek(timeline[1].t);
+      expect(snaps.some(k => k.index === engine.base && k.index > 0)).toBe(true);
+      for (const e of timeline.slice(2)) {
+        engine.advance(e.t);
+        if (engine.pending) await engine.advanceTo(e.t);
+        expect(hashOf(p), `playing ${e.t}`).toBe(e.hash);
+      }
+    }
   });
 });
 

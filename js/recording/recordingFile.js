@@ -4,36 +4,51 @@
 // Little-endian:
 //   "PREC"  u16 version
 //   sections, in order: u32 length · payload[length] · u32 crc32(payload)
-//     1. header, UTF-8 JSON {name, width, height, duration, audioType, created, opCount}
-//        version 2 adds {ops: {encoding, length}, events: {count, encoding, length}, viewport?, start?, finalHash?,
-//        solo?}: finalHash is
-//        the picture's hash at the end (canvas.js pictureHash), what a replay of the input must paint
-//     2. the initial project (a .paletta project file)
-//     3. the operations, UTF-8 JSON [{t, op}, …]: op in wire form (canvas.js), t in ms since the start;
-//        (version 2) deflate-raw compressed when header.ops.encoding says so (length: the JSON's byte length)
-//     4. the audio (MediaRecorder output, type header.audioType), empty when there is none
-//     5. (version 2) the events: UTF-8 JSON [[t, kind, …], …], deflate-raw compressed when
-//        header.events.encoding says so (length: the JSON's byte length). What the painter did, beside
-//        what it made: the view, the toolbar and the raw input (eventCapture.js has the kinds).
-// Version 1 files (four sections, no events) are still read.
 //
-// Version 3 is a bundle of recordings, one file to share or keep:
+// Version 3 (written now), 12 sections:
+//    1. header, UTF-8 JSON {name, width, height, duration, audioType, created, opCount, viewport?, start?,
+//       finalHash?, solo?, encoding, streams, events: {count, pointers}}: finalHash is the picture's
+//       hash at the end (canvas.js pictureHash), what a replay of the input must paint; encoding ('deflate-raw'
+//       or 'none') is how sections 4–12 are stored, streams their 9 byte lengths before it
+//    2. the initial project (a .paletta project file)
+//    3. the audio (MediaRecorder output, type header.audioType), empty when there is none
+//    4. the operations, UTF-8 JSON [{t, op}, …]: op in wire form (canvas.js), t in ms since the start; a
+//       stroke marked "@e" has its events in section 5 instead
+//    5. those strokes' events, in order (codec.js writeStrokeEvents)
+//    6. the events that are not pointer samples, UTF-8 JSON [[n, t, kind, …], …]: n pointer samples come
+//       before each (eventCapture.js has the kinds)
+//    7. the pointer samples: per sample, varints: t − the last t, type, id − the last id, pointerType, buttons
+//    8–12. their x, y, pressure, tiltX and tiltY (codec.js encodeFloats: as float32 where that is exact)
+//   Event times are whole ms and never go back.
+//
+// Version 2 (5 sections: header, project, operations JSON with every stroke's events, audio, events JSON
+// [[t, kind, …], …], the JSON ones deflate-raw compressed when header.ops / header.events say so) and
+// version 1 (the first four, uncompressed) are still read.
+//
+// Version 4 is a bundle of recordings, one file to share or keep:
 //   1. header, UTF-8 JSON {name, width, height, created, duration, segments: [{duration, continues}], painting}
-//   2. one section per segment: a whole version 1 or 2 file. A painting recorded in several sittings has a
+//   2. one section per segment: a whole version 1–3 file. A painting recorded in several sittings has a
 //      segment per sitting; `continues` says it starts on the picture the one before ended on (else the
 //      painting changed in between, unrecorded: the player shows a cut)
 //   3. when header.painting, the painting as it is now (a .paletta project file)
 
 import { crc32 } from '../projectFile.js';
+import { ByteWriter, ByteReader, CodecError, strokeEventsEncodable, writeStrokeEvents, readStrokeEvents,
+         encodeFloats, decodeFloats, isSmallInt } from './codec.js';
+import { EventLog } from './eventLog.js';
 
 const MAGIC = 'PREC';
-const VERSION = 2;
-const BUNDLE = 3;
-const SECTIONS = { 1: 4, 2: 5 };
+const VERSION = 3;
+const BUNDLE = 4;
+const SECTIONS = { 1: 4, 2: 5, 3: 12 };
+const STREAMS = 9;                      // version 3: sections 4–12
+const FLOATS = ['x', 'y', 'pressure', 'tiltX', 'tiltY'];
+const FLUSH = 1 << 18;                  // a stream is handed to its compressor in pieces of about this size
 const MAX_SEGMENTS = 1 << 16;
 const MAX_HEADER = 1 << 20;
-const MAX_SECTION_BYTES = 1 << 30;      // a compressed section's JSON
+const MAX_SECTION_BYTES = 1 << 30;      // a compressed section's content
 const MAX_SIDE = 1 << 14;
+const MAX_COUNT = Number.MAX_SAFE_INTEGER;
 
 class RecordingFileError extends Error {
     /** @param {string} message */
@@ -74,6 +89,57 @@ function hasCompression() {
 async function deflate(bytes) {
     const stream = new Blob([bytes]).stream().pipeThrough(new CompressionStream('deflate-raw'));
     return new Uint8Array(await new Response(stream).arrayBuffer());
+}
+
+/**
+ * A stream compressed as it is written, in pieces (or kept as it is without compression): what a recording
+ * holds while it runs is its compressed size.
+ */
+class Deflater {
+    /** @param {boolean} compress */
+    constructor(compress) {
+        this.length = 0;            // the bytes written, before compression
+        /** @type {Bytes[]} */
+        this.chunks = [];
+        /** @type {WritableStreamDefaultWriter<Bytes> | null} */
+        this.writer = null;
+        /** @type {Promise<ArrayBuffer> | null} */
+        this.out = null;
+        if (compress) {
+            const cs = new CompressionStream('deflate-raw');
+            this.writer = cs.writable.getWriter();
+            this.out = new Response(cs.readable).arrayBuffer();
+            this.out.catch(() => {});
+        }
+    }
+
+    /** @param {Bytes} bytes  not changed afterwards */
+    write(bytes) {
+        if (!bytes.length) return;
+        this.length += bytes.length;
+        if (this.writer) this.writer.write(bytes).catch(() => {});     // a failure shows at finish()
+        else this.chunks.push(bytes);
+    }
+
+    /** @returns {Promise<Bytes>} */
+    async finish() {
+        if (this.writer && this.out) {
+            await this.writer.close();
+            return new Uint8Array(await this.out);
+        }
+        return concat(this.chunks);
+    }
+}
+
+/** @param {Uint8Array[]} parts @returns {Bytes} */
+function concat(parts) {
+    const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
+    let at = 0;
+    for (const p of parts) {
+        out.set(p, at);
+        at += p.length;
+    }
+    return out;
 }
 
 /**
@@ -126,6 +192,62 @@ async function bytesOf(blob) {
     return new Uint8Array(await blob.arrayBuffer());
 }
 
+const utf8 = (/** @type {string} */ s) => new TextEncoder().encode(s);
+
+/**
+ * The events, encoded (sections 6–12): the pointer samples into columns, the rest (and a sample with a value
+ * that does not fit them) as JSON with their place. Times become whole ms that never go back.
+ * @param {RecordedEvent[] | EventLog} events
+ */
+function encodeEvents(events) {
+    const log = events instanceof EventLog ? events : null;
+    const list = /** @type {RecordedEvent[]} */ (log ? [] : events);
+    const max = log ? log.pointers : list.length;
+    const head = new ByteWriter(1 << 12);
+    /** @type {Record<string, Float64Array>} */
+    const cols = {};
+    for (const c of FLOATS) cols[c] = new Float64Array(max);
+    /** @type {any[][]} */
+    const other = [];
+    let last = 0, lastT = 0, lastId = 0, n = 0;
+    const time = (/** @type {any} */ t) => (last = Math.max(last, Math.round(Number(t)) || 0));
+    const sample = (t, type, id, ptype, x, y, pressure, tiltX, tiltY, buttons) => {
+        t = time(t);
+        head.svar(t - lastT);
+        head.uvar(type);
+        head.svar(id - lastId);
+        head.uvar(ptype);
+        head.svar(buttons);
+        lastT = t;
+        lastId = id;
+        cols.x[n] = x; cols.y[n] = y; cols.pressure[n] = pressure; cols.tiltX[n] = tiltX; cols.tiltY[n] = tiltY;
+        n++;
+    };
+    const fits = (/** @type {any[]} */ e) => e.length === 11 && isSmallInt(e[2]) && e[2] >= 0 && isSmallInt(e[3]) &&
+        isSmallInt(e[4]) && e[4] >= 0 && isSmallInt(e[10]) && e.slice(5, 10).every((v) => typeof v === 'number');
+    const rest = (/** @type {any[]} */ e) => { other.push([n, time(e[0]), ...e.slice(1)]); };
+    if (log) {
+        const p = log.p, at = log.otherAt;
+        let k = 0;
+        for (let i = 0; i <= log.pointers; i++) {
+            while (k < log.other.length && at[k] <= i) rest(log.other[k++]);
+            if (i < log.pointers) {
+                sample(p.t.get(i), p.type.get(i), p.id.get(i), p.ptype.get(i), p.x.get(i), p.y.get(i),
+                       p.pressure.get(i), p.tiltX.get(i), p.tiltY.get(i), p.buttons.get(i));
+            }
+        }
+    } else {
+        for (const e of list) {
+            if (e[1] === 'p' && fits(e)) sample(e[0], e[2], e[3], e[4], e[5], e[6], e[7], e[8], e[9], e[10]);
+            else rest(e);
+        }
+    }
+    return {
+        streams: [utf8(JSON.stringify(other)), head.view().slice(), ...FLOATS.map((c) => encodeFloats(cols[c], n))],
+        others: other.length, pointers: n, last,
+    };
+}
+
 class RecordingWriter {
     /** @param {{name: string, width: number, height: number, audio?: boolean}} options */
     constructor({ name, width, height, audio = false }) {
@@ -136,24 +258,24 @@ class RecordingWriter {
         /** @type {Blob | null} */
         this.project = null;
         this.created = Date.now();
-        /** @type {string[]} */
-        this._ops = [];
+        this._compress = hasCompression();
+        this._opsOut = new Deflater(this._compress);
+        this._opsText = '[';
+        this._opCount = 0;
         this._lastT = 0;
-        /** @type {RecordedEvent[]} */
+        this._samples = new ByteWriter(1 << 16);
+        this._samplesOut = new Deflater(this._compress);
+        /** @type {RecordedEvent[] | EventLog} */
         this._events = [];
         this._meta = {};
     }
 
     /**
-     * What the painter did, beside the operations: [t, kind, …] in time order (a time never goes back).
-     * @param {RecordedEvent[]} events
+     * What the painter did, beside the operations: [t, kind, …] in time order, or the EventLog they are in.
+     * @param {RecordedEvent[] | EventLog} events
      */
     setEvents(events) {
-        let last = 0;
-        this._events = events.map((e) => {
-            last = Math.max(last, Math.round(Number(e[0])) || 0);
-            return [last, ...e.slice(1)];
-        });
+        this._events = events;
     }
 
     /** @param {{viewport?: {w: number, h: number, dpr: number}, start?: any, finalHash?: number, solo?: boolean}} meta */
@@ -162,7 +284,7 @@ class RecordingWriter {
     }
 
     get opCount() {
-        return this._ops.length;
+        return this._opCount;
     }
 
     /**
@@ -175,13 +297,32 @@ class RecordingWriter {
     }
 
     /**
-     * Serialized at once: later changes to the op object do not reach the recording.
-     * @param {any} wireOp a numbered operation in wire form @param {number} t ms since the start
+     * Encoded at once (later changes to the op object do not reach the recording) and compressed as the
+     * recording goes. @param {any} wireOp a numbered operation in wire form @param {number} t ms since the start
      */
     addOp(wireOp, t) {
         const at = Math.max(this._lastT, Math.round(Number(t)) || 0);    // times never go back
         this._lastT = at;
-        this._ops.push(JSON.stringify({ t: at, op: wireOp }));
+        let op = wireOp;
+        if (op && op.kind === 'stroke' && strokeEventsEncodable(op.events)) {
+            writeStrokeEvents(this._samples, op.events);
+            op = { ...op, '@e': 1 };
+            delete op.events;
+        }
+        this._opsText += (this._opCount ? ',' : '') + JSON.stringify({ t: at, op });
+        this._opCount++;
+        if (this._opsText.length >= FLUSH) this._flushOps();
+        if (this._samples.length >= FLUSH) this._flushSamples();
+    }
+
+    _flushOps() {
+        this._opsOut.write(utf8(this._opsText));
+        this._opsText = '';
+    }
+
+    _flushSamples() {
+        this._samplesOut.write(this._samples.view().slice());
+        this._samples.clear();
     }
 
     /**
@@ -191,31 +332,31 @@ class RecordingWriter {
     async finish({ audioBlob = null, audioType = '', duration = 0 } = {}) {
         if (!this.project) throw new Error('RecordingWriter: start() first');
         const audio = (this.audio && audioBlob && audioBlob.size) ? audioBlob : null;
-        const enc = new TextEncoder();
-        const eventsJSON = enc.encode(JSON.stringify(this._events));
-        const opsJSON = enc.encode('[' + this._ops.join(',') + ']');
-        const compress = hasCompression();
-        const events = compress ? await deflate(eventsJSON) : eventsJSON;
-        const ops = compress ? await deflate(opsJSON) : opsJSON;
-        const encoding = compress ? 'deflate-raw' : 'json';
-        const lastEvent = this._events.length ? this._events[this._events.length - 1][0] : 0;
+        this._opsText += ']';
+        this._flushOps();
+        this._flushSamples();
+        const ev = encodeEvents(this._events);
+        const lengths = [this._opsOut.length, this._samplesOut.length, ...ev.streams.map((s) => s.length)];
+        const compress = this._compress;
+        const streams = [await this._opsOut.finish(), await this._samplesOut.finish(),
+                         ...(await Promise.all(ev.streams.map((s) => (compress ? deflate(s) : s))))];
         const header = {
             name: this.name, width: this.width, height: this.height,
-            duration: Math.max(Math.round(Number(duration)) || 0, this._lastT, lastEvent),
+            duration: Math.max(Math.round(Number(duration)) || 0, this._lastT, ev.last),
             audioType: audio ? (audioType || audio.type || '') : '',
-            created: this.created, opCount: this._ops.length,
-            ops: { encoding, length: opsJSON.length },
-            events: { count: this._events.length, encoding, length: eventsJSON.length },
+            created: this.created, opCount: this._opCount,
+            encoding: compress ? 'deflate-raw' : 'none', streams: lengths,
+            events: { count: ev.others, pointers: ev.pointers },
             ...this._meta,
         };
+        /** @type {BlobPart[]} */
         const parts = [
             fileStart(VERSION),
-            ...section(enc.encode(JSON.stringify(header))),
-            ...section(new Uint8Array(await this.project.arrayBuffer())),
-            ...section(ops),
-            ...section(audio ? new Uint8Array(await audio.arrayBuffer()) : new Uint8Array(0)),
-            ...section(events),
+            ...section(utf8(JSON.stringify(header))),
+            ...section(await bytesOf(this.project)),
+            ...section(audio ? await bytesOf(audio) : new Uint8Array(0)),
         ];
+        for (const s of streams) parts.push(...section(s));
         return new Blob(parts, { type: 'application/x-paletta-recording' });
     }
 }
@@ -249,7 +390,7 @@ function readSection(bytes, at, max) {
     return { start, end };
 }
 
-/** @param {Bytes} bytes @param {string} what */
+/** @param {Uint8Array} bytes @param {string} what */
 function parseJSON(bytes, what) {
     try {
         return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
@@ -266,21 +407,29 @@ function checkHeader(h, version) {
                isInt(h.width, 1, MAX_SIDE) && isInt(h.height, 1, MAX_SIDE) &&
                typeof h.duration === 'number' && h.duration >= 0 && Number.isFinite(h.duration) &&
                typeof h.audioType === 'string' && typeof h.created === 'number' &&
-               isInt(h.opCount, 0, Number.MAX_SAFE_INTEGER);
+               isInt(h.opCount, 0, MAX_COUNT);
     const coded = (/** @type {any} */ c) => c && typeof c === 'object' && (c.encoding === 'json' || c.encoding === 'deflate-raw') &&
                                             isInt(c.length, 0, MAX_SECTION_BYTES);
     const ev = h && h.events, op = h && h.ops;
-    const evOk = version < 2 || (coded(ev) && isInt(ev.count, 0, Number.MAX_SAFE_INTEGER) && coded(op));
-    if (!ok || !evOk) throw new RecordingFileError('The recording is damaged: its header is invalid.');
+    const v2ok = version !== 2 || (coded(ev) && isInt(ev.count, 0, MAX_COUNT) && coded(op));
+    const v3ok = version !== 3 || ((h.encoding === 'none' || h.encoding === 'deflate-raw') &&
+        Array.isArray(h.streams) && h.streams.length === STREAMS && h.streams.every((/** @type {any} */ n) => isInt(n, 0, MAX_SECTION_BYTES)) &&
+        ev && isInt(ev.count, 0, MAX_COUNT) && isInt(ev.pointers, 0, MAX_COUNT));
+    if (!ok || !v2ok || !v3ok) throw new RecordingFileError('The recording is damaged: its header is invalid.');
     const vp = h.viewport;
     const viewport = vp && isInt(vp.w, 1, MAX_SIDE) && isInt(vp.h, 1, MAX_SIDE) && typeof vp.dpr === 'number' && vp.dpr > 0
         ? { w: vp.w, h: vp.h, dpr: vp.dpr } : null;
-    return { name: h.name, width: h.width, height: h.height, duration: h.duration, audioType: h.audioType,
-             created: h.created, opCount: h.opCount, version, eventCount: version < 2 ? 0 : ev.count, viewport,
-             start: (h.start && typeof h.start === 'object') ? h.start : null,
-             finalHash: Number.isSafeInteger(h.finalHash) ? h.finalHash : null, solo: h.solo === true,
-             ...(version < 2 ? {} : { _events: { encoding: ev.encoding, length: ev.length },
-                                      _ops: { encoding: op.encoding, length: op.length } }) };
+    const header = { name: h.name, width: h.width, height: h.height, duration: h.duration, audioType: h.audioType,
+                     created: h.created, opCount: h.opCount, version,
+                     eventCount: version < 2 ? 0 : version === 2 ? ev.count : ev.count + ev.pointers, viewport,
+                     start: (h.start && typeof h.start === 'object') ? h.start : null,
+                     finalHash: Number.isSafeInteger(h.finalHash) ? h.finalHash : null, solo: h.solo === true };
+    // how the sections are coded: for the reader, not part of the header it returns
+    Object.defineProperty(header, 'coding', { enumerable: false, value: version === 2
+        ? { events: { encoding: ev.encoding, length: ev.length }, ops: { encoding: op.encoding, length: op.length } }
+        : version === 3 ? { encoding: h.encoding, streams: h.streams, others: ev.count, pointers: ev.pointers }
+        : null });
+    return header;
 }
 
 /** @param {any} h @returns {BundleHeader} */
@@ -299,7 +448,7 @@ function checkBundleHeader(h) {
 }
 
 /**
- * The header only: reads the first bytes of the file, not the whole of it. A bundle (version 3) has its
+ * The header only: reads the first bytes of the file, not the whole of it. A bundle (version 4) has its
  * own header (BundleHeader).
  * @param {Blob} blob @returns {Promise<any>} RecordingHeader, or BundleHeader
  */
@@ -315,17 +464,13 @@ async function readRecordingInfo(blob) {
     const bytes = new Uint8Array(await blob.slice(0, 10 + length + 4).arrayBuffer());
     const s = readSection(bytes, 6, MAX_HEADER);
     const json = parseJSON(bytes.subarray(s.start, s.end), 'header');
-    if (version === BUNDLE) return checkBundleHeader(json);
-    const header = /** @type {any} */ (checkHeader(json, version));
-    delete header._events;
-    delete header._ops;
-    return header;
+    return version === BUNDLE ? checkBundleHeader(json) : checkHeader(json, version);
 }
 
 /**
  * One file for a painting's recordings (its sittings, in order), and the painting with them when given.
  * @param {{name?: string, width?: number, height?: number, created?: number}} meta  the first segment's by default
- * @param {{blob: Blob, continues?: boolean}[]} segments  version 1 or 2 files
+ * @param {{blob: Blob, continues?: boolean}[]} segments  version 1–3 files
  * @param {Blob | null} [painting]  a .paletta project file
  * @returns {Promise<Blob>}
  */
@@ -341,15 +486,15 @@ async function writeRecordingBundle(meta, segments, painting = null) {
         segments: infos.map((i, k) => ({ duration: i.duration, continues: k > 0 && !!segments[k].continues })),
         painting: !!painting,
     };
-    const parts = [fileStart(BUNDLE), ...section(new TextEncoder().encode(JSON.stringify(header)))];
+    const parts = [fileStart(BUNDLE), ...section(utf8(JSON.stringify(header)))];
     for (const s of segments) parts.push(...section(await bytesOf(s.blob)));
     if (painting) parts.push(...section(await bytesOf(painting)));
     return new Blob(parts, { type: 'application/x-paletta-recording' });
 }
 
 /**
- * Any recording file, split: its segments (one for a version 1 or 2 file, the file itself) and the
- * painting a bundle carries. Checks the bundle's checksums; a segment is read (and checked) by readRecording.
+ * Any recording file, split: its segments (one for a version 1–3 file, the file itself) and the painting
+ * a bundle carries. Checks the bundle's checksums; a segment is read (and checked) by readRecording.
  * @param {Blob} blob
  * @returns {Promise<{info: any, segments: {blob: Blob, duration: number, continues: boolean}[], painting: Blob | null}>}
  */
@@ -376,12 +521,15 @@ async function readRecordingFile(blob) {
 }
 
 /**
- * Reads and checks the whole file (one recording: version 1 or 2; readRecordingFile splits a bundle).
+ * Reads and checks the whole file (one recording: version 1–3; readRecordingFile splits a bundle).
  * Rejects with a RecordingFileError whose message can be shown.
- * @param {Blob} blob @returns {Promise<Recording>}
+ * @param {Blob} blob
+ * @param {{input?: boolean}} [options]  input: false leaves the pointer samples out of the events (a player
+ *        needs the view and the toolbar, not the raw input)
+ * @returns {Promise<Recording>}
  */
-async function readRecording(blob) {
-    const bytes = new Uint8Array(await blob.arrayBuffer());
+async function readRecording(blob, { input = true } = {}) {
+    const bytes = await bytesOf(blob);
     const version = checkStart(bytes);
     if (version === BUNDLE) throw new RecordingFileError('This file holds several recordings: import it in the gallery.');
     const ranges = [];
@@ -393,8 +541,24 @@ async function readRecording(blob) {
     }
     if (at !== bytes.length) throw new RecordingFileError('The recording is damaged: it has extra data at the end.');
     const header = checkHeader(parseJSON(bytes.subarray(ranges[0].start, ranges[0].end), 'header'), version);
-    const opsBytes = bytes.subarray(ranges[2].start, ranges[2].end);
-    const ops = parseJSON(version < 2 ? opsBytes : await decode(opsBytes, /** @type {any} */ (header)._ops, 'operations'), 'operations');
+    const coding = /** @type {any} */ (header).coding;
+    const sub = (/** @type {number} */ i) => bytes.subarray(ranges[i].start, ranges[i].end);
+    const project = blob.slice(ranges[1].start, ranges[1].end, 'application/octet-stream');
+    const audioAt = version < 3 ? 3 : 2;
+    const audio = (ranges[audioAt].end > ranges[audioAt].start) ? blob.slice(ranges[audioAt].start, ranges[audioAt].end, header.audioType) : null;
+    let ops, events;
+    if (version < 3) {
+        ops = parseJSON(version < 2 ? sub(2) : await decode(sub(2), coding.ops, 'operations'), 'operations');
+        events = version < 2 ? [] : await readEventsJSON(sub(4), header, coding, input);
+    } else {
+        const streams = [];
+        for (let i = 0; i < STREAMS; i++) {
+            streams.push(await decode(sub(3 + i), { encoding: coding.encoding === 'none' ? 'json' : coding.encoding, length: coding.streams[i] },
+                                      i < 2 ? 'operations' : 'events'));
+        }
+        ops = readOps(streams[0], streams[1]);
+        events = readEvents(streams.slice(2), coding, input);
+    }
     if (!Array.isArray(ops) || ops.length !== header.opCount) {
         throw new RecordingFileError('The recording is damaged: its operations do not match its header.');
     }
@@ -405,16 +569,10 @@ async function readRecording(blob) {
         }
         last = e.t;
     }
-    const project = blob.slice(ranges[1].start, ranges[1].end, 'application/octet-stream');
-    const audio = (ranges[3].end > ranges[3].start) ? blob.slice(ranges[3].start, ranges[3].end, header.audioType) : null;
-    const events = version < 2 ? [] : await readEvents(bytes.subarray(ranges[4].start, ranges[4].end), header);
-    const clean = /** @type {any} */ ({ ...header });
-    delete clean._events;
-    delete clean._ops;
-    return { header: clean, project, ops: ops.map((e) => ({ t: e.t, op: e.op })), audio, events };
+    return { header, project, ops: ops.map((e) => ({ t: e.t, op: e.op })), audio, events };
 }
 
-/** A section's JSON bytes, inflated when it was compressed. @param {Bytes} payload @param {{encoding: string, length: number}} coding @param {string} what */
+/** A section's bytes, inflated when it was compressed. @param {Bytes} payload @param {{encoding: string, length: number}} coding @param {string} what */
 async function decode(payload, { encoding, length }, what) {
     if (encoding === 'deflate-raw') {
         if (!hasCompression()) throw new RecordingFileError('This browser cannot read this recording\'s ' + what + '.');
@@ -424,12 +582,34 @@ async function decode(payload, { encoding, length }, what) {
     return payload;
 }
 
-/** @param {Bytes} payload @param {any} header @returns {Promise<RecordedEvent[]>} */
-async function readEvents(payload, header) {
-    const events = parseJSON(await decode(payload, header._events, 'events'), 'events');
-    if (!Array.isArray(events) || events.length !== header.eventCount) {
-        throw new RecordingFileError('The recording is damaged: its events do not match its header.');
+/** The operations (version 3): the JSON, each marked stroke given its events back. @param {Bytes} json @param {Bytes} samples */
+function readOps(json, samples) {
+    const ops = parseJSON(json, 'operations');
+    if (!Array.isArray(ops)) throw new RecordingFileError('The recording is damaged: its operations cannot be read.');
+    const r = new ByteReader(samples);
+    try {
+        for (const e of ops) {
+            const op = e && e.op;
+            if (op && op['@e'] === 1) {
+                delete op['@e'];
+                op.events = readStrokeEvents(r);
+            }
+        }
+    } catch (e) {
+        if (!(e instanceof CodecError)) throw e;
+        throw new RecordingFileError('The recording is damaged: its operations cannot be read.');
     }
+    if (!r.done) throw new RecordingFileError('The recording is damaged: its operations cannot be read.');
+    return ops;
+}
+
+/** @param {any[]} events @param {RecordingHeader} header */
+function checkEvents(events, header) {
+    if (events.length !== header.eventCount) throw new RecordingFileError('The recording is damaged: its events do not match its header.');
+}
+
+/** @param {any[]} events */
+function checkOrder(events) {
     let last = 0;
     for (const e of events) {
         if (!Array.isArray(e) || typeof e[0] !== 'number' || !(e[0] >= last) || typeof e[1] !== 'string') {
@@ -437,7 +617,59 @@ async function readEvents(payload, header) {
         }
         last = e[0];
     }
-    return events;
+}
+
+/** Version 2: the events' JSON. @param {Bytes} payload @param {RecordingHeader} header @param {any} coding @param {boolean} input */
+async function readEventsJSON(payload, header, coding, input) {
+    const events = parseJSON(await decode(payload, coding.events, 'events'), 'events');
+    if (!Array.isArray(events)) throw new RecordingFileError('The recording is damaged: its events cannot be read.');
+    checkEvents(events, header);
+    checkOrder(events);
+    return input ? events : events.filter((e) => e[1] !== 'p');
+}
+
+/**
+ * Version 3: the events from their streams (sections 6–12), in order.
+ * @param {Bytes[]} streams @param {any} coding @param {boolean} input
+ */
+function readEvents(streams, coding, input) {
+    const other = parseJSON(streams[0], 'events');
+    const n = coding.pointers;
+    if (!Array.isArray(other) || other.length !== coding.others) throw new RecordingFileError('The recording is damaged: its events do not match its header.');
+    const bad = () => new RecordingFileError('The recording is damaged: an event is invalid.');
+    let lastAt = 0;
+    for (const e of other) {
+        if (!Array.isArray(e) || !isInt(e[0], lastAt, n) || typeof e[1] !== 'number' || typeof e[2] !== 'string') throw bad();
+        lastAt = e[0];
+    }
+    /** @type {any[][]} */
+    const out = [];
+    let k = 0;
+    const flush = (/** @type {number} */ i) => { while (k < other.length && other[k][0] <= i) out.push(other[k++].slice(1)); };
+    if (!input) {
+        flush(n);
+    } else {
+        const r = new ByteReader(streams[1]);
+        let t = 0, id = 0;
+        try {
+            const cols = streams.slice(2).map((s) => decodeFloats(s, n));
+            for (let i = 0; i < n; i++) {
+                flush(i);
+                t += r.svar();
+                const type = r.uvar();
+                id += r.svar();
+                const ptype = r.uvar(), buttons = r.svar();
+                out.push([t, 'p', type, id, ptype, cols[0][i], cols[1][i], cols[2][i], cols[3][i], cols[4][i], buttons]);
+            }
+        } catch (e) {
+            if (!(e instanceof CodecError)) throw e;
+            throw new RecordingFileError('The recording is damaged: its events cannot be read.');
+        }
+        if (!r.done) throw new RecordingFileError('The recording is damaged: its events cannot be read.');
+        flush(n);
+    }
+    checkOrder(out);
+    return out;
 }
 
 /** Whether a file starts like a recording (an import tells recordings from projects with it). @param {Blob} blob */

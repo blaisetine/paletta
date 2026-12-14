@@ -298,7 +298,7 @@ export class SyncPeer {
 
     _paint(op, layer) {
         const ctx = this._ctx;
-        ctx.aaBuffer.fill(0);       // per-stroke max-opacity record; recorder.end() leaves it set
+        ctx.recorder.clearLast(ctx.aaBuffer);   // the per-stroke max-opacity record, left set by the last stroke
         this.device.remoteBegin(ctx, op.state, layer);
         this.device.remoteEvents(ctx, op.events);
         if (op.cancelled) this.device.remoteCancel(ctx);
