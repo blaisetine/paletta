@@ -97,6 +97,7 @@ test('two guests follow one link, are let in one at a time, see the host\'s canv
   await host.locator('#collab-allow-btn').click();
 
   await converged('h', host, G1.page, G2.page);
+  await expect(host.locator('#collab')).toBeHidden();                         // nobody else waiting: the panel closes
   expect(await ev(G1.page, () => app.collabUI.session.room.pid)).toBe('g1');
   expect(await ev(G2.page, () => app.collabUI.session.room.pid)).toBe('g2');
   const links = (page) => page.evaluate(() => [...app.collabUI.session.room.links.keys()].sort());
