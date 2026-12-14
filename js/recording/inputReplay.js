@@ -27,8 +27,12 @@ export function applyStartState(app, start) {
     if (!start) return;
     const d = app.device, tb = app.toolbar;
     if (Array.isArray(start.order) && tb.restoreOrder) tb.restoreOrder(start.order);
+    // the scroll while the toolbar shows (its viewport measured as when it was recorded), then its visibility
+    if (tb.pageSlider && typeof start.scroll === 'number') {
+        if (!tb.__visible) tb.toggle();
+        tb.pageSlider.scrollTo(start.scroll);
+    }
     if (typeof start.toolbar === 'boolean' && !!tb.__visible !== start.toolbar) tb.toggle();
-    if (tb.pageSlider && typeof start.scroll === 'number') tb.pageSlider.__setScroll(start.scroll);
     (start.sizes || []).forEach((v, i) => { if (v !== null && v !== undefined) d.setBrushSize(i, v); });
     (start.opacities || []).forEach((v, i) => { if (v !== null && v !== undefined) d.setBrushOpacity(v, i); });
     if (start.mixing) d.setMixing(start.mixing);
@@ -49,7 +53,7 @@ function applyUI(app, e) {
     case 'blending': d.setBlending(a); break;
     case 'clean':    d.cleanBrush(); break;
     case 'layer':    if (a >= 0 && a < d.layers.length) d.layerPanel.setActiveLayer(a); break;
-    case 'scroll':   if (app.toolbar.pageSlider) app.toolbar.pageSlider.__setScroll(a); break;
+    case 'scroll':   if (app.toolbar.pageSlider) app.toolbar.pageSlider.scrollTo(a); break;
     }
 }
 

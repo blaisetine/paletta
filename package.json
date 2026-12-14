@@ -13,6 +13,7 @@
     "typecheck": "tsc --noEmit -p .",
     "test": "vitest run",
     "test:e2e": "playwright test",
+    "test:replay": "PALETTA_REPLAY=1 playwright test --project=replay",
     "check": "npm run lint && npm run typecheck && npm run test && npm run test:e2e"
   },
   "devDependencies": {

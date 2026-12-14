@@ -526,7 +526,7 @@ export class RecordingPlayer {
         }
         if (tb.toolbar) tb.toolbar.style.display = track.toolbar ? 'block' : 'none';
         const slider = tb.pageSlider;
-        if (slider && track.scroll !== null && slider.scrollOffset !== track.scroll) slider.__setScroll(track.scroll);
+        if (slider && track.scroll !== null && slider.scrollOffset !== track.scroll) slider.scrollTo(track.scroll);
         const tool = tb.paintTools && tb.paintTools[track.tool];
         for (const w of tb.widgets) {
             const b = w.button;
@@ -551,7 +551,7 @@ export class RecordingPlayer {
         this._toolbarSaved = null;
         if (!saved || !tb) return;
         if (tb.toolbar) tb.toolbar.style.display = saved.display;
-        if (tb.pageSlider && saved.scroll !== null) tb.pageSlider.__setScroll(saved.scroll);
+        if (tb.pageSlider && saved.scroll !== null) tb.pageSlider.scrollTo(saved.scroll);
         for (const [b, cls] of saved.buttons) b.className = cls;
     }
 

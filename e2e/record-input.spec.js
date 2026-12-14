@@ -65,6 +65,10 @@ async function recordSession(page) {
   await tap(page, 'toolbar-record');
   await page.locator('#collab-rec-start').click();
   await expect(page.locator('#collab-canvas-status')).toHaveText('Recording your canvas');
+  // the toolbar is scrolled (to Record): a first tap with no scroll of its own must find its button there
+  // in a replay too
+  await page.locator('#toolbar-layers').click();
+  await page.locator('#toolbar-layers').click();
 
   await page.evaluate(() => app.device.setBrushColor(0x2050c0));
   await penStroke(cdp, await box(page), [[0.15, 0.2], [0.5, 0.35], [0.8, 0.25]]);
@@ -138,6 +142,7 @@ test('a recording keeps the view, the toolbar and the pen; the player follows th
   expect(info.header.finalHash).toBe(paintedPicture);
   expect(info.header.solo).toBe(true);
   expect(info.header.start).toMatchObject({ tool: 0, toolbar: true, mixing: 'paint' });
+  expect(info.header.start.scroll).toBeGreaterThan(0);
   expect(info.kinds).toEqual(expect.arrayContaining(['p', 'u', 'v']));
   expect(info.ordered).toBe(true);
   expect([info.downs, info.ups]).toEqual([3, 3]);
