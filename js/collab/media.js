@@ -85,6 +85,7 @@ export class MediaController {
         this._remoteVideo = null;        // {track, stream, live}
         this._remoteCleanups = [];
         this.onRemoteVideo = null;
+        this.onRemoteAudio = null;       // fn(track): a remote audio track arrived (the recording mixes it in)
         this.onStateChange = null;       // optional: fires when mic/camera state changes on its own
 
         if (!audioStream) audioStream = new MediaStream();
@@ -99,6 +100,16 @@ export class MediaController {
 
     get cameraState() {
         return this._cam ? 'on' : 'off';
+    }
+
+    /** The local microphone's stream while it is on (muted or not), else null. */
+    get micStream() {
+        return this._mic ? this._mic.stream : null;
+    }
+
+    /** Every remote audio track being played. */
+    get remoteAudioTracks() {
+        return audioStream ? audioStream.getAudioTracks().filter(t => t.readyState === 'live') : [];
     }
 
     unlockAudio() {
@@ -218,6 +229,7 @@ export class MediaController {
                 listen(track, 'ended', () => audioStream.removeTrack(track));
             }
             playAudio();
+            this.onRemoteAudio?.(track);
             return;
         }
         if (track.kind !== 'video') return;

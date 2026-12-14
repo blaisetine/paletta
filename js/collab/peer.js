@@ -47,6 +47,7 @@ export class Peer {
 
     get isOpen() { return this._dc.readyState === 'open'; }
     get pc() { return this._pc; }
+    get dc() { return this._dc; }
 
     send(msg) {
         if (this._dc.readyState === 'open') this._dc.send(JSON.stringify(msg));

@@ -17,6 +17,8 @@
 //
 // The canonical log keeps the last LOG_SIZE operations with what reverts each one, so a person can
 // undo their own operation from under later ones: revert back to it, then re-apply the later ones.
+// A numbered 'mark' (no pixels, not undoable) empties the log, so that every device's log starts at the
+// same number: the host numbers one where a recording starts.
 
 import { TileJournal } from './journal.js';
 
@@ -120,6 +122,7 @@ export class SyncPeer {
     }
 
     _applyNumbered(op) {
+        if (op.kind === 'mark') { this.log = []; return; }
         if (this._fast(op)) {
             const pidx = this.pending.findIndex(p => p.id === op.id);
             if (pidx >= 0) {
@@ -144,6 +147,7 @@ export class SyncPeer {
     }
 
     _fast(op) {
+        if (op.kind === 'mark') return true;
         if (op.kind === 'layer') return DIRECT_ACTIONS.has(op.action) && !this.local;
         if (op.kind !== 'stroke' || !this._applies(op)) return false;
         for (const p of this.pending) if (p.id !== op.id && !commutes(op, p)) return false;

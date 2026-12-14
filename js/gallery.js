@@ -3,6 +3,8 @@
 import * as utils from './utils.js';
 import { Globals } from './settings.js';
 import { decodeProject } from './projectFile.js';
+import { isRecordingFile } from './recording/recordingFile.js';
+import { RecordingPlayer, formatTime } from './recording/player.js';
 import { toast, describeError } from './ui/toast.js';
 
 //--
@@ -23,6 +25,8 @@ var Gallery = function () {
     this.menuNew = null;
     this.menuEdit = null;
     this.menuExport = null;
+    this.menuExportRec = null;      // the export menu of a recording
+    this.player = null;             // the RecordingPlayer, made on first use
     this.shareButton = null;
     this.shareFile = null;          // the PNG of the painting the export menu is open for
     this.active_menu = null;
@@ -108,6 +112,7 @@ Gallery.prototype.init = function () {
     this.menuNew  = document.getElementById('gallery-new');
     this.menuEdit = document.getElementById('gallery-edit');
     this.menuExport = document.getElementById('gallery-export');
+    this.menuExportRec = this.__makeRecordingExportMenu();
     this.newProjBgColor = document.getElementById('gallery-color');
     this.newProjWidth   = document.getElementById('gallery-width');
     this.newProjHeight  = document.getElementById('gallery-height');
@@ -152,6 +157,10 @@ function blockedBySession() {
 Gallery.prototype.open = function (after) {
     //--
     if (blockedBySession()) {
+        return false;
+    }
+    if (this.player && this.player.isOpen) {
+        toast('Close the recording to open the gallery.');
         return false;
     }
     this.userOpen = false;
@@ -222,8 +231,9 @@ Gallery.prototype.__makeProjectFile = function (project, record) {
     //--
     if (record) {
         url = record.thumb ? URL.createObjectURL(record.thumb) : '';
+        var recording = (record.kind === 'recording');
         thumb = document.createElement('div');
-        thumb.className = 'fileItem';
+        thumb.className = recording ? 'fileItem is-recording' : 'fileItem';
 
         img = document.createElement('div');
         if (url) {
@@ -231,9 +241,16 @@ Gallery.prototype.__makeProjectFile = function (project, record) {
         }
         img.className = 'img';
         thumb.appendChild(img);
+        if (recording) {
+            var mark = document.createElement('span');
+            mark.className = 'fileItem-play';
+            mark.setAttribute('aria-hidden', 'true');
+            img.appendChild(mark);
+        }
 
         var desc = document.createElement('p');
-        [record.name, new Date(record.modified).toLocaleDateString(), record.width + 'x' + record.height].forEach(function (line, i) {
+        var third = recording ? 'Recording ' + formatTime(record.duration || 0) : record.width + 'x' + record.height;
+        [record.name, new Date(record.modified).toLocaleDateString(), third].forEach(function (line, i) {
             if (i) desc.appendChild(document.createElement('br'));
             desc.appendChild(document.createTextNode(line));
         });
@@ -257,8 +274,13 @@ Gallery.prototype.__makeProjectFile = function (project, record) {
     project.url    = url;
     project.thumb  = thumb;
     project.img    = img;
+    project.kind   = (record && record.kind) || 'project';
+    project.record = record;
 
     img.__project = project;
+    if (mark) {
+        mark.__project = project;
+    }
 
     return project;
 };
@@ -324,6 +346,9 @@ Gallery.prototype.__onSelectProject = function (project) {
         //--
         this.menuNew.style.display = 'none';
         this.menuEdit.style.display = 'none';
+        if (this.menuExportRec) {
+            this.menuExportRec.style.display = 'none';
+        }
     }
     this.selected_project = project;
 };
@@ -377,6 +402,11 @@ Gallery.prototype.__openProject = function () {
     var that = this;
 
     //--
+    if (this.active_project && this.active_project.kind === 'recording') {
+        this.userOpen = false;
+        this.__openRecording(this.active_project);
+        return;
+    }
     this.__loadProject(function () { that.close(); });
 };
 
@@ -591,6 +621,22 @@ Gallery.prototype.__importProject = function (file) {
         toast("Paintings can't be saved in this browser mode.", {kind: 'error'});
         return;
     }
+    isRecordingFile(file).then(function (recording) {
+        if (recording) {
+            that.__importRecording(file);
+        } else {
+            that.__importPainting(file);
+        }
+    }, function (e) {
+        toast(describeError(e), {kind: 'error'});
+    });
+};
+
+Gallery.prototype.__importPainting = function (file) {
+    //--
+    var that = this;
+
+    //--
     decodeProject(file).then(function () {
         return app.storage.save(null, file, {modified: Date.now()});
     }).then(function (record) {
@@ -628,6 +674,10 @@ Gallery.prototype.__export = function () {
 
     //--
     this.shareFile = null;
+    if (project && project.kind === 'recording') {
+        this.__showMenu(this.menuExportRec);
+        return;
+    }
     this.__loadProject(function () {
         app.device.getCanvas().toBlob(function (blob) {
             if (!blob) {
@@ -703,6 +753,206 @@ Gallery.prototype.saveCopy = async function(device, name) {
     var record = await app.storage.save(null, blob);
     var project = this.__makeProjectFile(null, record);
     this.files.insertBefore(project.thumb, this.files.firstChild.nextSibling);
+    return record;
+};
+
+// ── recordings ──────────────────────────────────────────────────────────────
+
+// The export menu of a recording: the recording file, or a video made from it.
+Gallery.prototype.__makeRecordingExportMenu = function () {
+    //--
+    var that = this;
+    var menu = document.createElement('div');
+    menu.id = 'gallery-export-recording';
+    menu.className = 'gallery-menu';
+    menu.style.display = 'none';
+    [['gallery-export-rec-btn', 'Recording file', function () { that.__downloadRecording(); }],
+     ['gallery-export-video-btn', 'Video', function () { that.__exportVideo(); }]].forEach(function (b) {
+        var button = document.createElement('button');
+        button.id = b[0];
+        button.className = 'button';
+        button.type = 'button';
+        button.textContent = b[1];
+        button.addEventListener('click', b[2], false);
+        menu.appendChild(button);
+    });
+    if (this.menuExport && this.menuExport.parentNode) {
+        this.menuExport.parentNode.insertBefore(menu, this.menuExport.nextSibling);
+    }
+    return menu;
+};
+
+Gallery.prototype.__showMenu = function (menu) {
+    //--
+    if (this.active_menu) {
+        this.active_menu.style.display = 'none';
+    }
+    this.active_menu = menu;
+    menu.style.display = '';
+};
+
+// The tile of a stored painting or recording, by id.
+Gallery.prototype.__projectById = function (id) {
+    //--
+    var items = this.files ? this.files.children : [];
+    for (var i = 0; i < items.length; ++i) {
+        var img = items[i].getElementsByClassName('img')[0];
+        if (img && img.__project && img.__project.id === id) {
+            return img.__project;
+        }
+    }
+    return null;
+};
+
+Gallery.prototype.__addTile = function (record) {
+    //--
+    var project = this.__makeProjectFile(null, record);
+    this.files.insertBefore(project.thumb, this.files.firstChild.nextSibling);
+    return project;
+};
+
+Gallery.prototype.__importRecording = function (file) {
+    //--
+    var that = this;
+
+    //--
+    app.storage.saveRecording(null, file, {modified: Date.now()}).then(function (record) {
+        that.__addTile(record);
+        toast('Imported the recording “' + record.name + '”.');
+    }, function (e) {
+        toast(describeError(e), {kind: 'error'});
+    });
+};
+
+// Downloads the selected recording's file, as stored.
+Gallery.prototype.__downloadRecording = function () {
+    //--
+    var that = this;
+    var project = this.active_project;
+
+    //--
+    app.storage.load(project.id).then(function (blob) {
+        if (!blob) {
+            throw new Error('This recording is no longer stored.');
+        }
+        utils.saveAs(blob, that.__fileName(project) + '.paletta-rec');
+    }).catch(function (e) {
+        toast(describeError(e), {kind: 'error'});
+    });
+};
+
+// A video plays the recording in real time: the player shows it, with its progress and Cancel.
+Gallery.prototype.__exportVideo = function () {
+    //--
+    var that = this;
+    this.__openRecording(this.active_project, function () { that.player.exportAndSave(); });
+};
+
+// The player shows the recording on the painting screen; `then` runs once it is open.
+Gallery.prototype.__openRecording = function (project, then) {
+    //--
+    var that = this;
+
+    //--
+    if (!project || this.busy || blockedBySession()) {
+        return;
+    }
+    this.__unlessUnsaved(function () {
+        that.__setBusy(true);
+        var progress = toast('Opening…', {timeout: 0});
+        app.storage.load(project.id).then(function (blob) {
+            if (!blob) {
+                throw new Error('This recording is no longer stored.');
+            }
+            var player = that.__player();
+            that.__onSelectProject(null);
+            that.gallery.style.display = 'none';
+            that.mainframe.style.display = 'block';
+            that.current = null;
+            player.onEnd = function () { that.__recordingEnded(project, blob); };
+            return player.open(blob, {id: project.id});
+        }).then(function () {
+            progress.close();
+            that.__setBusy(false);
+            if (then) {
+                then();
+            }
+        }, function (e) {
+            progress.close();
+            that.__setBusy(false);
+            that.mainframe.style.display = 'none';
+            that.gallery.style.display = 'block';
+            toast(describeError(e), {kind: 'error'});
+        });
+    });
+};
+
+Gallery.prototype.__player = function () {
+    //--
+    var that = this;
+    if (!this.player) {
+        this.player = new RecordingPlayer(app);
+        this.player.onClose = function (how) {
+            if (how.forked) {
+                toast('This moment is now a new painting. Save it to keep it.');
+                app.toolbar.firstUse();
+            } else {
+                that.mainframe.style.display = 'none';
+                that.gallery.style.display = 'block';
+            }
+        };
+    }
+    return this.player;
+};
+
+// An imported recording has no picture until it was played to its end once: the final frame.
+Gallery.prototype.__recordingEnded = function (project, blob) {
+    //--
+    var that = this;
+    var record = project.record;
+    if (!record || record.thumb || !app.storage.available) {
+        return;
+    }
+    var thumb = utils.dataURItoBlob(utils.generateThumbNail(app.device.getCanvas(), Globals.GALLERY_THUMBNAIL_SIZE, 'image/png'));
+    app.storage.saveRecording(record.id, blob, {thumb: thumb, name: record.name, modified: record.modified}).then(function (saved) {
+        var oldThumb = project.thumb;
+        that.__makeProjectFile(project, saved);
+        if (oldThumb.parentNode === that.files) {
+            that.files.replaceChild(project.thumb, oldThumb);
+        }
+    }, function () {
+        // the tile keeps its play mark without a picture
+    });
+};
+
+/** Opens the stored recording `id` in the player (the toast after a recording stops offers this). */
+Gallery.prototype.openRecording = function (id) {
+    //--
+    var project = this.__projectById(id);
+    if (!project || project.kind !== 'recording') {
+        toast('This recording is no longer stored.', {kind: 'error'});
+        return;
+    }
+    this.__openRecording(project);
+};
+
+/**
+ * Stores a recording file made on this device and adds its tile. Call it while the canvas shows the
+ * recording's final frame: that frame is the tile's picture. Resolves to the stored record.
+ */
+Gallery.prototype.saveRecording = async function (blob, name) {
+    //--
+    if (!app.storage.available) {
+        throw new Error("Recordings can't be saved in this browser mode.");
+    }
+    var thumb = null;
+    try {
+        thumb = utils.dataURItoBlob(utils.generateThumbNail(app.device.getCanvas(), Globals.GALLERY_THUMBNAIL_SIZE, 'image/png'));
+    } catch {
+        thumb = null;               // a tile without a picture still opens
+    }
+    var record = await app.storage.saveRecording(null, blob, {thumb: thumb, name: name});
+    this.__addTile(record);
     return record;
 };
 

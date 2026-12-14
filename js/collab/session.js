@@ -9,7 +9,9 @@
 //   hash {seq, h}      guest → host: the canonical document's hash; a mismatch makes the host resend the
 //                      snapshot (a tripwire: deterministic painting should never trip it)
 //   bye {reason}       'ended' | 'left' | 'removed'
-//   sdp, ice, media, point   routed to handlers registered with on()
+//   sdp, ice, media, point, presence, rec   routed to handlers registered with on()
+// A recording (host): a numbered 'mark' starts it (both undo logs start there), then every numbered
+// operation is handed to the recorder with its time.
 
 import { SyncPeer, documentHash } from './sync.js';
 import { LayerActions } from './layerActions.js';
@@ -22,7 +24,7 @@ const SNAP_CHUNK = 64 * 1024;
 const HIGH_WATER = 1 << 20;     // pause sending a snapshot while this much is queued
 const AUTOSAVE_EVERY = 32;
 const HASH_EVERY = 16;
-const ROUTED = new Set(['sdp', 'ice', 'media', 'point']);
+const ROUTED = new Set(['sdp', 'ice', 'media', 'point', 'presence', 'rec']);
 const NO_HISTORY = new Proxy({}, { get: () => () => {} });
 
 export class Session {
@@ -52,6 +54,7 @@ export class Session {
         this._saveWanted = false;
         this._hashes = new Map();   // host: seq → canonical hash
         this._applied = new Set();  // host: every numbered operation id
+        this._recording = null;     // host: {t0, onOp} while recording
 
         const lp = device.layerPanel;
         this.layerActions = new LayerActions(device, lp, isHost ? 'h' : 'g');
@@ -106,6 +109,29 @@ export class Session {
         peer.onclose = null;
         setTimeout(() => peer.close(), 200);    // let the bye go out
         this.onPeerLost?.();
+    }
+
+    /**
+     * Host: starts recording here. Numbers a 'mark', then hands it and every later numbered operation
+     * (wire form, with its seq) to onOp(op, ms since the start). Resolves with the canonical document at
+     * the start as a project file. Call when sync is clean (no stroke of the host's in progress).
+     */
+    startRecording(onOp) {
+        if (!this.isHost) throw new Error('Only the host records');
+        const t0 = performance.now();
+        this._recording = null;
+        const mark = { kind: 'mark', id: this.sync.nextId() };
+        this._number(mark);
+        const d = this.device;
+        const layers = d.layers.map(l => ({ opacity: l.canonicalOpacity, blendMode: l.blendMode, visible: l.visible,
+                                            locked: l.locked, colorBuffer: l.colorBuffer.slice(), ID: l.ID }));
+        this._recording = { t0, onOp };
+        onOp(wire(mark), 0);
+        return encodeProject({ name: 'recording', width: d.canvasWidth, height: d.canvasHeight, bgColor: d.bgColor, layers }, null);
+    }
+
+    stopRecording() {
+        this._recording = null;
     }
 
     get canUndo() { return !!this._undoTarget(); }
@@ -239,7 +265,9 @@ export class Session {
         op.seq = ++this.seq;
         this._applied.add(op.id);
         this.sync.applyNumbered(op);
-        if (this.peer) this.send({ type: 'op', op: wire(op) });
+        const w = (this.peer || this._recording) ? wire(op) : null;
+        if (this.peer) this.send({ type: 'op', op: w });
+        if (this._recording) this._recording.onOp(w, performance.now() - this._recording.t0);
         if (op.seq % HASH_EVERY === 0 && this.sync.clean) this._recordHash(op.seq);
         if (++this._sinceSave >= AUTOSAVE_EVERY) { this._saveWanted = true; this._maybeSave(); }
         this._updateUndo();

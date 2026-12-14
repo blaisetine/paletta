@@ -1,9 +1,11 @@
 // Minimal static file server for the e2e tests (no file watching, no dependencies).
 // The tree is served at / and, as GitHub Pages does, under /paletta/ (the service worker's scope).
 // Test hook: GET /__bump-sw changes the bytes of sw.js, as a deploy would, so an update can be tested.
+// An MQTT-over-WebSocket broker answers at /mqtt on the same origin (collab meetings, rendezvous.js).
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
+import { attachMqttBroker } from './mqtt-broker.js';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 const PORT = Number(process.argv[2] || 4173);
@@ -12,7 +14,7 @@ const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/cs
 
 let bump = 0;
 
-http.createServer((req, res) => {
+const server = http.createServer((req, res) => {
   let rel = decodeURIComponent(new URL(req.url, 'http://x').pathname);
   if (rel === '/__bump-sw') { bump++; res.writeHead(204); res.end(); return; }
   if (rel.startsWith('/paletta/')) rel = rel.slice('/paletta'.length);
@@ -24,4 +26,6 @@ http.createServer((req, res) => {
     if (bump && path.basename(file) === 'sw.js' && path.dirname(file) === ROOT) data = Buffer.concat([data, Buffer.from(`\n// bump ${bump}\n`)]);
     res.end(data);
   });
-}).listen(PORT, '127.0.0.1');
+});
+attachMqttBroker(server, '/mqtt');
+server.listen(PORT, '127.0.0.1');

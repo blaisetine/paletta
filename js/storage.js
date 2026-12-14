@@ -5,7 +5,10 @@
 //
 // Database "Paletta", version 2:
 //   projects  id → {id, name, width, height, created, modified, size, thumb, source?}  (what the gallery lists)
-//   files     id → the project file Blob (v1, or v0 from before Phase 2)
+//             a recording: the same fields plus {kind: 'recording', duration (ms), audioType}; its thumb is
+//             the PNG of the final frame (null when imported, until the player first reaches the end).
+//             No `kind`: a project.
+//   files     id → the project file Blob (v1, or v0 from before Phase 2), or the recording file Blob
 //   settings  key → any structured-clonable value
 //   Projects  the version 1 store: read by the migration, never written or deleted here
 //
@@ -14,6 +17,7 @@
 // never deletes them: each copy carries a `source` so a retry skips what already moved.
 
 import { readProjectInfo } from './projectFile.js';
+import { readRecordingInfo } from './recording/recordingFile.js';
 
 const DB_NAME = 'Paletta';
 const DB_VERSION = 2;
@@ -22,7 +26,8 @@ const STORES = ['projects', 'files', 'settings'];
 
 /**
  * @typedef {{id: number, name: string, width: number, height: number, created: number, modified: number,
- *            size: number, thumb: Blob | null, source?: string}} ProjectRecord
+ *            size: number, thumb: Blob | null, source?: string,
+ *            kind?: 'recording', duration?: number, audioType?: string}} ProjectRecord
  * @typedef {{imported: number, unreadable: number}} MigrationReport
  */
 
@@ -140,6 +145,30 @@ class ProjectStore {
             size: blob.size, thumb: info.thumb
         };
         if (extra.source) record.source = extra.source;
+        const tx = this.tx(['projects', 'files'], 'readwrite');
+        tx.objectStore('files').put(blob, record.id);
+        tx.objectStore('projects').put(record, record.id);
+        await completion(tx);
+        return record;
+    }
+
+    /**
+     * Stores a recording file (validated by reading its header) under `id`, or a new id when null.
+     * @param {number | null} id @param {Blob} blob
+     * @param {{thumb?: Blob | null, name?: string, modified?: number}} [extra]  thumb: PNG of the final frame
+     * @returns {Promise<ProjectRecord>}
+     */
+    async saveRecording(id, blob, extra = {}) {
+        const info = await readRecordingInfo(blob);
+        /** @type {ProjectRecord} */
+        const record = {
+            id: (id === null) ? await this.__newId() : id,
+            kind: 'recording',
+            name: extra.name || info.name, width: info.width, height: info.height,
+            created: info.created, modified: extra.modified || Date.now(),
+            size: blob.size, thumb: extra.thumb || null,
+            duration: info.duration, audioType: info.audioType
+        };
         const tx = this.tx(['projects', 'files'], 'readwrite');
         tx.objectStore('files').put(blob, record.id);
         tx.objectStore('projects').put(record, record.id);
