@@ -10,7 +10,7 @@
 
 import { SyncPeer } from '../collab/sync.js';
 import { LayerActions } from '../collab/layerActions.js';
-import { unwire } from '../collab/session.js';
+import { unwire } from '../collab/canvas.js';
 import { readRecording } from './recordingFile.js';
 import * as utils from '../utils.js';
 import { toast, describeError } from '../ui/toast.js';

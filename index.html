@@ -64,10 +64,16 @@
         </div>
         <div id="mainframe" style="display:none">
             <div id="collab-session-bar" role="toolbar" aria-label="Painting together">
-                <span id="collab-me-avatar" class="collab-avatar collab-strip-avatar" role="button" tabindex="0" aria-haspopup="menu"></span>
-                <span id="collab-other-avatar" class="collab-avatar collab-strip-avatar" role="button" tabindex="0" aria-haspopup="menu"></span>
+                <span id="collab-strip" class="collab-strip"></span>
                 <span id="collab-rec-dot" class="collab-rec-dot" hidden role="img" aria-label="Recording" title="Recording"></span>
+                <span id="collab-canvas-status" class="collab-canvas-status"></span>
                 <span id="collab-session-status"></span>
+                <span id="collab-call" class="collab-call" role="group" aria-label="Private call" hidden>
+                    <span id="collab-call-text" aria-live="polite"></span>
+                    <button id="collab-call-accept" class="collab-text-btn collab-text-btn-primary" type="button">Accept</button>
+                    <button id="collab-call-decline" class="collab-text-btn collab-text-btn-danger" type="button">Decline</button>
+                    <button id="collab-call-end" class="collab-text-btn collab-text-btn-danger" type="button">End call</button>
+                </span>
                 <span id="collab-avatar-label" class="collab-avatar-label" hidden></span>
             </div>
             <div id="collab-menu" class="collab-menu" role="menu" hidden></div>
@@ -147,7 +153,7 @@
                     <button id="collab-close" class="panel-close" aria-label="Close" title="Close">×</button>
                 </div>
                 <div class="collab-view" id="collab-idle">
-                    <p class="collab-text">Invite one person to paint on this painting with you. They tap the link you send; you let them in.</p>
+                    <p class="collab-text">Invite people to paint on this painting with you. They tap the link you send; you let each one in.</p>
                     <label class="collab-field">Your name <input id="collab-name" type="text" maxlength="24" autocomplete="nickname" placeholder="Your name"></label>
                     <div class="collab-field-label">Your picture</div>
                     <div id="collab-avatar-pick" class="collab-avatar-pick"></div>
@@ -159,7 +165,7 @@
                     <button id="collab-busy-cancel" class="collab-btn" type="button">Cancel</button>
                 </div>
                 <div class="collab-view" id="collab-offering" style="display:none">
-                    <p class="collab-text">Send this link to the person you want to paint with. When they tap it and join, Paletta asks you to let them in.</p>
+                    <p class="collab-text">Send this link to the people you want to paint with. When one of them taps it and joins, Paletta asks you to let them in.</p>
                     <textarea id="collab-invite-link" class="collab-code" readonly spellcheck="false" rows="2" aria-label="Invitation link"></textarea>
                     <div class="collab-row">
                         <button id="collab-invite-share" class="collab-btn collab-btn-primary" type="button">Share Link</button>
@@ -167,7 +173,7 @@
                     </div>
                     <p class="collab-hint collab-waiting">Waiting for them to join…</p>
                     <button id="collab-invite-cancel" class="collab-btn collab-btn-danger" type="button">Cancel invitation</button>
-                    <p class="collab-hint" id="collab-invite-expiry">The link works for 30 minutes, for one person, and stays valid during the session so they can rejoin.</p>
+                    <p class="collab-hint" id="collab-invite-expiry">The link works for 30 minutes, for up to 7 people, and stays valid during the session so they can rejoin.</p>
                 </div>
                 <div class="collab-view" id="collab-join" style="display:none">
                     <p class="collab-text collab-title" id="collab-join-title">Join the painting?</p>
@@ -196,6 +202,7 @@
                 <div class="collab-view" id="collab-session" style="display:none">
                     <div class="collab-people" id="collab-session-people"></div>
                     <p class="collab-text collab-title" id="collab-session-text">Painting together</p>
+                    <p class="collab-text" id="collab-session-canvas"></p>
                     <p class="collab-safety" id="collab-session-code-row">Code <span id="collab-session-code"></span></p>
                     <p class="collab-text" id="collab-session-note"></p>
                     <p class="collab-rec-note" id="collab-rec-note" hidden>Recording</p>
@@ -204,21 +211,29 @@
                         <button id="collab-micoff-btn" class="collab-ctl-btn" type="button" hidden data-menu="me"><span class="collab-icon collab-icon-off"></span><span class="collab-ctl-label">Microphone off</span></button>
                         <button id="collab-cam-btn" class="collab-ctl-btn" type="button" aria-pressed="false" data-menu="me"><span class="collab-icon collab-icon-cam"></span><span class="collab-ctl-label">Camera</span></button>
                         <button id="collab-point-btn" class="collab-ctl-btn" type="button" aria-pressed="false" data-menu="me"><span class="collab-icon collab-icon-point"></span><span class="collab-ctl-label">Point</span></button>
+                        <button id="collab-create-btn" class="collab-ctl-btn" type="button" hidden data-menu="me"><span class="collab-icon collab-icon-canvas"></span><span class="collab-ctl-label">Create my canvas</span></button>
                         <button id="collab-rec-btn" class="collab-ctl-btn" type="button" hidden data-menu="me"><span class="collab-icon collab-icon-rec"></span><span class="collab-ctl-label">Record</span></button>
                         <button id="collab-share-btn" class="collab-ctl-btn" type="button" data-menu="me"><span class="collab-icon collab-icon-share"></span><span class="collab-ctl-label">Share picture</span></button>
                         <button id="collab-keep-btn" class="collab-ctl-btn" type="button" hidden data-menu="me"><span class="collab-icon collab-icon-keep"></span><span class="collab-ctl-label">Keep a copy</span></button>
-                        <button id="collab-remove-btn" class="collab-ctl-btn" type="button" hidden data-menu="other"><span class="collab-icon collab-icon-remove"></span><span class="collab-ctl-label">Remove guest</span></button>
+                    </div>
+                    <div id="collab-access" class="collab-access" role="radiogroup" aria-labelledby="collab-access-title" hidden>
+                        <span id="collab-access-title" class="collab-field-label">Sharing of my canvas</span>
+                        <div class="collab-access-row">
+                            <button id="collab-access-private" class="collab-access-btn" type="button" role="radio" aria-checked="false" data-menu="me" data-menu-group="Sharing"><span class="collab-ctl-label">Private</span></button>
+                            <button id="collab-access-ro" class="collab-access-btn" type="button" role="radio" aria-checked="false" data-menu="me" data-menu-group="Sharing"><span class="collab-ctl-label">Read-only</span></button>
+                            <button id="collab-access-rw" class="collab-access-btn" type="button" role="radio" aria-checked="false" data-menu="me" data-menu-group="Sharing"><span class="collab-ctl-label">Read-write</span></button>
+                        </div>
                     </div>
                     <div class="collab-row">
                         <button id="collab-rejoin-btn" class="collab-btn collab-btn-primary" type="button" hidden>Join again</button>
-                        <button id="collab-invite-again-btn" class="collab-btn collab-btn-primary" type="button" hidden>Invite again</button>
+                        <button id="collab-invite-again-btn" class="collab-btn collab-btn-primary" type="button" hidden>Invite</button>
                         <button id="collab-end-btn" class="collab-btn collab-btn-danger" type="button" data-menu="me">End</button>
                     </div>
                 </div>
                 <div class="collab-view" id="collab-record" style="display:none">
-                    <p class="collab-text collab-title">Record this painting</p>
-                    <p class="collab-text">Paletta records the painting as it happens, both of you included, so it can be played back later. Your guest is asked first.</p>
-                    <label class="collab-check"><input id="collab-rec-audio" type="checkbox"> Include audio (your conversation)</label>
+                    <p class="collab-text collab-title">Record your canvas</p>
+                    <p class="collab-text">Paletta records your canvas as it happens, everyone's strokes on it included, so it can be played back later. The people viewing it are asked first.</p>
+                    <label class="collab-check"><input id="collab-rec-audio" type="checkbox"> Include audio (the group conversation)</label>
                     <div class="collab-row">
                         <button id="collab-rec-start" class="collab-btn collab-btn-primary" type="button">Start</button>
                         <button id="collab-rec-cancel" class="collab-btn" type="button">Cancel</button>
@@ -340,7 +355,7 @@
 <li><span class="help-icon" data-icon="imageTool" role="img" aria-label="Picture"></span> <b>Picture:</b> puts a picture from your device on the painting.</li>
 <li><span class="help-icon" data-icon="historyPrev" role="img" aria-label="Undo"></span> <span class="help-icon" data-icon="historyNext" role="img" aria-label="Redo"></span> <b>Undo</b> and <b>redo</b>.</li>
 <li><span class="help-icon" data-icon="settings" role="img" aria-label="Settings"></span> <b>Settings:</b> how much paint the brush picks up (<b>Blending</b>), how colours mix, and what pen pressure changes.</li>
-<li><span class="help-icon" data-icon="collab" role="img" aria-label="Paint together"></span> <b>Paint together:</b> invite one other person to paint on this painting with you. Send them the link; when they tap it and join, let them in. Long-press (or right-click) an avatar at the top for the microphone, camera, pointing and recording.</li>
+<li><span class="help-icon" data-icon="collab" role="img" aria-label="Paint together"></span> <b>Paint together:</b> invite people to paint on this painting with you. Send them the link; when one taps it and joins, let them in. Tap an avatar at the top to see that person's canvas. Long-press (or right-click) your avatar for the microphone, camera, pointing, recording and your own canvas, or another person's avatar for a private call.</li>
 </ul>
                     </section>
                     <section id="help-colour" class="help-page" role="tabpanel" aria-labelledby="help-tab-colour" hidden>

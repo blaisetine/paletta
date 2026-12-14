@@ -19,6 +19,10 @@
 // undo their own operation from under later ones: revert back to it, then re-apply the later ones.
 // A numbered 'mark' (no pixels, not undoable) empties the log, so that every device's log starts at the
 // same number: the host numbers one where a recording starts.
+// A numbered 'access' (the canvas's sharing changes; no pixels, not undoable) is logged as a no-op entry,
+// so that every device's undo reach stays the same.
+// reject(id): the owner did not number one of our tentative strokes; restore the journals and replay the
+// others (after the stroke being drawn, in order with the numbered operations waiting for it).
 
 import { TileJournal } from './journal.js';
 
@@ -32,7 +36,7 @@ export const authorOf = (id) => id.slice(0, id.indexOf(':'));
 export class SyncPeer {
     /**
      * @param {object} device
-     * @param {object} layers   layer actions: {apply(op) → effect|null, revert(effect)}; see session.js
+     * @param {object} layers   layer actions: {apply(op) → effect|null, revert(effect)}; see layerActions.js
      * @param {string} authorId
      */
     constructor(device, layers, authorId) {
@@ -42,7 +46,7 @@ export class SyncPeer {
         this.opCounter = 0;
         this.pending = [];          // our completed tentative strokes, oldest first
         this.local = null;          // the stroke being drawn: {id, layerId, tiles}
-        this.deferred = [];         // numbered operations waiting for the local stroke to end
+        this.deferred = [];         // numbered operations (and rejects: {reject: id}) waiting for the local stroke to end
         this.log = [];              // {op, effect, undone}
         this.redraws = 0;
         this.onDropped = null;      // fn(op): one of our strokes no longer applies
@@ -103,6 +107,28 @@ export class SyncPeer {
         return this.pending.slice();
     }
 
+    /**
+     * Removes our tentative operation `id`, which will never be numbered.
+     * @returns whether it was removed now (false: deferred until the local stroke ends, or not pending)
+     */
+    reject(id) {
+        if (this.local || this.deferred.length) {
+            this.deferred.push({ reject: id });
+            return false;
+        }
+        return this._reject(id);
+    }
+
+    _reject(id) {
+        if (!this.pending.some(p => p.id === id)) return false;
+        this.redraws++;
+        this._restoreJournals();
+        const remaining = this.pending.filter(p => p.id !== id);
+        this.pending = [];
+        for (const p of remaining) this._replay(p);
+        return true;
+    }
+
     // ── numbered operations ──────────────────────────────────────────────────
 
     /** @returns whether the operation was applied now (false: deferred) */
@@ -118,11 +144,15 @@ export class SyncPeer {
     _flushDeferred() {
         const ops = this.deferred;
         this.deferred = [];
-        for (const op of ops) this._applyNumbered(op);
+        for (const op of ops) {
+            if (op.reject !== undefined) this._reject(op.reject);
+            else this._applyNumbered(op);
+        }
     }
 
     _applyNumbered(op) {
         if (op.kind === 'mark') { this.log = []; return; }
+        if (op.kind === 'access') { this._record(op, null); return; }
         if (this._fast(op)) {
             const pidx = this.pending.findIndex(p => p.id === op.id);
             if (pidx >= 0) {
@@ -147,7 +177,7 @@ export class SyncPeer {
     }
 
     _fast(op) {
-        if (op.kind === 'mark') return true;
+        if (op.kind === 'mark' || op.kind === 'access') return true;
         if (op.kind === 'layer') return DIRECT_ACTIONS.has(op.action) && !this.local;
         if (op.kind !== 'stroke' || !this._applies(op)) return false;
         for (const p of this.pending) if (p.id !== op.id && !commutes(op, p)) return false;
@@ -165,7 +195,7 @@ export class SyncPeer {
     undoTarget() {
         for (let i = this.log.length - 1; i >= this._reach(); i--) {
             const e = this.log[i];
-            if (!e.undone && authorOf(e.op.id) === this.authorId) return e.op.id;
+            if (!e.undone && e.op.kind !== 'access' && authorOf(e.op.id) === this.authorId) return e.op.id;
         }
         return null;
     }
@@ -184,7 +214,8 @@ export class SyncPeer {
     // Canvas is canonical here. Revert the log back to the target, flip it, re-apply what follows.
     _undoRedo(op) {
         const i = this.log.findIndex(e => e.op.id === op.target);
-        if (i < 0 || authorOf(op.target) !== authorOf(op.id) || this.log[i].undone !== (op.kind === 'redo')) return;
+        if (i < 0 || this.log[i].op.kind === 'access' || authorOf(op.target) !== authorOf(op.id) ||
+            this.log[i].undone !== (op.kind === 'redo')) return;
         for (let k = this.log.length - 1; k >= i; k--) {
             const e = this.log[k];
             if (e.effect) this._revert(e);
@@ -193,8 +224,9 @@ export class SyncPeer {
         this.log[i].undone = op.kind === 'undo';
         for (let k = i; k < this.log.length; k++) {
             const e = this.log[k];
-            if (!e.undone) e.effect = (e.op.kind === 'stroke') ? (this._applies(e.op) ? this._applyStroke(e.op) : null)
-                                                               : this.layerOps.apply(e.op);
+            if (e.undone || e.op.kind === 'access') continue;
+            e.effect = (e.op.kind === 'stroke') ? (this._applies(e.op) ? this._applyStroke(e.op) : null)
+                                                : this.layerOps.apply(e.op);
         }
     }
 

@@ -102,7 +102,7 @@ export function hostHandshake(peer, { name, avatar = '', version, askAllow, busy
             return;
         }
         if (busy && busy()) {
-            decline('busy', 'Someone else is already painting here.');
+            decline('busy', 'This session is full.');
             return;
         }
         // no timeout while the user decides; a guest who gives up closes the connection
@@ -137,7 +137,7 @@ export function guestHandshake(peer, { name, avatar = '', version, token, timeou
         } else if (msg.type === 'decline') {
             const reason = (msg.reason === 'version' || msg.reason === 'busy') ? msg.reason : 'declined';
             const text = reason === 'version' ? 'The two Paletta versions differ.'
-                       : reason === 'busy' ? 'Someone else is already painting there.'
+                       : reason === 'busy' ? 'This session is full.'
                        : 'The host did not let you in.';
             reject(new HandshakeError(reason, text, { otherVersion: String(msg.version || '') }));
         }
