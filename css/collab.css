@@ -252,6 +252,12 @@
 .collab-icon-btn.is-live { color: #5cd65c; }
 .collab-icon-btn.is-muted { color: #f0b040; }
 
+/* the bar's mute button: whenever my microphone is on (a session, or a recording alone with audio) */
+.collab-bar-mic {
+    width: 30px;
+    height: 30px;
+}
+
 .collab-icon-btn-small {
     width: 26px;
     height: 26px;
@@ -296,6 +302,8 @@
 .collab-icon-cam    { --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 8h3l2-3h8l2 3h3v11H3z'/%3E%3Ccircle cx='12' cy='13' r='3.5'/%3E%3C/svg%3E"); }
 .collab-icon-share  { --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 3v12M7 8l5-5 5 5M5 13v8h14v-8'/%3E%3C/svg%3E"); }
 .collab-icon-keep   { --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 3v12M7 10l5 5 5-5M4 20h16'/%3E%3C/svg%3E"); }
+.collab-icon-canvas { --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='4' y='3' width='16' height='14' rx='1'/%3E%3Cpath d='M8 21l4-4 4 4M12 7v6M9 10h6'/%3E%3C/svg%3E"); }
+.collab-icon-call   { --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 3h4l2 5-2.5 1.5a11 11 0 0 0 6 6L16 13l5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 3 5a2 2 0 0 1 2-2z'/%3E%3C/svg%3E"); }
 .collab-icon-remove { --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='9' cy='8' r='4'/%3E%3Cpath d='M2 21a7 7 0 0 1 14 0M17 8l5 5M22 8l-5 5'/%3E%3C/svg%3E"); }
 
 #toolbar-collab {
@@ -305,10 +313,33 @@
 
 /* ---- the avatar strip: avatars only (plus status marks); actions are in the menu and the panel ---- */
 
-.collab-strip-avatar {
+.collab-avatar {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    justify-content: center;
+    box-sizing: border-box;
+    border-radius: 50%;
+    color: #ffffff;
+    font: bold 12px/1 sans-serif;
+}
+
+.collab-strip {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+}
+
+.collab-strip-item {
     position: relative;
+    display: flex;
+    padding-bottom: 5px;        /* room for the "on screen" mark */
+}
+
+.collab-strip .collab-strip-avatar {
     width: 34px;
     height: 34px;
+    font-size: 14px;
     cursor: pointer;
     -webkit-touch-callout: none;
     -webkit-user-select: none;
@@ -320,12 +351,44 @@
     outline-offset: 2px;
 }
 
-/* microphone state: a small badge at the bottom right */
-.collab-strip-avatar[data-mic]::after {
+/* the canvas on screen is this person's: a bar under the avatar */
+.collab-strip-item.is-shown::after {
     content: '';
     position: absolute;
+    left: 7px;
+    right: 7px;
+    bottom: 0;
+    height: 3px;
+    border-radius: 2px;
+    background: #ffffff;
+}
+
+/* this person has a canvas: a small frame at the top left */
+.collab-strip-item.has-canvas::before {
+    content: '';
+    position: absolute;
+    left: -4px;
+    top: -3px;
+    z-index: 1;
+    width: 13px;
+    height: 13px;
+    border-radius: 3px;
+    box-shadow: 0 0 0 2px rgba(30, 30, 30, 0.92);
+    background: #6a7a8a center / 9px no-repeat url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23fff' stroke-width='3' stroke-linejoin='round'%3E%3Crect x='3' y='4' width='18' height='14'/%3E%3C/svg%3E");
+}
+
+/* in a private call: a green ring */
+.collab-strip-item.is-call .collab-strip-avatar {
+    outline: 2px solid #5cd65c;
+    outline-offset: 2px;
+}
+
+/* microphone state: a small badge at the bottom right */
+.collab-strip-mic {
+    display: none;
+    position: absolute;
     right: -3px;
-    bottom: -3px;
+    bottom: 2px;
     width: 14px;
     height: 14px;
     border-radius: 50%;
@@ -333,10 +396,46 @@
     background: #5cd65c center / 10px no-repeat url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23fff' stroke-width='3' stroke-linecap='round'%3E%3Crect x='9' y='3' width='6' height='11' rx='3'/%3E%3Cpath d='M6 11a6 6 0 0 0 12 0M12 17v4'/%3E%3C/svg%3E");
 }
 
-.collab-strip-avatar[data-mic="muted"]::after {
+.collab-strip-mic[data-mic] { display: block; }
+
+.collab-strip-mic[data-mic="muted"] {
     background-color: #c0504d;
     background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23fff' stroke-width='3' stroke-linecap='round'%3E%3Crect x='9' y='3' width='6' height='11' rx='3'/%3E%3Cpath d='M6 11a6 6 0 0 0 12 0M12 17v4M3 3l18 18'/%3E%3C/svg%3E");
 }
+
+/* recording its canvas: a red dot at the top right */
+.collab-strip-rec {
+    position: absolute;
+    right: -3px;
+    top: -3px;
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    box-shadow: 0 0 0 2px rgba(30, 30, 30, 0.92);
+    background: #e03a3a;
+    animation: collab-rec-pulse 1.6s ease-in-out infinite;
+}
+
+.collab-strip-rec[hidden] { display: none; }
+
+.collab-canvas-status {
+    color: #e0e0e0;
+    white-space: nowrap;
+}
+
+.collab-canvas-status:empty { display: none; }
+
+.collab-call {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    padding-left: 6px;
+    border-left: 1px solid #555555;
+    color: #ffffff;
+    white-space: nowrap;
+}
+
+.collab-call[hidden] { display: none; }
 
 .collab-rec-dot {
     width: 12px;
@@ -476,3 +575,31 @@
 }
 
 .collab-blocker[hidden] { display: none; }
+
+/* the sharing of my canvas: three choices */
+.collab-access-row {
+    display: flex;
+    gap: 6px;
+}
+
+.collab-access-btn {
+    flex: 1;
+    min-height: 36px;
+    padding: 0 6px;
+    border: 1px solid #5a5a5a;
+    border-radius: 8px;
+    background: #333333;
+    color: #d0d0d0;
+    font: 13px sans-serif;
+    cursor: pointer;
+}
+
+.collab-access-btn:hover { background: #404040; color: #ffffff; }
+.collab-access-btn.active { background: rgba(74, 158, 255, 0.25); border-color: #4a7ab0; color: #6ab0ff; }
+
+.collab-access[hidden] { display: none; }
+
+.collab-menu-item[aria-checked="true"]::after {
+    content: '\2713';
+    margin-left: auto;
+}

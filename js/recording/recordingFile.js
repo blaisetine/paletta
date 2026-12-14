@@ -6,7 +6,7 @@
 //   four sections, in order: u32 length · payload[length] · u32 crc32(payload)
 //     1. header, UTF-8 JSON {name, width, height, duration, audioType, created, opCount}
 //     2. the initial project (a .paletta project file)
-//     3. the operations, UTF-8 JSON [{t, op}, …]: op in wire form (session.js), t in ms since the start
+//     3. the operations, UTF-8 JSON [{t, op}, …]: op in wire form (canvas.js), t in ms since the start
 //     4. the audio (MediaRecorder output, type header.audioType), empty when there is none
 
 import { crc32 } from '../projectFile.js';

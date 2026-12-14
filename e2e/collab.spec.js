@@ -4,7 +4,8 @@
 // code, Allow), avatars on both sides, the avatar menus, that simultaneous strokes and layer changes
 // converge, per-person undo, pointing without pixels, voice and camera with Chromium's fake devices,
 // recording only after the guest agrees, rejoining with the same link without duplicates, and Keep a
-// copy after the end.
+// copy after the end. Two people in a V2 Room: the guest views the host's canvas ('h'); avatars are
+// #collab-me-avatar and #collab-avatar-<pid>.
 import { test, expect } from '@playwright/test';
 
 test.describe.configure({ mode: 'serial' });
@@ -36,10 +37,12 @@ async function paint(page, pts, color) {
   }, [pts, color]);
 }
 
+// The canvas on screen: its owner, whether it is loaded, its last number and canonical hash.
 const state = (page) => page.evaluate(() => {
   const s = app.collabUI.session;
-  return s ? { state: s.state, seq: s.seq, clean: s.sync.clean, hash: s.sync.clean ? s._hash() : null,
-               layers: app.device.layers.map(l => l.ID) } : null;
+  const cv = s && s.router.shownOn(app.device);
+  return cv && cv.sync ? { owner: cv.owner, state: cv.ready ? 'live' : 'syncing', seq: cv.seq, clean: cv.sync.clean,
+                           hash: cv.sync.clean ? cv._hash() : null, layers: app.device.layers.map(l => l.ID) } : null;
 });
 
 // Waits until both sides hold the same canonical document at the same number; returns its hash.
@@ -47,11 +50,11 @@ async function converged(host, guest) {
   let h, g;
   await expect.poll(async () => {
     h = await state(host); g = await state(guest);
-    return !!(h && g && h.state === 'live' && g.state === 'live' && h.seq === g.seq && h.hash !== null && h.hash === g.hash);
+    return !!(h && g && h.owner === g.owner && h.state === 'live' && g.state === 'live' && h.seq === g.seq && h.hash !== null && h.hash === g.hash);
   }, { timeout: 20000 }).toBe(true).catch(async (e) => {
     const ui = (page) => page.evaluate(() => {
       const u = app.collabUI;
-      return { pending: !!u._pending, invite: !!u._invite, join: !!u._join, allow: !!u._allow,
+      return { pending: !!u._pending, invite: !!u._invite, join: !!u._join, allow: u._allows.length,
                shown: [...document.querySelectorAll('#collab-panel [id^=collab-]')].filter(el => el.offsetParent).map(el => el.id),
                error: document.getElementById('collab-error-text')?.textContent };
     });
@@ -108,21 +111,21 @@ test('invite, join with the same safety code, Allow: the guest receives the host
 });
 
 test('each side shows the other\'s avatar: the host\'s animal, the guest\'s initials', async () => {
-  await expect(B.page.locator('#collab-other-avatar')).toHaveAttribute('data-avatar', 'fox');
+  await expect(B.page.locator('#collab-avatar-h')).toHaveAttribute('data-avatar', 'fox');
   await expect(A.page.locator('#collab-me-avatar')).toHaveAttribute('data-avatar', 'fox');
-  await expect(A.page.locator('#collab-other-avatar')).toHaveText('S');
-  await expect(A.page.locator('#collab-other-avatar')).not.toHaveClass(/has-animal/);
+  await expect(A.page.locator('#collab-avatar-g1')).toHaveText('S');
+  await expect(A.page.locator('#collab-avatar-g1')).not.toHaveClass(/has-animal/);
 });
 
 test('right-clicking an avatar opens its menu, made of the panel\'s controls', async () => {
-  await A.page.locator('#collab-other-avatar').click({ button: 'right' });
+  await A.page.locator('#collab-avatar-g1').click({ button: 'right' });
   await expect(A.page.locator('#collab-menu')).toBeVisible();
   await expect(A.page.locator('#collab-menu [data-for="collab-remove-btn"]')).toBeVisible();
   await A.page.keyboard.press('Escape');
   await expect(A.page.locator('#collab-menu')).toBeHidden();
   await B.page.locator('#collab-me-avatar').click({ button: 'right' });
   await expect(B.page.locator('#collab-menu [data-for="collab-point-btn"]')).toBeVisible();
-  await expect(B.page.locator('#collab-menu [data-for="collab-rec-btn"]')).toHaveCount(0);     // only the host records
+  await expect(B.page.locator('#collab-menu [data-for="collab-rec-btn"]')).toHaveCount(0);     // only a canvas owner records
   await B.page.keyboard.press('Escape');
 });
 
@@ -170,7 +173,7 @@ test('Point shows a dot to the other person and paints nothing', async () => {
   await B.page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
   await B.page.mouse.down();
   await B.page.mouse.move(box.x + box.width / 2 + 40, box.y + box.height / 2 + 20, { steps: 5 });
-  await expect.poll(() => A.page.evaluate(() => !!(app.collabUI._overlay && app.collabUI._overlay._dot)), { timeout: 5000 }).toBe(true);
+  await expect.poll(() => A.page.evaluate(() => app.collabUI.session.overlay._pointers.has('g1')), { timeout: 5000 }).toBe(true);
   await B.page.mouse.up();
   await menuPoint();
   const after = await converged(A.page, B.page);
@@ -191,10 +194,10 @@ test('voice and camera reach the other side over the same connection', async () 
   await expect.poll(() => B.page.evaluate(() =>
     [...document.querySelectorAll('video')].some(v => v.srcObject && v.srcObject.getVideoTracks().length > 0 && v.offsetParent !== null)),
     { timeout: 15000 }).toBe(true);
-  await expect(A.page.locator('#collab-other-avatar')).toHaveAttribute('data-mic', 'live', { timeout: 10000 });
+  await expect(A.page.locator('#collab-avatar-g1')).toHaveAttribute('data-mic', 'live', { timeout: 10000 });
   await A.page.locator('#collab-cam-btn').click();
   await B.page.locator('#collab-micoff-btn').click();
-  await expect(A.page.locator('#collab-other-avatar')).not.toHaveAttribute('data-mic', /./, { timeout: 10000 });   // no badge when off
+  await expect(A.page.locator('#collab-avatar-g1')).not.toHaveAttribute('data-mic', /./, { timeout: 10000 });   // no badge when off
 });
 
 test('recording starts only once the guest agrees, and is saved in the host\'s gallery', async () => {
@@ -207,7 +210,7 @@ test('recording starts only once the guest agrees, and is saved in the host\'s g
   // the guest is asked first; nothing is captured meanwhile
   await expect(B.page.locator('#collab-consent-ok')).toBeVisible({ timeout: 10000 });
   await expect(B.page.locator('#collab-blocker')).toBeVisible();
-  expect(await A.page.evaluate(() => app.collabUI._rec.waiting && app.collabUI.session._recording === null)).toBe(true);
+  expect(await A.page.evaluate(() => app.collabUI._rec.waiting && app.collabUI.session.mine._recording === null)).toBe(true);
   await expect(A.page.locator('#collab-rec-dot')).toBeHidden();
   await B.page.locator('#collab-consent-ok').click();
   await expect(A.page.locator('#collab-rec-dot')).toBeVisible({ timeout: 10000 });
@@ -227,11 +230,11 @@ test('recording starts only once the guest agrees, and is saved in the host\'s g
 
 test('a lost connection: the guest keeps painting, rejoins, and nothing is lost or doubled', async () => {
   await converged(A.page, B.page);
-  await B.page.evaluate(() => app.collabUI.session.peer._dc.close());
-  await expect.poll(() => A.page.evaluate(() => app.collabUI.session.state)).toBe('lost');
-  await expect.poll(() => B.page.evaluate(() => app.collabUI.session.state)).toBe('lost');
+  await B.page.evaluate(() => app.collabUI.session.room.links.get('h').dc.close());
+  await expect.poll(() => A.page.evaluate(() => app.collabUI.session.room.roster.find(p => p.pid === 'g1').connected)).toBe(false);
+  await expect.poll(() => B.page.evaluate(() => app.collabUI.session.hostLost)).toBe(true);
   await paint(B.page, [[0.15, 0.15], [0.85, 0.85]], 0x3060ff);       // tentative while disconnected
-  const strokeId = await B.page.evaluate(() => app.collabUI.session.sync.pending[0].id);
+  const strokeId = await B.page.evaluate(() => app.collabUI.session.router.shownOn(app.device).sync.pending[0].id);
   await controls(A.page);
   await A.page.locator('#collab-invite-again-btn').click();          // shows the same link again
   expect(await A.page.locator('#collab-invite-link').inputValue()).toBe(invite);
@@ -241,7 +244,7 @@ test('a lost connection: the guest keeps painting, rejoins, and nothing is lost 
   const allow = A.page.locator('#collab-allow-btn');
   await allow.waitFor({ state: 'visible', timeout: 5000 }).then(() => allow.click(), () => {});   // a rejoin may skip Allow
   await converged(A.page, B.page);
-  const count = await A.page.evaluate((id) => app.collabUI.session.sync.log.filter(e => e.op.id === id).length, strokeId);
+  const count = await A.page.evaluate((id) => app.collabUI.session.router.shownOn(app.device).sync.log.filter(e => e.op.id === id).length, strokeId);
   expect(count).toBe(1);
 });
 

@@ -110,6 +110,7 @@
 .help-icon[data-icon="historyNext"] { background-image: url('../img/next-button.png'); }
 .help-icon[data-icon="settings"] { background-image: url('../img/settings-button.png'); }
 .help-icon[data-icon="collab"] { background-image: url('../img/collab-button.png'); }
+.help-icon[data-icon="record"] { background-image: url('../img/record-button.png'); }
 .help-icon[data-icon="info"] { background-image: url('../img/info-button.png'); }
 
 .help-keys {

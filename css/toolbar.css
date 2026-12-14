@@ -131,6 +131,21 @@
     background-image: url('../img/info-button.png');
 }
 
+/* Record (alone or in a session): a red dot; while recording, a stop square that pulses */
+#toolbar-record {
+    position: absolute;
+    background-image: url('../img/record-button.png');
+}
+
+#toolbar-record.is-recording {
+    background-image: url('../img/record-stop-button.png');
+    animation: toolbar-record-pulse 1.6s ease-in-out infinite;
+}
+
+@keyframes toolbar-record-pulse {
+    50% { background-color: #f3b0a0; }
+}
+
 #toolbar-imageTool {
     position: absolute;
     background-image: url('../img/image-button.png');

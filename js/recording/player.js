@@ -10,7 +10,7 @@
 
 import { SyncPeer } from '../collab/sync.js';
 import { LayerActions } from '../collab/layerActions.js';
-import { unwire } from '../collab/session.js';
+import { unwire } from '../collab/canvas.js';
 import { readRecording } from './recordingFile.js';
 import * as utils from '../utils.js';
 import { toast, describeError } from '../ui/toast.js';
@@ -18,7 +18,8 @@ import { toast, describeError } from '../ui/toast.js';
 export const PLAYER_AUTHOR = 'p';      // no recorded operation is the player's own
 const NO_HISTORY = new Proxy({}, { get: () => () => {} });
 const VIDEO_FPS = 30;
-const VIDEO_TYPES = ['video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm', 'video/mp4;codecs=avc1,mp4a.40.2', 'video/mp4'];
+// MP4 (H.264 + AAC) first: it plays everywhere (phones' photo apps, messaging, slides); WebM where MP4 can't be recorded
+const VIDEO_TYPES = ['video/mp4;codecs=avc1,mp4a.40.2', 'video/mp4', 'video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm'];
 const INERT_IDS = ['toolbar', 'startButton', 'collab-session-bar'];
 
 const now = () => (globalThis.performance ? performance.now() : Date.now());

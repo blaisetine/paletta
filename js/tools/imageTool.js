@@ -1,5 +1,7 @@
 /* Copyright 2014, Blaise Tine. */
 
+import { toast } from '../ui/toast.js';
+
 //--
 var ImageTool = function () {
     //--
@@ -18,8 +20,25 @@ ImageTool.prototype.init = function () {
 
     //--
     var file = document.getElementById('imageTool-file');
+    file.addEventListener('click', function (e) { if (blocked()) e.preventDefault(); }, false);
     file.addEventListener('change', function (e) { that.__onLoadFromLocalDrive(e.target.files[0]); }, false);
 };
+
+// An image is added as a new layer outside the strokes a session (or a recording) numbers: it would
+// show on this screen only, and be missing from the recording.
+function blocked() {
+    //--
+    var collab = app.collabUI;
+    if (collab && collab.isSessionActive) {
+        toast('Images can’t be added while painting together.');
+        return true;
+    }
+    if (collab && collab.isRecording) {
+        toast('Stop recording to add an image.');
+        return true;
+    }
+    return false;
+}
 
 ImageTool.prototype.open = function () {
     //--

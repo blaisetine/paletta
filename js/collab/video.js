@@ -95,7 +95,7 @@ export class VideoOverlay {
         document.body.appendChild(root);
         this._root = root;
         this._video = root.querySelector('video');
-        this._video.muted = true;   // audio plays through media.js; muted video may autoplay on iOS
+        this._video.muted = true;   // audio plays through roomMedia.js; muted video may autoplay on iOS
         this._x = null;
         this._y = null;
         this._minimised = false;
