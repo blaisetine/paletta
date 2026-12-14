@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { PaintTool } from '../js/paintTools.js';
+import { PaintTool } from '../js/tools/paintTools.js';
 import { PEN_CURVES } from '../js/settings.js';
 import { makeDevice, stroke } from './helpers.js';
 
@@ -14,23 +14,33 @@ describe('pressure: the stated size and opacity are the least, pressure adds', (
   it('no pen pressure gives the stated values; full pressure gives twice the size and 100% on every curve', () => {
     for (const gamma of Object.values(PEN_CURVES)) {
       const device = setup(); device.penCurve = gamma; device.strokePen = true;
-      const lo = device.__pressure(1e-12), hi = device.__pressure(1);   // the lightest touch
+      const lo = device.__pressure(1e-12);   // the lightest touch
       expect([device.calcBrushSize(lo), device.calcOpacity(lo)]).toEqual([24, q15(40)]);
-      expect([device.calcBrushSize(hi), device.calcOpacity(hi)]).toEqual([48, q15(100)]);
+      for (const p of [0.5, 0.8, 1]) {       // full from twice an average Apple Pencil touch
+        const hi = device.__pressure(p);
+        expect([device.calcBrushSize(hi), device.calcOpacity(hi)]).toEqual([48, q15(100)]);
+      }
     }
   });
 
-  it('size and opacity grow with pressure, never below the stated values; medium is half-way at half pressure', () => {
+  it('size and opacity grow with pressure, never below the stated values; medium is half-way at an average Pencil touch', () => {
     for (const gamma of Object.values(PEN_CURVES)) {
       const device = setup(); device.penCurve = gamma; device.strokePen = true;
-      const fs = [0.05, 0.25, 0.5, 0.75, 1].map((p) => device.__pressure(p));
+      const fs = [0.02, 0.1, 0.25, 0.4, 0.5].map((p) => device.__pressure(p));
       const sizes = fs.map((f) => device.calcBrushSize(f)), opac = fs.map((f) => device.calcOpacity(f));
       expect(sizes.every((s, i) => s >= 24 && (i === 0 || s >= sizes[i - 1]))).toBe(true);
       expect(opac.every((o, i) => o >= q15(40) && (i === 0 || o >= opac[i - 1]))).toBe(true);
     }
     const device = setup(); device.penCurve = PEN_CURVES.medium; device.strokePen = true;
-    const f = device.__pressure(0.5);
+    const f = device.__pressure(0.25);
     expect([device.calcBrushSize(f), device.calcOpacity(f)]).toEqual([36, q15(70)]);
+  });
+
+  it('painting pressure shows: a light Pencil touch already grows the size on the default curve', () => {
+    const device = setup(); device.penCurve = PEN_CURVES.medium; device.strokePen = true;
+    // Safari reports force / 4.17 for Apple Pencil: light 0.1, average 0.24, firm 0.35
+    const sizes = [0.1, 0.24, 0.35].map((p) => device.calcBrushSize(device.__pressure(p)));
+    expect(sizes).toEqual([29, 36, 41]);
   });
 
   it('at 100% opacity a pen stroke is solid at any pressure', () => {

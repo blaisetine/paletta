@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { BlendOps, BlendMode } from '../js/blendOps.js';
+import { BlendOps, BlendMode } from '../js/rendering/blendOps.js';
 
 const ops = new BlendOps(); ops.init();
 const names = Object.keys(BlendMode).filter((k) => k !== 'MAXVALUE');

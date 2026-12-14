@@ -2,32 +2,34 @@
 
 import { PaintDocument } from './document.js';
 import * as utils from './utils.js';
-import { ColorPicker } from './colorPicker.js';
+import { ColorPicker } from './ui/colorPicker.js';
 import { Device } from './device.js';
-import { EyeDropper } from './eyeDropper.js';
+import { EyeDropper } from './tools/eyeDropper.js';
 import { Gallery } from './gallery.js';
-import { HandTool } from './handTool.js';
+import { HandTool } from './tools/handTool.js';
 import { History, HistoryNext, HistoryPrev } from './history.js';
-import { ImageTool } from './imageTool.js';
-import { Info } from './info.js';
-import { PanelManager } from './panels.js';
-import { LayerPanel } from './layers.js';
-import { BrushTool, CleanBrushTool, EraserTool, EyeDropperTool, OpacityTool, PaintTool, PaletteKnifeTool, PencilTool } from './paintTools.js';
+import { ImageTool } from './tools/imageTool.js';
+import { Info } from './ui/info.js';
+import { PanelManager } from './ui/panels.js';
+import { LayerPanel } from './ui/layers.js';
+import { BrushTool, CleanBrushTool, EraserTool, EyeDropperTool, OpacityTool, PaintTool, PaletteKnifeTool, PencilTool } from './tools/paintTools.js';
 import { Playback } from './playback.js';
 import { Reference } from './reference.js';
 import { Settings } from './settings.js';
+import { CollabUI } from './collab/collabUI.js';
 import { Preferences } from './preferences.js';
 import { ProjectStore } from './storage.js';
-import { toast, describeError } from './toast.js';
-import { Toolbar } from './toolbar.js';
-import { ToolPopover } from './toolPopover.js';
-import { ValuePreview } from './valuePreview.js';
+import { toast, describeError } from './ui/toast.js';
+import { Toolbar } from './ui/toolbar.js';
+import { ToolPopover } from './ui/toolPopover.js';
+import { ValuePreview } from './ui/valuePreview.js';
 
 // The application object is a property of the global object: modules look it up as `app` at run time.
 //--
 var Application = function () {
     //--
     this.settings     = new Settings();
+    this.collabUI     = new CollabUI();
     this.logger       = null;//new Worker('src/logger.js');
     this.playback     = new Playback(new URLSearchParams(window.location.search).get('playback'));
     this.touch        = new utils.Touch();
@@ -120,6 +122,11 @@ Application.prototype.registerServiceWorker = function () {
     var offered = false;
     function offer(worker) {
         if (offered) {
+            return;
+        }
+        if (that.collabUI.isSessionActive) {
+            // reloading would end the session: the offer waits until it is over
+            that.collabUI.afterSession(function () { offer(worker); });
             return;
         }
         offered = true;
@@ -226,18 +233,21 @@ Application.prototype.restorePreferences = async function () {
             }
         });
     }
+    // a single number (older versions) is the opacity of the brush, pencil and eraser; a knife strength
+    // saved before the soft knife (knife.soft) was the old hard knife's, so the knife starts at its default
     var opacity = v['tool.opacity'];
     if (typeof opacity === 'number') {
-        [PaintTool.BRUSH, PaintTool.PENCIL, PaintTool.ERASER, PaintTool.KNIFE].forEach(function (tool) {
+        [PaintTool.BRUSH, PaintTool.PENCIL, PaintTool.ERASER].forEach(function (tool) {
             device.setBrushOpacity(opacity, tool);
         });
     } else if (opacity) {
         opacity.forEach(function (o, tool) {
-            if (o !== null) {
+            if (o !== null && (tool !== PaintTool.KNIFE || v['knife.soft'])) {
                 device.setBrushOpacity(o, tool);
             }
         });
     }
+    this.preferences.save('knife.soft', true);
     if (v['brush.color'] !== undefined) {
         this.colorPicker.setColor(v['brush.color']);      // the picker's display follows
     }
@@ -328,7 +338,9 @@ function main() {
     window.app = new Application();
 
     //--
-    app.start().catch(function (e) {
+    app.start().then(function () {
+        app.collabUI.openLink();            // an invitation (#join=) or a reply (#reply=) link
+    }).catch(function (e) {
         console.error(e);
         toast(describeError(e), {kind: 'error', timeout: 0});
     });

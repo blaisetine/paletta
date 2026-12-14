@@ -3,7 +3,7 @@
 import * as utils from './utils.js';
 import { Globals } from './settings.js';
 import { decodeProject } from './projectFile.js';
-import { toast, describeError } from './toast.js';
+import { toast, describeError } from './ui/toast.js';
 
 //--
 var TouchEvent = utils.TouchEvent;
@@ -138,9 +138,22 @@ Gallery.prototype.init = function () {
     }
 };
 
+// While painting together the canvas is the session's: nothing in the gallery may replace it.
+function blockedBySession() {
+    //--
+    if (app.collabUI && app.collabUI.isSessionActive) {
+        toast('End the session to open the gallery.');
+        return true;
+    }
+    return false;
+}
+
 // Shows the gallery, asking to save unsaved work first; `after` runs once that is settled.
 Gallery.prototype.open = function (after) {
     //--
+    if (blockedBySession()) {
+        return false;
+    }
     this.userOpen = false;
     this.mainframe.style.display = 'none';
     this.gallery.style.display = 'block';
@@ -367,6 +380,27 @@ Gallery.prototype.__openProject = function () {
     this.__loadProject(function () { that.close(); });
 };
 
+// Runs `action` now, or after the save dialog when the canvas has unsaved work it would replace
+// (joining someone else's painting). Closing the dialog drops the action.
+Gallery.prototype.unlessUnsaved = function (action) {
+    //--
+    this.__unlessUnsaved(action);
+};
+
+// The painting screen, for an invitation link opened while the gallery shows (the app starts
+// there). A blank painting stands in when none is open, until the host's arrives.
+Gallery.prototype.showCanvas = function () {
+    //--
+    if (!app.device.canvasWidth || !app.device.canvasHeight) {
+        var size = defaultCanvasSize();
+        app.device.newProject(size.width, size.height, 0xff000000 | utils.rgba2bgra(Globals.DEFAULT_CANVAS_COLOR));
+        this.current = null;
+    }
+    if (this.gallery.style.display !== 'none') {
+        this.close();
+    }
+};
+
 // Runs `action` now, or after the save dialog when the canvas has unsaved work it would replace.
 Gallery.prototype.__unlessUnsaved = function (action) {
     //--
@@ -380,6 +414,9 @@ Gallery.prototype.__unlessUnsaved = function (action) {
 Gallery.prototype.__newProject = function () {
     //--
     var that = this;
+    if (blockedBySession()) {
+        return;
+    }
 
     //--
     this.__unlessUnsaved(function () {
@@ -525,7 +562,7 @@ Gallery.prototype.__loadProject = function (callback) {
         callback();                 // already on the canvas, with whatever unsaved work it has
         return;
     }
-    if (this.busy) {
+    if (this.busy || blockedBySession()) {
         return;
     }
     this.__unlessUnsaved(function () {
@@ -637,4 +674,37 @@ Gallery.prototype.__downloadImage = function () {
     }
 };
 
+Gallery.prototype.saveSession = async function(device, name) {
+    if (!app.storage.available) {
+        throw new Error('Storage unavailable');
+    }
+    var target = this.current;
+    var projectName = (target && target.name) ? target.name : (name || 'collab-autosave');
+    var blob = await device.createStorageData(projectName);
+    var record = await app.storage.save(target ? target.id : null, blob);
+    var oldThumb = target ? target.thumb : null;
+    var project = this.__makeProjectFile(target, record);
+    if (oldThumb && oldThumb.parentNode === this.files) {
+        this.files.replaceChild(project.thumb, oldThumb);
+    } else if (!target) {
+        this.files.insertBefore(project.thumb, this.files.firstChild.nextSibling);
+    }
+    this.current = project;
+    device.isCanvasDirty = false;
+    return record;
+};
+
+Gallery.prototype.saveCopy = async function(device, name) {
+    if (!app.storage.available) {
+        throw new Error('Storage unavailable');
+    }
+    var projectName = name || (this.current ? this.current.name + ' (copy)' : 'collab copy');
+    var blob = await device.createStorageData(projectName);
+    var record = await app.storage.save(null, blob);
+    var project = this.__makeProjectFile(null, record);
+    this.files.insertBefore(project.thumb, this.files.firstChild.nextSibling);
+    return record;
+};
+
 export { Gallery };
+

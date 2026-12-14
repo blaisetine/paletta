@@ -1,8 +1,8 @@
 import { describe, it, expect } from 'vitest';
-import { BlendOps } from '../js/blendOps.js';
-import { composite } from '../js/composite.js';
+import { BlendOps } from '../js/rendering/blendOps.js';
+import { composite } from '../js/rendering/composite.js';
 import { computeOccupancy } from '../js/tileUndo.js';
-import { PaintTool } from '../js/paintTools.js';
+import { PaintTool } from '../js/tools/paintTools.js';
 import { setupPanel, stroke } from './helpers.js';
 
 const ops = new BlendOps(); ops.init();

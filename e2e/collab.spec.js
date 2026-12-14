@@ -1,0 +1,200 @@
+// Painting together, end to end: two pages in separate contexts connected over loopback, the
+// invitation and reply codes passed by the test through the real panel. Checks the flow (invite,
+// join, safety code, Allow), that simultaneous strokes and layer changes converge, per-person undo,
+// pointing without pixels, voice and camera with Chromium's fake devices, reconnect without
+// duplicates, and Keep a copy after the end.
+import { test, expect } from '@playwright/test';
+
+test.describe.configure({ mode: 'serial' });
+test.setTimeout(120000);
+
+async function openPainting(browser, name) {
+  const context = await browser.newContext({ viewport: { width: 1000, height: 760 }, permissions: ['microphone', 'camera'] });
+  const page = await context.newPage();
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(name + ' pageerror: ' + e.message));
+  await page.goto('index.html');
+  await page.waitForFunction(() => window.app && window.app.started);
+  await page.evaluate(() => { app.gallery.open(); app.gallery.__newProject(); });
+  return { context, page, errors };
+}
+
+// A stroke at fractions of the canvas box, in page coordinates.
+async function paint(page, pts, color) {
+  await page.evaluate(([pts, color]) => {
+    const r = app.device.canvas.getBoundingClientRect();
+    const at = ([fx, fy]) => [r.left + fx * r.width, r.top + fy * r.height];
+    if (color !== undefined) app.device.setBrushColor(color);
+    app.device.setBrushSize(app.device.paintTool, 24);
+    const [x0, y0] = at(pts[0]);
+    app.device.beginStroke(x0, y0, 1, 'pen');
+    for (const p of pts.slice(1)) { const [x, y] = at(p); app.device.moveStroke(x, y, 1); }
+    app.device.endStroke();
+  }, [pts, color]);
+}
+
+const state = (page) => page.evaluate(() => {
+  const s = app.collabUI.session;
+  return s ? { state: s.state, seq: s.seq, clean: s.sync.clean, hash: s.sync.clean ? s._hash() : null,
+               layers: app.device.layers.map(l => l.ID) } : null;
+});
+
+// Waits until both sides hold the same canonical document at the same number; returns its hash.
+async function converged(host, guest) {
+  let h, g;
+  await expect.poll(async () => {
+    h = await state(host); g = await state(guest);
+    return !!(h && g && h.state === 'live' && g.state === 'live' && h.seq === g.seq && h.hash !== null && h.hash === g.hash);
+  }, { timeout: 20000 }).toBe(true).catch(async (e) => {
+    const ui = (page) => page.evaluate(() => {
+      const u = app.collabUI;
+      return { pending: !!u._pending, invite: !!u._invite, join: !!u._join, allow: !!u._allow,
+               shown: [...document.querySelectorAll('#collab-panel [id^=collab-]')].filter(el => el.offsetParent).map(el => el.id),
+               error: document.getElementById('collab-error-text')?.textContent };
+    });
+    throw new Error('not converged: host ' + JSON.stringify(h) + ' ' + JSON.stringify(await ui(host)) +
+                    '\nguest ' + JSON.stringify(g) + ' ' + JSON.stringify(await ui(guest)) + '\n' + e.message);
+  });
+  return { hash: h.hash, seq: h.seq, layers: h.layers };
+}
+
+async function connect(host, guest, { allow = true } = {}) {
+  // host: Invite
+  await host.evaluate(() => app.collabUI._openPanel());
+  await host.locator('#collab-name').fill('Ana');
+  await host.locator('#collab-invite-btn').click();
+  const invite = await expect.poll(() => host.locator('#collab-invite-link').inputValue(), { timeout: 15000 }).toContain('#join=')
+    .then(() => host.locator('#collab-invite-link').inputValue());
+  // guest: open the invitation link, Join, get the reply
+  await guest.evaluate((link) => { location.hash = link.slice(link.indexOf('#')); }, invite);
+  await guest.locator('#collab-join-name').fill('Sam');
+  await guest.locator('#collab-join-go').click();
+  await expect.poll(() => guest.locator('#collab-reply-link').inputValue(), { timeout: 15000 }).toContain('#reply=');
+  const reply = await guest.locator('#collab-reply-link').inputValue();
+  // host: Paste reply
+  await host.locator('#collab-reply-input').fill(reply);
+  await host.locator('#collab-reply-paste').click();
+  if (allow) {
+    await expect(host.locator('#collab-allow-btn')).toBeVisible({ timeout: 20000 });
+    const hostCode = (await host.locator('#collab-allow-code').textContent()).trim();
+    await expect(guest.locator('#collab-wait-code')).toHaveText(new RegExp(hostCode), { timeout: 10000 });
+    expect(hostCode).toMatch(/^\d{4}$/);
+    await host.locator('#collab-allow-btn').click();
+  }
+  return converged(host, guest);
+}
+
+let A, B;     // host and guest {context, page, errors}
+
+test.beforeAll(async ({ browser }) => {
+  A = await openPainting(browser, 'Ana');
+  B = await openPainting(browser, 'Sam');
+});
+
+test.afterAll(async () => {
+  await A?.context.close();
+  await B?.context.close();
+});
+
+test('invite, join with the same safety code, Allow: the guest receives the host\'s painting', async () => {
+  await paint(A.page, [[0.1, 0.1], [0.5, 0.4], [0.9, 0.2]], 0xc02020);
+  const before = await A.page.evaluate(() => app.device.layers.length);
+  const doc = await connect(A.page, B.page);
+  expect(doc.layers.length).toBe(before);
+  await expect(A.page.locator('#collab-session-bar')).toBeVisible();
+  await expect(B.page.locator('#collab-session-bar')).toBeVisible();
+});
+
+test('strokes painted at the same time over the same place converge on both sides', async () => {
+  const { seq } = await converged(A.page, B.page);
+  await Promise.all([
+    paint(A.page, [[0.2, 0.5], [0.6, 0.55], [0.8, 0.6]], 0x2040c0),
+    paint(B.page, [[0.25, 0.45], [0.55, 0.6], [0.85, 0.5]], 0x20a040),
+  ]);
+  await paint(B.page, [[0.3, 0.3], [0.4, 0.7]]);
+  const after = await converged(A.page, B.page);
+  expect(after.seq).toBe(seq + 3);
+});
+
+test('a layer added by the guest appears on both sides with the same id', async () => {
+  const { layers } = await converged(A.page, B.page);
+  await B.page.evaluate(() => app.layerPanel.addLayer(true));
+  await expect.poll(async () => (await converged(A.page, B.page)).layers.length).toBe(layers.length + 1);
+  await paint(B.page, [[0.1, 0.8], [0.9, 0.8]], 0x804000);    // on the new layer, the guest's active one
+  await converged(A.page, B.page);
+});
+
+test('undo removes only my own stroke, from under the other person\'s, on both sides', async () => {
+  const start = await converged(A.page, B.page);
+  await paint(A.page, [[0.1, 0.3], [0.9, 0.35]], 0xff00ff);
+  const withA = await converged(A.page, B.page);
+  await paint(B.page, [[0.5, 0.1], [0.5, 0.9]], 0x00ffff);
+  await converged(A.page, B.page);
+  await A.page.evaluate(() => app.history.prev());          // the toolbar's undo, routed to the session
+  const undone = await converged(A.page, B.page);
+  expect(undone.hash).not.toBe(withA.hash);
+  expect(undone.hash).not.toBe(start.hash);
+  await A.page.evaluate(() => app.history.next());
+  await converged(A.page, B.page);
+});
+
+test('Point shows a dot to the other person and paints nothing', async () => {
+  const before = await converged(A.page, B.page);
+  await B.page.locator('#collab-point-btn').click();
+  const box = await B.page.locator('#canvas').boundingBox();
+  await B.page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await B.page.mouse.down();
+  await B.page.mouse.move(box.x + box.width / 2 + 40, box.y + box.height / 2 + 20, { steps: 5 });
+  await expect.poll(() => A.page.evaluate(() => !!(app.collabUI._overlay && app.collabUI._overlay._dot)), { timeout: 5000 }).toBe(true);
+  await B.page.mouse.up();
+  await B.page.locator('#collab-point-btn').click();
+  const after = await converged(A.page, B.page);
+  expect(after.hash).toBe(before.hash);
+  expect(after.seq).toBe(before.seq);
+});
+
+test('voice and camera reach the other side over the same connection', async () => {
+  await B.page.locator('#collab-mic-btn').click();
+  await expect.poll(() => A.page.evaluate(() =>
+    [...document.querySelectorAll('audio')].some(a => a.srcObject && a.srcObject.getAudioTracks().some(t => t.readyState === 'live'))),
+    { timeout: 15000 }).toBe(true);
+  await A.page.locator('#collab-cam-btn').click();
+  await expect.poll(() => B.page.evaluate(() =>
+    [...document.querySelectorAll('video')].some(v => v.srcObject && v.srcObject.getVideoTracks().length > 0 && v.offsetParent !== null)),
+    { timeout: 15000 }).toBe(true);
+  await A.page.locator('#collab-cam-btn').click();
+  await B.page.locator('#collab-micoff-btn').click();
+});
+
+test('a lost connection: the guest keeps painting, rejoins, and nothing is lost or doubled', async () => {
+  await converged(A.page, B.page);
+  await B.page.evaluate(() => app.collabUI.session.peer._dc.close());
+  await expect.poll(() => A.page.evaluate(() => app.collabUI.session.state)).toBe('lost');
+  await expect.poll(() => B.page.evaluate(() => app.collabUI.session.state)).toBe('lost');
+  await paint(B.page, [[0.15, 0.15], [0.85, 0.85]], 0x3060ff);       // tentative while disconnected
+  const strokeId = await B.page.evaluate(() => app.collabUI.session.sync.pending[0].id);
+  await A.page.locator('#collab-invite-again-btn').click();
+  await expect.poll(() => A.page.locator('#collab-invite-link').inputValue(), { timeout: 15000 }).toContain('#join=');
+  const invite = await A.page.locator('#collab-invite-link').inputValue();
+  await B.page.evaluate((link) => { location.hash = link.slice(link.indexOf('#')); }, invite);
+  await B.page.locator('#collab-join-go').click();
+  await expect.poll(() => B.page.locator('#collab-reply-link').inputValue(), { timeout: 15000 }).toContain('#reply=');
+  await A.page.locator('#collab-reply-input').fill(await B.page.locator('#collab-reply-link').inputValue());
+  await A.page.locator('#collab-reply-paste').click();
+  const allow = A.page.locator('#collab-allow-btn');
+  await allow.waitFor({ state: 'visible', timeout: 5000 }).then(() => allow.click(), () => {});   // a rejoin may skip Allow
+  await converged(A.page, B.page);
+  const count = await A.page.evaluate((id) => app.collabUI.session.sync.log.filter(e => e.op.id === id).length, strokeId);
+  expect(count).toBe(1);
+});
+
+test('the host ends the session; the guest keeps a copy in its own gallery', async () => {
+  const before = await B.page.evaluate(() => app.storage.list().then(r => r.length));
+  await A.page.locator('#collab-end-btn').click();
+  await expect(B.page.locator('#collab-ended-keep')).toBeVisible({ timeout: 10000 });
+  await B.page.locator('#collab-ended-keep').click();
+  await expect.poll(() => B.page.evaluate(() => app.storage.list().then(r => r.length))).toBe(before + 1);
+  await expect.poll(() => A.page.evaluate(() => app.collabUI.session)).toBe(null);
+  expect(A.errors).toEqual([]);
+  expect(B.errors).toEqual([]);
+});

@@ -1,7 +1,7 @@
 /* Copyright 2014, Blaise Tine. */
 
 import { BubbleCtrl } from './bubbleCtrl.js';
-import { Globals } from './settings.js';
+import { Globals } from '../settings.js';
 
 //--
 var PaintTool = {

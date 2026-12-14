@@ -1,8 +1,8 @@
 /* Copyright 2014, Blaise Tine. */
 
-import { PaintTool, TOOL_NAMES, valueTool, sizeStep } from './paintTools.js';
+import { PaintTool, TOOL_NAMES, valueTool, sizeStep } from '../tools/paintTools.js';
 import { renderDab } from './valuePreview.js';
-import { Globals } from './settings.js';
+import { Globals } from '../settings.js';
 
 var SLIDER_MAX = 1000;                  // the size slider's steps (logarithmic, 1 to MAX_BRUSH_SIZE px)
 var SIZE_PRESETS = [1, 2, 4, 8, 16, 32, 64];

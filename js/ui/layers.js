@@ -1,11 +1,11 @@
 /* Copyright 2014, Blaise Tine. */
 
-import { computeOccupancy } from './tileUndo.js';
-import * as utils from './utils.js';
-import { BlendMode, BlendOps } from './blendOps.js';
-import { BubbleCtrl } from './bubbleCtrl.js';
+import { computeOccupancy } from '../tileUndo.js';
+import * as utils from '../utils.js';
+import { BlendMode, BlendOps } from '../rendering/blendOps.js';
+import { BubbleCtrl } from '../tools/bubbleCtrl.js';
 import { PageSlider } from './pageSlider.js';
-import { Globals } from './settings.js';
+import { Globals } from '../settings.js';
 import { toast } from './toast.js';
 
 //--
@@ -27,7 +27,6 @@ var LayerPanel = function () {
     //--
     /** @type {import('./document.js').PaintDocument | null} */
     this.doc = null;
-    this.IDs = 0;
     this.previewBuffer = null;
     this.previewBuffer32 = null;
     this.bubbleLayerIndex = -1;
@@ -285,7 +284,6 @@ LayerPanel.prototype.attachDocument = function (doc) {
 LayerPanel.prototype.reset = function () {
     //--
     this.pageSlider.reset();
-    this.IDs = 0;
 };
 
 LayerPanel.prototype.__renderActive = function () {
@@ -413,11 +411,12 @@ LayerPanel.prototype.getLayer = function (index) {
     return this.layers[index];
 };
 
-LayerPanel.prototype.__createLayer = function (opacity, blendMode, visible, locked, colorBuffer) {
+LayerPanel.prototype.__createLayer = function (opacity, blendMode, visible, locked, colorBuffer, id) {
     //--
     var layer = {
-        ID: this.IDs++,
+        ID: id !== undefined ? id >>> 0 : (Math.random() * 0x100000000) >>> 0,
         opacity: opacity,
+        canonicalOpacity: opacity,
         blendMode: blendMode,
         colorBuffer: null,
         visible: visible,
@@ -628,9 +627,9 @@ LayerPanel.prototype.__renderLayerPreviewBE = function (layer) {
     layer.previewUpdate = false;
 };
 
-LayerPanel.prototype.newLayer = function (opacity, blendMode, visible, locked, colorBuffer, history) {
+LayerPanel.prototype.newLayer = function (opacity, blendMode, visible, locked, colorBuffer, history, id) {
     //--
-    var layer = this.__createLayer(opacity, blendMode, visible, locked, colorBuffer);
+    var layer = this.__createLayer(opacity, blendMode, visible, locked, colorBuffer, id);
     var index = this.layers.length;
 
     //--
@@ -699,7 +698,7 @@ LayerPanel.prototype.mergeLayer = function (index) {
         dstLayer.colorBuffer,
         dstLayer.colorBuffer,
         srcLayer.colorBuffer,
-        srcLayer.opacity,
+        srcLayer.canonicalOpacity,
         this.canvasWidth,
         0,
         0,
@@ -845,6 +844,7 @@ LayerPanel.prototype.setLayerOpacity = function (index, opacity) {
 
     //--
     layer.opacity = opacity;
+    layer.canonicalOpacity = opacity;
     this.__renderLayerOpacity(layer, opacity);
     this.doc.layerChanged(layer, 'opacity');
 

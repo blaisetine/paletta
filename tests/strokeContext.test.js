@@ -1,0 +1,203 @@
+// Painter contexts and stroke events (collaborative painting, step S1): a stroke captured from one
+// device replays on another to the same pixels and the same brush state; another painter's stroke can
+// stream in while the local painter paints, without either disturbing the other; and the write hook
+// sees every tile before a stroke changes it.
+import { describe, it, expect } from 'vitest';
+import { PaintTool } from '../js/tools/paintTools.js';
+import { makeDevice, stroke } from './helpers.js';
+import { StrokeEvent } from '../js/device.js';
+
+const W = 160, H = 120;
+const TOOLS = [PaintTool.BRUSH, PaintTool.PENCIL, PaintTool.ERASER, PaintTool.KNIFE];
+const GROUND = (px) => { for (let i = 0; i < px.length; i++) px[i] = [0xff1e14dc, 0xff00d7ff, 0xffc83c1e, 0, 0x80406080][Math.floor((i % W) / 20) % 5]; };
+
+function captureSink() {
+  return {
+    strokes: [], cur: null,
+    begin(state) { this.cur = { state, events: [], endDab: null, cancelled: false }; },
+    events(ev) { this.cur.events.push(...ev); },
+    end(endDab) { this.cur.endDab = endDab; this.strokes.push(this.cur); this.cur = null; },
+    cancel() { this.cur.cancelled = true; this.strokes.push(this.cur); this.cur = null; },
+  };
+}
+
+// Random strokes with every tool, pen pressure, colour and tool changes, cleaning and cancels.
+function randomStrokes(seed, n) {
+  const rnd = (k) => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return (seed >>> 8) % k; };
+  const out = [];
+  for (let k = 0; k < n; k++) {
+    const pts = [];
+    let x = rnd(W + 40) - 20, y = rnd(H + 40) - 20;
+    for (let i = 0, m = 1 + rnd(9); i < m; i++) { pts.push([x + rnd(100) / 100, y + rnd(100) / 100]); x += rnd(41) - 20; y += rnd(41) - 20; }
+    out.push({ tool: TOOLS[rnd(4)], size: 1 + rnd(48), opacity: rnd(3) ? 100 : 1 + rnd(100), color: rnd(3) === 0 ? rnd(0x1000000) : -1,
+               clean: rnd(6) === 0, cancel: rnd(9) === 0, light: rnd(5) === 0, pts, p0: (1 + rnd(100)) / 100, ramp: rnd(2) });
+  }
+  return out;
+}
+
+function paint(device, s) {
+  if (s.color >= 0) device.setBrushColor(s.color);
+  if (s.clean) device.cleanBrush();
+  device.setMixing(s.light ? 'light' : 'paint');
+  device.setPaintTool(s.tool);
+  device.opacity = s.opacity;
+  const pressure = s.ramp ? (i) => Math.min(1, s.p0 + i * 0.07) : () => s.p0;
+  if (s.cancel) {
+    device.setBrushSize(s.tool, s.size);
+    device.beginStroke(s.pts[0][0], s.pts[0][1], pressure(0), 'pen');
+    s.pts.slice(1).forEach(([x, y], i) => device.moveStroke(x, y, pressure(i + 1)));
+    device.cancelStroke();
+  } else {
+    stroke(device, s.tool, s.size, s.pts, pressure);
+  }
+}
+
+const same = (a, b) => a.length === b.length && a.every((v, i) => v === b[i]);
+const sameBrush = (a, b) => a.cbrushSize === b.cbrushSize && same(a.footprint, b.footprint);
+
+function addLayer(made, index) {
+  const layer = { colorBuffer: new Uint32Array(W * H), opacity: 0x10000, visible: true, locked: false,
+                  blend: made.blendOps.getBlendFunction(0) };
+  made.doc.insertLayer(index, layer);
+  return layer;
+}
+
+describe('stroke capture and replay', () => {
+  for (const dpr of [1, 2]) {
+    for (const spacing of [true, false]) {
+      it(`replays to identical pixels and brush state (dpr ${dpr}, spacing ${spacing})`, () => {
+        const a = makeDevice(dpr, W, H), b = makeDevice(1, W, H);       // the replaying screen's own DPR does not matter
+        a.device.dabSpacing = spacing;
+        GROUND(a.layer.colorBuffer); GROUND(b.layer.colorBuffer);
+        const sink = captureSink();
+        a.device.strokeSink = sink;
+        const ctx = b.device.createStrokeContext(a.device.maxBrushSize);
+        b.device.importBrushState(ctx, a.device.exportBrushState(a.device.localContext));
+        let bad = -1;
+        randomStrokes(17 + dpr * 3 + (spacing ? 1 : 0), 120).forEach((s, k) => {
+          paint(a.device, s);
+          const got = sink.strokes.shift();
+          b.device.remoteBegin(ctx, got.state, b.layer);
+          b.device.remoteEvents(ctx, got.events);
+          if (got.cancelled) b.device.remoteCancel(ctx); else b.device.remoteEnd(ctx, got.endDab);
+          if (bad < 0 && (!same(a.layer.colorBuffer, b.layer.colorBuffer) ||
+                          !sameBrush(a.device.exportBrushState(a.device.localContext), b.device.exportBrushState(ctx)))) bad = k;
+        });
+        expect(bad, 'first stroke that differs').toBe(-1);
+      });
+    }
+  }
+
+  it('emits a sample per pointer sample, cleaning and mid-stroke colour changes', () => {
+    const a = makeDevice(1, W, H), sink = captureSink();
+    a.device.strokeSink = sink;
+    a.device.cleanBrush();
+    a.device.setPaintTool(PaintTool.PENCIL);
+    a.device.setPaintTool(PaintTool.BRUSH);
+    a.device.setBrushSize(PaintTool.BRUSH, 10);
+    a.device.beginStroke(10, 10, 0.5, 'pen');
+    a.device.moveStroke(20, 10, 0.5);
+    a.device.setBrushColor(0x00ff00);
+    a.device.moveStroke(30, 10, 0.5);
+    a.device.endStroke();
+    const ev = sink.strokes[0].events;
+    const ops = [];
+    for (let i = 0; i < ev.length;) { ops.push(ev[i]); i += ev[i] === StrokeEvent.CLEAN ? 2 : 5; }
+    // a colour change cleans the brush to the new colour at the next sample
+    expect(ops).toEqual([StrokeEvent.CLEAN, StrokeEvent.SAMPLE, StrokeEvent.SAMPLE, StrokeEvent.STATE, StrokeEvent.CLEAN, StrokeEvent.SAMPLE]);
+    expect(sink.strokes[0].endDab).toBe(true);
+  });
+});
+
+describe('two painters at once', () => {
+  it('a stroke streaming in on another layer leaves the local stroke as it would be alone, and the other way round', () => {
+    // A: the other painter, alone. C: the local painter, alone. B: both at once, interleaved.
+    const a = makeDevice(2, W, H), c = makeDevice(1, W, H), b = makeDevice(1, W, H);
+    for (const m of [a, b, c]) GROUND(m.layer.colorBuffer);
+    const bTop = addLayer(b, 1);
+    GROUND(bTop.colorBuffer);
+    const sink = captureSink();
+    a.device.strokeSink = sink;
+    const ctx = b.device.createStrokeContext(a.device.maxBrushSize);
+    b.device.importBrushState(ctx, a.device.exportBrushState(a.device.localContext));
+    const theirs = randomStrokes(5, 40), mine = randomStrokes(9, 40);
+    let bad = -1;
+    for (let k = 0; k < 40; k++) {
+      paint(a.device, theirs[k]);
+      const got = sink.strokes.shift();
+      paint(c.device, mine[k]);
+      // B: the local stroke's samples alternate with chunks of the other painter's events
+      const s = mine[k];
+      if (s.color >= 0) b.device.setBrushColor(s.color);           // as paint() does for C
+      if (s.clean) b.device.cleanBrush();
+      b.device.setMixing(s.light ? 'light' : 'paint'); b.device.setPaintTool(s.tool); b.device.opacity = s.opacity;
+      b.device.setBrushSize(s.tool, s.size);
+      const pressure = s.ramp ? (i) => Math.min(1, s.p0 + i * 0.07) : () => s.p0;
+      b.device.remoteBegin(ctx, got.state, bTop);
+      b.device.beginStroke(s.pts[0][0], s.pts[0][1], pressure(0), 'pen');
+      const chunks = [];
+      for (let i = 0; i < got.events.length;) { const n = got.events[i] === StrokeEvent.CLEAN ? 2 : 5; chunks.push(got.events.slice(i, i + n)); i += n; }
+      const steps = Math.max(chunks.length, s.pts.length);
+      for (let i = 0; i < steps; i++) {
+        if (i < chunks.length) b.device.remoteEvents(ctx, chunks[i]);
+        if (i + 1 < s.pts.length) b.device.moveStroke(s.pts[i + 1][0], s.pts[i + 1][1], pressure(i + 1));
+      }
+      if (s.cancel) b.device.cancelStroke(); else b.device.endStroke();
+      if (got.cancelled) b.device.remoteCancel(ctx); else b.device.remoteEnd(ctx, got.endDab);
+      if (bad < 0 && (!same(b.layer.colorBuffer, c.layer.colorBuffer) || !same(bTop.colorBuffer, a.layer.colorBuffer))) bad = k;
+    }
+    expect(bad, 'first stroke pair that differs').toBe(-1);
+  });
+
+  it('another painter on a layer below the active one keeps the cached composite below it current', () => {
+    const a = makeDevice(1, W, H), b = makeDevice(1, W, H);
+    const top = addLayer(b, 1);
+    b.doc.setActiveLayer(top);
+    b.device.present(0, 0, W, H);
+    const sink = captureSink();
+    a.device.strokeSink = sink;
+    const ctx = b.device.createStrokeContext(a.device.maxBrushSize);
+    let stale = 0;
+    for (const s of randomStrokes(3, 12)) {
+      paint(a.device, s);
+      const got = sink.strokes.shift();
+      b.device.remoteBegin(ctx, got.state, b.layer);
+      b.device.remoteEvents(ctx, got.events);
+      // mid-stroke (a stroke's end invalidates the cache anyway): what the screen shows below the active layer
+      if (b.device.backBufferValid) {
+        const cached = b.device.backBuffer.slice();
+        b.device.updateBackBuffer();
+        if (!same(cached, b.device.backBuffer)) stale++;
+      }
+      if (got.cancelled) b.device.remoteCancel(ctx); else b.device.remoteEnd(ctx, got.endDab);
+    }
+    expect(stale, 'strokes that left the cached composite stale').toBe(0);
+  });
+});
+
+describe('write hook', () => {
+  it('sees every tile before a stroke first writes it: restoring what it saw undoes the stroke exactly', () => {
+    const m = makeDevice(2, W, H);
+    GROUND(m.layer.colorBuffer);
+    let saved = null;
+    m.device.writeHook = (layer, x0, y0, x1, y1) => {
+      for (let ty = y0 >> 5; ty <= (y1 - 1) >> 5; ty++) for (let tx = x0 >> 5; tx <= (x1 - 1) >> 5; tx++) {
+        const key = tx + ty * 64;
+        if (saved.has(key)) continue;
+        const tile = [];
+        for (let y = ty * 32; y < Math.min(ty * 32 + 32, H); y++) tile.push(layer.colorBuffer.slice(y * W + tx * 32, y * W + Math.min(tx * 32 + 32, W)));
+        saved.set(key, { tx, ty, tile });
+      }
+    };
+    let bad = -1;
+    randomStrokes(23, 150).forEach((s, k) => {
+      if (s.cancel) return;
+      saved = new Map();
+      const before = m.layer.colorBuffer.slice();
+      paint(m.device, s);
+      for (const { tx, ty, tile } of saved.values()) tile.forEach((row, r) => m.layer.colorBuffer.set(row, (ty * 32 + r) * W + tx * 32));
+      if (bad < 0 && !same(before, m.layer.colorBuffer)) bad = k;
+    });
+    expect(bad, 'first stroke not undone').toBe(-1);
+  });
+});

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { PaintTool } from '../js/paintTools.js';
+import { PaintTool } from '../js/tools/paintTools.js';
 import { makeDevice, stroke, stencilBits } from './helpers.js';
 
 describe('brush stroke start', () => {

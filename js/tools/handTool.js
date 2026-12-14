@@ -1,6 +1,6 @@
 /* Copyright 2014, Blaise Tine. */
 
-import * as utils from './utils.js';
+import * as utils from '../utils.js';
 import { PaintTool, PaintToolBase } from './paintTools.js';
 
 //--

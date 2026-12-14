@@ -1,7 +1,7 @@
 /* Copyright 2014, Blaise Tine. */
 
 import { PageSlider } from './pageSlider.js';
-import { PaintTool } from './paintTools.js';
+import { PaintTool } from '../tools/paintTools.js';
 
 //--
 
@@ -50,6 +50,7 @@ Toolbar.prototype.init = function () {
     this.addWidget('historyPrev', app.historyPrev);
     this.addWidget('historyNext', app.historyNext);
     this.addWidget('settings', app.settings);
+    this.addWidget('collab', app.collabUI);
     this.addWidget('info', app.info);
 
     //--

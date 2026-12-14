@@ -15,7 +15,7 @@
 // big-endian layer records.
 
 import { Globals } from './settings.js';
-import { BlendMode } from './blendOps.js';
+import { BlendMode } from './rendering/blendOps.js';
 
 const MAGIC = 0x41544c50;           // "PLTA" read as a little-endian u32
 const VERSION = 1;
@@ -36,8 +36,8 @@ class ProjectFileError extends Error {
 }
 
 /**
- * @typedef {{opacity: number, blendMode: number, visible: boolean, locked: boolean, pixels: Uint32Array}} LayerData
- * @typedef {{name: string, width: number, height: number, bgColor: number, created: number, modified: number}} ProjectMeta
+ * @typedef {{opacity: number, blendMode: number, visible: boolean, locked: boolean, pixels: Uint32Array, id: number}} LayerData
+ * @typedef {{name: string, width: number, height: number, bgColor: number, created: number, modified: number, layerIDs: number[] | null}} ProjectMeta
  * @typedef {{name: string, width: number, height: number, created: number, modified: number, thumb: Blob | null}} ProjectInfo
  * @typedef {Uint8Array<ArrayBuffer>} Bytes
  */
@@ -150,7 +150,7 @@ const pixelBytes = (pixels) => /** @type {Bytes} */ (new Uint8Array(pixels.buffe
 
 /**
  * @param {{name: string, width: number, height: number, bgColor: number, created?: number,
- *          layers: {opacity: number, blendMode: number, visible: boolean, locked: boolean, colorBuffer: Uint32Array}[]}} project
+ *          layers: {opacity: number, blendMode: number, visible: boolean, locked: boolean, colorBuffer: Uint32Array, ID: number}[]}} project
  * @param {Blob | null} thumb PNG
  * @param {{compress?: boolean, filter?: boolean}} [options]
  * @returns {Promise<Blob>}
@@ -169,7 +169,8 @@ async function encodeProject(project, thumb, options = {}) {
     parts.push(head.buffer);
 
     const meta = { name: project.name, width: project.width, height: project.height, bgColor: project.bgColor >>> 0,
-                   created: project.created || now, modified: now, app: 'paletta' };
+                   created: project.created || now, modified: now, app: 'paletta',
+                   layerIDs: project.layers.map(l => l.ID >>> 0) };
     parts.push(...chunk('META', [new TextEncoder().encode(JSON.stringify(meta))]));
     if (thumb) {
         parts.push(...chunk('THMB', [new Uint8Array(await thumb.arrayBuffer())]));
@@ -202,8 +203,10 @@ function checkMeta(meta) {
      || !Number.isInteger(meta.bgColor)) {
         throw new ProjectFileError('The painting header is invalid.');
     }
+    const layerIDs = Array.isArray(meta.layerIDs) && meta.layerIDs.every(Number.isInteger)
+        ? meta.layerIDs.map(v => v >>> 0) : null;
     return { name: String(meta.name ?? 'untitled'), width: meta.width, height: meta.height, bgColor: meta.bgColor >>> 0,
-             created: Number(meta.created) || 0, modified: Number(meta.modified) || 0 };
+             created: Number(meta.created) || 0, modified: Number(meta.modified) || 0, layerIDs };
 }
 
 /**
@@ -266,7 +269,7 @@ async function parseLayer(payload, meta) {
     }
     if (filter === FILTER_DELTA) deltaDecode(bytes);
     return { opacity: h.getUint32(0, true), blendMode: h.getUint16(4, true), visible: !!(flags & 1), locked: !!(flags & 2),
-             pixels: new Uint32Array(bytes.buffer, bytes.byteOffset, rawLength >> 2) };
+             pixels: new Uint32Array(bytes.buffer, bytes.byteOffset, rawLength >> 2), id: 0 };
 }
 
 /**
@@ -295,7 +298,11 @@ async function decodeProject(blob) {
     const m = /** @type {ProjectMeta} */ (/** @type {unknown} */ (meta));
     if (layerPayloads.length === 0) throw new ProjectFileError('The painting has no layers.');
     const layers = [];
-    for (const p of layerPayloads) layers.push(await parseLayer(p, m));
+    for (let i = 0; i < layerPayloads.length; i++) {
+        const ld = await parseLayer(layerPayloads[i], m);
+        ld.id = (m.layerIDs && i < m.layerIDs.length) ? m.layerIDs[i] : (Math.random() * 0x100000000) >>> 0;
+        layers.push(ld);
+    }
     return { meta: m, layers, thumb, version: VERSION };
 }
 
@@ -363,7 +370,7 @@ function decodeV0(bytes) {
     if (h[8] - h[7] !== numLayers * (16 + 4 * pixelsPerLayer)) throw new ProjectFileError('The painting file is corrupt.');
     const date = v0Date(h);
     const meta = { name: new TextDecoder().decode(bytes.subarray(40, h[6])), width, height, bgColor: h[3] >>> 0,
-                   created: date, modified: date };
+                   created: date, modified: date, layerIDs: null };
     const layers = [];
     for (let l = 0, at = h[7]; l < numLayers; ++l) {
         const rec = new DataView(bytes.buffer, bytes.byteOffset + at, 16);
@@ -373,7 +380,8 @@ function decodeV0(bytes) {
             const v = pixels[i];
             pixels[i] = ((v >>> 24) | ((v >>> 8) & 0xff00) | ((v << 8) & 0xff0000) | (v << 24)) >>> 0;
         }
-        layers.push({ visible: !!rec.getUint32(0), locked: !!rec.getUint32(4), opacity: rec.getUint32(8), blendMode: rec.getUint32(12), pixels });
+        layers.push({ visible: !!rec.getUint32(0), locked: !!rec.getUint32(4), opacity: rec.getUint32(8), blendMode: rec.getUint32(12), pixels,
+                      id: (Math.random() * 0x100000000) >>> 0 });
         at += 16 + 4 * pixelsPerLayer;
     }
     return { meta, layers, thumb: new Blob([bytes.subarray(h[6], h[7])], { type: 'image/png' }), version: 0 };
