@@ -275,15 +275,11 @@ test('a guest records its own canvas while viewing the host\'s: the host\'s stro
   await G1.page.locator('#collab-rec-btn').click();
   await expect(G1.page.locator('#collab-rec-audio')).not.toBeChecked();
   await G1.page.locator('#collab-rec-start').click();
-  // only the viewer of Sam's canvas is asked; nothing is recorded meanwhile
-  await expect(H.page.locator('#collab-consent-ok')).toBeVisible({ timeout: 10000 });
-  await expect(H.page.locator('#collab-blocker')).toBeVisible();
-  await expect(H.page.locator('#collab-consent-text')).toHaveText('Sam wants to record this painting');
-  expect(await ev(G1.page, () => app.collabUI._rec.waiting && app.collabUI.session.mine._recording === null)).toBe(true);
-  expect(await ev(G2.page, () => app.collabUI._consents.length)).toBe(0);
-  await H.page.locator('#collab-consent-ok').click();
-  await expect.poll(() => ev(G1.page, () => app.collabUI._rec && !app.collabUI._rec.waiting)).toBe(true);
-  await expect(H.page.locator('#collab-blocker')).toBeHidden();
+  // nobody has to agree: it records at once, and everyone else gets a notice
+  expect(await ev(G1.page, () => !!app.collabUI._rec && !app.collabUI._rec.waiting && app.collabUI.session.mine._recording !== null)).toBe(true);
+  for (const p of [H.page, G2.page]) {
+    await expect(p.locator('.toast', { hasText: 'Sam is recording their canvas, your strokes on it included.' })).toBeVisible({ timeout: 10000 });
+  }
   // the dot is on Sam's avatar for everyone
   await expect(H.page.locator('.collab-strip-item[data-key="g1"] .collab-strip-rec')).toBeVisible({ timeout: 10000 });
   await expect(G2.page.locator('.collab-strip-item[data-key="g1"] .collab-strip-rec')).toBeVisible({ timeout: 10000 });
@@ -322,7 +318,7 @@ test('a guest records its own canvas while viewing the host\'s: the host\'s stro
   for (const p of [H, G1, G2]) expect(p.errors).toEqual([]);
 });
 
-test('recording with audio: everyone in group audio is asked, voices join after consent, a private call pauses it', async () => {
+test('recording with audio: everyone is told, group voices are mixed at once, private calls stay out of it', async () => {
   const recordings = (page) => page.evaluate(() => app.storage.list().then(r => r.filter(e => e.kind === 'recording').length));
   const before = await recordings(H.page);
   const capture = () => ev(H.page, () => {
@@ -336,15 +332,20 @@ test('recording with audio: everyone in group audio is asked, voices join after 
   await H.page.locator('#collab-rec-btn').click();
   await H.page.locator('#collab-rec-audio').check();
   await H.page.locator('#collab-rec-start').click();
-  // with audio, both guests (in group audio) are asked
-  await expect(G1.page.locator('#collab-consent-ok')).toBeVisible({ timeout: 10000 });
-  await expect(G2.page.locator('#collab-consent-ok')).toBeVisible({ timeout: 10000 });
-  await expect(G2.page.locator('#collab-blocker')).toBeHidden();                // not viewing it: no blocker
-  await G1.page.locator('#collab-consent-ok').click();                          // the viewer agreed: it starts
-  await expect.poll(() => capture().then((c) => c && c.sources), { timeout: 10000 }).toBe(1);     // Sam's voice only
-  await G2.page.locator('#collab-consent-ok').click();
+  // both guests are told (Kim too, who views another canvas), and both voices are in the mix at once
+  for (const p of [G1.page, G2.page]) {
+    await expect(p.locator('.toast', { hasText: 'Ana is recording their canvas and the conversation, your voice included.' })).toBeVisible({ timeout: 10000 });
+  }
   await expect.poll(() => capture().then((c) => c && c.sources), { timeout: 10000 }).toBe(2);
   expect((await capture()).paused).toBe(false);
+
+  // Sam's private call with Kim takes both voices out of the mix; ending it puts them back
+  await menu(G1.page, '#collab-avatar-g2', 'collab-call-btn');
+  await expect(G2.page.locator('#collab-call-accept')).toBeVisible({ timeout: 10000 });
+  await G2.page.locator('#collab-call-accept').click();
+  await expect.poll(() => capture().then((c) => c.sources), { timeout: 10000 }).toBe(0);
+  await G1.page.locator('#collab-call-end').click();
+  await expect.poll(() => capture().then((c) => c.sources), { timeout: 10000 }).toBe(2);
 
   // Ana's private call with Sam pauses the recording's audio; ending it resumes
   await menu(H.page, '#collab-avatar-g1', 'collab-call-btn');
