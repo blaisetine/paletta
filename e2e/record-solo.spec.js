@@ -181,3 +181,136 @@ test('stopping a recording and opening the gallery at once: the painting is bein
   await expect(page.getByText('Save Project?')).toBeHidden();
   expect(errors).toEqual([]);
 });
+
+// The recordings of a painting are one recording in segments, played from the painting's tile.
+const recordingOf = (page) => page.evaluate(async () => {
+  const all = await app.storage.list();
+  return all.filter(e => e.kind === 'recording').map(r => ({ id: r.id, painting: r.painting, duration: r.duration,
+    continues: (r.segments || []).map(s => s.continues) }));
+});
+
+async function sittingOn(page, { goOn = true, pts, color }) {
+  await tapRecord(page);
+  await expect(page.locator('#collab-record')).toBeVisible();
+  if (!goOn) await page.locator('#collab-rec-continue').uncheck();
+  await page.locator('#collab-rec-start').click();
+  await expect(page.locator('#collab-canvas-status')).toHaveText('Recording your canvas');
+  await paint(page, pts, color);
+  await tapRecord(page);
+  await expect.poll(() => page.evaluate(() => app.collabUI.isRecording)).toBe(false);
+}
+
+// Opens the stored painting `id` on the canvas, from the gallery.
+async function reopen(page, id) {
+  await page.evaluate(() => app.gallery.open());
+  await expect(page.locator('#gallery-files')).toBeVisible();
+  await page.evaluate((id) => { app.gallery.active_project = app.gallery.__projectById(id); app.gallery.userOpen = false; app.gallery.__openProject(); }, id);
+  await page.waitForFunction(() => document.getElementById('mainframe').style.display === 'block');
+  await page.evaluate(() => { if (!app.toolbar.__visible) app.toolbar.toggle(); });
+}
+
+test('a painting recorded in sittings: one recording on its tile, going on seamlessly or after a cut; exported with the painting and imported back', async ({ page }) => {
+  test.setTimeout(120000);
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  await openPainting(page);
+
+  // the first sitting: a new painting has no recording to go on with
+  await tapRecord(page);
+  await expect(page.locator('#collab-rec-continue-row')).toBeHidden();
+  await page.locator('#collab-rec-cancel').click();
+  await sittingOn(page, { pts: [[0.1, 0.2], [0.8, 0.3]], color: 0xc02020 });
+  await expect.poll(async () => (await recordingOf(page)).length, { timeout: 15000 }).toBe(1);
+  const [first] = await recordingOf(page);
+  expect(first.painting).toBe(await page.evaluate(() => app.gallery.current && app.gallery.current.id));
+  expect(first.painting).toBeTruthy();
+  const paintingId = first.painting;
+
+  // the second, right away: it goes on with it, seamlessly
+  await tapRecord(page);
+  await expect(page.locator('#collab-rec-continue-row')).toBeVisible();
+  await expect(page.locator('#collab-rec-continue')).toBeChecked();
+  await expect(page.locator('#collab-rec-continue-text')).toContainText('Go on with this painting’s recording (0:0');
+  await page.locator('#collab-rec-cancel').click();
+  await sittingOn(page, { pts: [[0.2, 0.5], [0.7, 0.6]], color: 0x2040c0 });
+  await expect.poll(async () => (await recordingOf(page))[0].continues, { timeout: 15000 }).toEqual([false, true]);
+
+  // the gallery: the painting's tile plays it; the recording has no tile of its own
+  await page.evaluate(() => app.gallery.open());
+  await expect(page.locator('#gallery-files')).toBeVisible();
+  await expect(page.locator('#gallery-files .fileItem.has-recording .fileItem-process')).toHaveCount(1);
+  await expect(page.locator('#gallery-files .fileItem.is-recording')).toHaveCount(0);
+
+  // after the app starts again too: the tiles as stored, and the painting opened again still goes on seamlessly
+  await page.reload();
+  await page.waitForFunction(() => window.app && window.app.started);
+  await page.evaluate(() => app.gallery.open());
+  await expect(page.locator('#gallery-files .fileItem.has-recording .fileItem-process')).toHaveCount(1);
+  await expect(page.locator('#gallery-files .fileItem.is-recording')).toHaveCount(0);
+  await reopen(page, paintingId);
+  await sittingOn(page, { pts: [[0.3, 0.8], [0.9, 0.7]], color: 0x20a040 });
+  await expect.poll(async () => (await recordingOf(page))[0].continues, { timeout: 15000 }).toEqual([false, true, true]);
+
+  // painted without recording, then recorded again: a cut
+  await paint(page, [[0.5, 0.1], [0.5, 0.9]], 0x606000);
+  await sittingOn(page, { pts: [[0.1, 0.9], [0.9, 0.1]], color: 0x803080 });
+  await expect.poll(async () => (await recordingOf(page))[0].continues, { timeout: 15000 }).toEqual([false, true, true, false]);
+  expect((await recordingOf(page)).length).toBe(1);
+  const painted = await hash(page);
+
+  // the tile's mark plays the four, with the cut marked, and ends on the painting
+  await page.evaluate(() => app.gallery.open());
+  await expect(page.locator('#gallery-files')).toBeVisible();
+  await page.locator('#gallery-files .fileItem-process').click();
+  await expect.poll(() => page.evaluate(() => !!(app.gallery.player && app.gallery.player.isOpen)), { timeout: 15000 }).toBe(true);
+  await expect(page.locator('#player-bar .player-cut')).toHaveCount(1);
+  expect(await page.evaluate(() => app.gallery.player.engine.segments.length)).toBe(4);
+  await page.evaluate(() => app.gallery.player.seek(app.gallery.player.duration));
+  await expect.poll(() => hash(page), { timeout: 10000 }).toBe(painted);
+  await page.locator('#player-close').click();
+  await expect(page.locator('#gallery-files')).toBeVisible();
+
+  // exported with its recording, in one file
+  await page.evaluate((id) => { app.gallery.__onSelectProject(app.gallery.__projectById(id)); app.gallery.__onTouchHold(); }, paintingId);
+  await expect(page.locator('#gallery-play-btn')).toBeVisible();          // its menu: Play, for its recording
+  await page.locator('#gallery-export-btn').click();
+  await expect(page.locator('#gallery-export-bundle-btn')).toBeVisible();
+  const download = page.waitForEvent('download');
+  await page.locator('#gallery-export-bundle-btn').click();
+  const bundle = await (await download).path();
+  expect((await download).suggestedFilename()).toMatch(/\.paletta$/);
+
+  // erasing the painting keeps its recording, on a tile of its own; erased too, nothing is left
+  await page.evaluate((id) => { app.gallery.__onSelectProject(app.gallery.__projectById(id)); app.gallery.__delete(); }, paintingId);
+  await expect(page.locator('#gallery-files .fileItem.is-recording')).toHaveCount(1);
+  expect((await recordingOf(page))[0].painting).toBe(null);
+  await page.evaluate((id) => { app.gallery.__onSelectProject(app.gallery.__projectById(id)); app.gallery.__delete(); }, first.id);
+  await expect(page.locator('#gallery-files .fileItem.is-recording')).toHaveCount(0);
+  expect(await recordingOf(page)).toEqual([]);
+  expect(await page.evaluate(async () => (await app.storage.list()).length)).toBe(0);
+  expect(await page.evaluate(() => new Promise((resolve) => {                   // the segments' files went with it
+    const req = app.storage.tx(['files'], 'readonly').objectStore('files').count();
+    req.onsuccess = () => resolve(req.result);
+  }))).toBe(0);
+
+  // imported: the painting and its recording, linked again, the sittings and the cut kept
+  await page.locator('#gallery-import-file').setInputFiles(bundle);
+  await expect(page.locator('#gallery-files .fileItem.has-recording .fileItem-process')).toHaveCount(1);
+  const back = await recordingOf(page);
+  expect(back.length).toBe(1);
+  expect(back[0].continues).toEqual([false, true, true, false]);
+  const imported = await page.evaluate(async () => (await app.storage.list()).find(e => e.kind !== 'recording').id);
+  expect(back[0].painting).toBe(imported);
+
+  // a new recording of it, not going on: the old one keeps a tile of its own
+  await reopen(page, imported);
+  await sittingOn(page, { goOn: false, pts: [[0.4, 0.4], [0.6, 0.6]], color: 0x208080 });
+  await expect.poll(async () => (await recordingOf(page)).length, { timeout: 15000 }).toBe(2);
+  const both = await recordingOf(page);
+  expect(both.find(r => r.id === back[0].id).painting).toBe(null);
+  expect(both.find(r => r.id !== back[0].id)).toMatchObject({ painting: imported, continues: [false] });
+  await page.evaluate(() => app.gallery.open());
+  await expect(page.locator('#gallery-files .fileItem.is-recording')).toHaveCount(1);
+  await expect(page.locator('#gallery-files .fileItem.has-recording')).toHaveCount(1);
+  expect(errors).toEqual([]);
+});

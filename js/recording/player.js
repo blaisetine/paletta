@@ -41,28 +41,52 @@ const now = () => (globalThis.performance ? performance.now() : Date.now());
 
 export class ReplayEngine {
     /**
+     * A recording's segments (its sittings) play back to back, each from its own start project: that
+     * is where a seek into it starts, and where playing on from the segment before goes.
      * @param {object} device
-     * @param {{header: object, project: Blob, ops: {t: number, op: object}[]}} recording  from readRecording
+     * @param {{header: object, project: Blob, ops: {t: number, op: object}[]} |
+     *         {segments: {header: object, project: Blob, ops: {t: number, op: object}[]}[], continues?: boolean[]}} recording
+     *        from readRecording, or the segments from it in order (continues[k]: segment k starts on the picture
+     *        segment k - 1 ended on)
      * @param {{layers?: {apply(op, first): any, revert(effect): void}}} [options]
      *        layer actions (default: LayerActions over device.layerPanel)
      */
     constructor(device, recording, { layers } = {}) {
         this.device = device;
-        this.header = recording.header;
-        this.project = recording.project;
-        this.ops = recording.ops.map(e => ({ t: e.t, op: unwire(e.op) }));
+        const list = recording.segments || [recording];
+        const continues = recording.continues || [];
+        let offset = 0;
+        this.segments = list.map((r, k) => {
+            const ops = r.ops.map(e => ({ t: e.t, op: unwire(e.op) }));
+            const last = ops.length ? ops[ops.length - 1].t : 0;
+            const s = { project: r.project, ops, offset, duration: Math.max(r.header.duration || 0, last), continues: k > 0 && !!continues[k] };
+            offset += s.duration;
+            return s;
+        });
+        this.header = list[0].header;
+        this.duration = offset;
         this.layers = layers || new LayerActions(device, device.layerPanel, PLAYER_AUTHOR);
         this.sync = null;
-        this.index = 0;             // operations applied
+        this.seg = 0;               // the segment on the canvas
+        this.index = 0;             // its operations applied
         this.time = 0;
         this.loaded = false;
-        const last = this.ops.length ? this.ops[this.ops.length - 1].t : 0;
-        this.duration = Math.max(this.header.duration || 0, last);
+        this.pending = false;       // the time reached the next segment: advanceTo() loads it
     }
 
-    /** The initial state: the project, an empty undo log, no operation applied. */
-    async load() {
-        await this.device.loadStorageData(this.project);
+    /** Where the segment on the canvas starts in the recording's time. */
+    get offset() { return this.segments[this.seg].offset; }
+
+    /** The segment playing at `t`: the last one starting at or before it (a segment starts where the one before ends). */
+    segmentAt(t) {
+        let k = 0;
+        while (k + 1 < this.segments.length && this.segments[k + 1].offset <= t) k++;
+        return k;
+    }
+
+    /** The start of segment `k`: its project, an empty undo log, none of its operations applied. */
+    async load(k = 0) {
+        await this.device.loadStorageData(this.segments[k].project);
         if (this.sync) {
             this.sync.reset();
         } else {
@@ -71,25 +95,42 @@ export class ReplayEngine {
                 revert: (e) => this.layers.revert(e),
             }, PLAYER_AUTHOR);
         }
+        this.seg = k;
         this.index = 0;
-        this.time = 0;
+        this.time = this.segments[k].offset;
         this.loaded = true;
+        this.pending = false;
     }
 
-    /** Applies the operations recorded at or before `t` not applied yet. @returns how many */
+    /**
+     * Applies the operations recorded at or before `t` not applied yet, in the segment on the canvas; past
+     * its end, `pending` says the next one must be loaded (advanceTo). @returns how many
+     */
     advance(t) {
-        const start = this.index;
-        while (this.index < this.ops.length && this.ops[this.index].t <= t) {
-            this.sync.applyNumbered(this.ops[this.index++].op);
+        const s = this.segments[this.seg], local = t - s.offset, start = this.index;
+        while (this.index < s.ops.length && s.ops[this.index].t <= local) {
+            this.sync.applyNumbered(s.ops[this.index++].op);
         }
-        this.time = Math.max(this.time, Math.min(t, this.duration));
+        const end = s.offset + s.duration;
+        this.pending = this.seg + 1 < this.segments.length && t >= end;
+        this.time = Math.max(this.time, Math.min(t, this.pending ? end : this.duration));
         return this.index - start;
+    }
+
+    /** advance(t), loading the segments on the way. */
+    async advanceTo(t) {
+        this.advance(t);
+        while (this.pending) {
+            await this.load(this.seg + 1);
+            this.advance(t);
+        }
     }
 
     async seek(t) {
         t = Math.max(0, Math.min(this.duration, Number(t) || 0));
-        if (!this.loaded || t < this.time) await this.load();
-        this.advance(t);
+        const k = this.segmentAt(t);
+        if (!this.loaded || k !== this.seg || t < this.time) await this.load(k);
+        await this.advanceTo(t);
         this.time = t;
         this.present();
     }
@@ -112,19 +153,39 @@ export class ReplayEngine {
 export class EventTrack {
     /** @param {any[][]} events  [t, kind, …] in time order  @param {object|null} start  header.start */
     constructor(events, start) {
-        this.events = (events || []).filter(e => e[1] === 'v' || e[1] === 'u');
+        this.events = (events || []).filter(e => e[1] === 'v' || e[1] === 'u' || e[1] === 'S');
         this.start = start || {};
         this.hasView = this.events.some(e => e[1] === 'v');
         this.hasUI = this.events.some(e => e[1] === 'u');
         this.reset();
     }
 
+    /**
+     * The track of a recording's segments back to back: each starts with an 'S' event [t, 'S', start, cut]
+     * giving its start state (and whether the painting changed, unrecorded, before it).
+     * @param {{header: {start?: object}, events: any[][]}[]} segments @param {number[]} offsets @param {boolean[]} [continues]
+     */
+    static of(segments, offsets, continues = []) {
+        const events = [];
+        segments.forEach((r, k) => {
+            if (k) events.push([offsets[k], 'S', r.header.start || {}, !continues[k]]);
+            for (const e of r.events || []) events.push([e[0] + offsets[k], ...e.slice(1)]);
+        });
+        return new EventTrack(events, segments[0].header.start);
+    }
+
     reset() {
-        const st = this.start;
         this.i = 0;
         this.t = 0;
         this.view = null;           // the last 'v' event
         this.viewVersion = 0;
+        this.open = new Set();
+        this.lastUI = null;         // the last 'u' event (or a cut): the caption
+        this.taps = [];             // [t, buttonId] crossed by the last advance
+        this._startState(this.start);
+    }
+
+    _startState(st) {
         this.tool = Number.isInteger(st.tool) ? st.tool : 0;
         this.color = Number.isInteger(st.color) ? st.color : null;
         this.sizes = Array.isArray(st.sizes) ? st.sizes.slice() : [];
@@ -134,9 +195,6 @@ export class EventTrack {
         this.layer = Number.isInteger(st.layer) ? st.layer : -1;
         this.toolbar = st.toolbar !== false;
         this.scroll = typeof st.scroll === 'number' ? st.scroll : null;
-        this.open = new Set();
-        this.lastUI = null;         // the last 'u' event: the caption
-        this.taps = [];             // [t, buttonId] crossed by the last advance
     }
 
     advance(t) {
@@ -165,6 +223,7 @@ export class EventTrack {
         case 'open':     return { text: BUTTON_NAMES[a] || a };
         case 'tap':      return BUTTON_NAMES[a] ? { text: BUTTON_NAMES[a] } : null;
         case 'toolbar':  return { text: a ? 'Toolbar shown' : 'Toolbar hidden' };
+        case 'cut':      return { text: 'Later: the painting changed between the recordings' };
         default:         return null;
         }
     }
@@ -173,6 +232,12 @@ export class EventTrack {
         if (e[1] === 'v') {
             this.view = e;
             this.viewVersion++;
+            return;
+        }
+        if (e[1] === 'S') {                 // a segment starts: its own start state
+            this._startState(e[2] || {});
+            this.open = new Set();
+            if (e[3]) this.lastUI = [e[0], 'u', 'cut'];
             return;
         }
         const [t, , action, a, b] = e;
@@ -244,6 +309,9 @@ export class RecordingPlayer {
         this._toolbarSaved = null;  // the toolbar's look before player mode
         this._onResize = () => { this._viewShown = -1; this._teach(); };
         this._resizing = false;
+        this._audios = null;        // per segment: {blob, url, el} or null
+        this._audioSeg = -1;        // the segment `audio` belongs to
+        this._crossing = false;     // the next segment is loading while playing
     }
 
     get isOpen() { return !!this.engine; }
@@ -262,18 +330,30 @@ export class RecordingPlayer {
         this._render();
     }
 
-    /** Opens a recording file at its start, paused. Rejects with a readable error. */
-    async open(blob, { id = null } = {}) {
+    /**
+     * Opens a recording at its start, paused: a file, or a recording's segment files in order (continues[k]:
+     * segment k starts on the picture the one before ended on). Rejects with a readable error.
+     * @param {Blob | Blob[]} source @param {{id?: number | null, continues?: boolean[]}} [options]
+     */
+    async open(source, { id = null, continues = [] } = {}) {
         if (this.engine) this.close();
-        const recording = await readRecording(blob);
-        this.blob = blob;
+        const blobs = Array.isArray(source) ? source : [source];
+        const segments = [];
+        for (const b of blobs) segments.push(await readRecording(b));
+        const first = segments[0].header;
+        const recording = {
+            header: { ...first, duration: 0, viewport: (segments.find(r => r.header.viewport) || segments[0]).header.viewport },
+            segments, continues,
+        };
+        this.blob = blobs.length === 1 ? blobs[0] : blobs;
         this.id = id;
         this.recording = recording;
-        this.track = new EventTrack(recording.events, recording.header.start);
+        const engine = new ReplayEngine(this.app.device, recording);
+        recording.header.duration = engine.duration;
+        this.track = EventTrack.of(segments, engine.segments.map(s => s.offset), engine.segments.map(s => s.continues));
         this.follow = this.track.hasView;
         this._viewShown = -1;
         this._enterPlayerMode();
-        const engine = new ReplayEngine(this.app.device, recording);
         try {
             await engine.seek(0);
         } catch (e) {
@@ -282,13 +362,42 @@ export class RecordingPlayer {
             throw e;
         }
         this.engine = engine;
-        if (recording.audio && typeof Audio !== 'undefined') {
-            this.audioURL = URL.createObjectURL(recording.audio);
-            this.audio = new Audio(this.audioURL);
-            this.audio.preload = 'auto';
-        }
+        this._audios = segments.map(r => (r.audio && typeof Audio !== 'undefined') ? { blob: r.audio, url: '', el: null } : null);
+        this._audioSeg = -1;
+        this._syncAudio();
         this._buildBar();
         this._render();
+    }
+
+    /** The audio element of segment `k` (made on first use), or null when it has no audio. */
+    _audioFor(k) {
+        const a = this._audios && this._audios[k];
+        if (!a) return null;
+        if (!a.el) {
+            a.url = URL.createObjectURL(a.blob);
+            a.el = new Audio(a.url);
+            a.el.preload = 'auto';
+        }
+        return a.el;
+    }
+
+    /** The time within the segment on the canvas. */
+    _local() {
+        return this.engine.time - this.engine.offset;
+    }
+
+    /** The audio follows the segment on the canvas: its own element, at the time within it. */
+    _syncAudio() {
+        const k = this.engine ? this.engine.seg : -1;
+        if (k === this._audioSeg) return;
+        if (this.audio) this.audio.pause();
+        this._audioSeg = k;
+        this.audio = k < 0 ? null : this._audioFor(k);
+        this.audioURL = this.audio ? this._audios[k].url : '';
+        if (this.audio) {
+            this.audio.currentTime = this._local() / 1000;
+            if (this._playing) this.audio.play().catch(() => {});
+        }
     }
 
     play() {
@@ -298,8 +407,9 @@ export class RecordingPlayer {
             if (!this._playing || !this.engine) return;
             if (this.engine.time >= this.duration) await this.engine.seek(0);
             this._wallBase = now() - this.engine.time;
+            this._syncAudio();
             if (this.audio) {
-                this.audio.currentTime = this.engine.time / 1000;
+                this.audio.currentTime = this._local() / 1000;
                 this.audio.play().catch(() => {});      // without audio the wall clock runs the playback
             }
             this._schedule();
@@ -328,7 +438,8 @@ export class RecordingPlayer {
                 this._seekTarget = null;
                 await this.engine.seek(t);
                 this._wallBase = now() - this.engine.time;
-                if (this.audio) this.audio.currentTime = this.engine.time / 1000;
+                this._syncAudio();
+                if (this.audio) this.audio.currentTime = this._local() / 1000;
                 if (!this._playing && this.engine.time >= this.duration) this.onEnd?.();
             } finally {
                 this._seeks--;
@@ -371,17 +482,26 @@ export class RecordingPlayer {
         const frame = this._videoFrame(out, canvas);
         frame(0);
         const stream = out.captureStream(VIDEO_FPS);
-        let el = null, actx = null;
+        let actx = null, dst = null;
+        const els = [];             // each segment's audio element, into the video only
+        let el = null;              // the one playing
         const chunks = [];
         let rec = null;
         try {
-            if (this.recording.audio) {
-                el = new Audio(this.audioURL);
+            if (this._audios && this._audios.some(Boolean)) {
                 actx = new (globalThis.AudioContext || globalThis.webkitAudioContext)();
-                const dst = actx.createMediaStreamDestination();
-                actx.createMediaElementSource(el).connect(dst);     // into the video only, not the speakers
+                dst = actx.createMediaStreamDestination();
                 for (const track of dst.stream.getAudioTracks()) stream.addTrack(track);
             }
+            const audioOf = (k) => {
+                if (!dst || !this._audios[k]) return null;
+                if (!els[k]) {
+                    this._audioFor(k);
+                    els[k] = new Audio(this._audios[k].url);
+                    actx.createMediaElementSource(els[k]).connect(dst);     // not the speakers
+                }
+                return els[k];
+            };
             const type = pickVideoType();
             rec = new MediaRecorder(stream, type ? { mimeType: type } : undefined);
             rec.ondataavailable = (e) => { if (e.data && e.data.size) chunks.push(e.data); };
@@ -389,28 +509,43 @@ export class RecordingPlayer {
             this._render();
             frame(0);
             rec.start(1000);
-            let base = now();
-            if (el) await el.play().catch(() => {});
+            let base = now(), seg = -1;
+            const enter = async () => {         // the segment on the canvas changed: its audio plays
+                if (el) el.pause();
+                seg = this.engine.seg;
+                el = audioOf(seg);
+                if (el) {
+                    el.currentTime = this._local() / 1000;
+                    await el.play().catch(() => {});
+                }
+                base = now() - this.engine.time;
+            };
+            await enter();
             const duration = this.duration;
-            await new Promise((resolve) => {
-                const step = () => {
+            await new Promise((resolve, reject) => {
+                const step = async () => {
                     if (cancelled || !this.engine) { resolve(); return; }
                     let t;
                     if (el && !el.paused && !el.ended) {
-                        t = el.currentTime * 1000;
+                        t = this.engine.offset + el.currentTime * 1000;
                         base = now() - t;
                     } else {
                         t = now() - base;
                     }
                     t = Math.min(t, duration);
                     this.engine.advance(t);
+                    if (this.engine.pending) {
+                        if (el) el.pause();
+                        await this.engine.advanceTo(t);
+                    }
+                    if (this.engine.seg !== seg) await enter();
                     onProgress?.(duration ? t / duration : 1);
                     this._render();
                     frame(t);
                     if (t >= duration) setTimeout(resolve, 250);    // the last frame reaches the video
-                    else setTimeout(step, 1000 / VIDEO_FPS);
+                    else setTimeout(() => step().catch(reject), 1000 / VIDEO_FPS);
                 };
-                step();
+                step().catch(reject);
             });
             await new Promise((resolve) => {
                 rec.onstop = resolve;
@@ -420,7 +555,7 @@ export class RecordingPlayer {
         } finally {
             if (rec && rec.state !== 'inactive') rec.stop();
             for (const track of stream.getTracks()) track.stop();
-            if (el) el.pause();
+            for (const e of els) if (e) e.pause();
             if (actx) actx.close().catch(() => {});
             this._export = null;
             this._render();
@@ -566,7 +701,7 @@ export class RecordingPlayer {
     _clock() {
         const a = this.audio;
         if (a && !a.paused && !a.ended && a.readyState >= 2) {
-            const t = a.currentTime * 1000;
+            const t = this.engine.offset + a.currentTime * 1000;
             this._wallBase = now() - t;
             return t;
         }
@@ -575,17 +710,38 @@ export class RecordingPlayer {
 
     _tick() {
         if (!this._playing || !this.engine) return;
-        if (!this._seeks) {
+        if (!this._seeks && !this._crossing) {
             const t = Math.min(this._clock(), this.duration);
             this.engine.advance(t);
-            if (t >= this.duration) {
+            if (this.engine.pending) {
+                this._cross(t);
+            } else if (t >= this.duration) {
                 this.pause();
                 this.onEnd?.();
                 return;
+            } else {
+                this._render();
             }
-            this._render();
         }
         this._schedule();
+    }
+
+    /** Playing reached the next segment: it loads (the clock waits for it), then its audio plays. */
+    _cross(t) {
+        const engine = this.engine;
+        this._crossing = true;
+        if (this.audio) this.audio.pause();
+        this._queue = this._queue.then(() => engine.advanceTo(t)).then(() => {
+            this._crossing = false;
+            if (this.engine !== engine) return;
+            this._wallBase = now() - engine.time;
+            this._syncAudio();
+            this._render();
+        }, (e) => {
+            this._crossing = false;
+            this.pause();
+            toast(describeError(e), { kind: 'error' });
+        });
     }
 
     _enterPlayerMode() {
@@ -625,11 +781,15 @@ export class RecordingPlayer {
 
     _exit() {
         const device = this.app.device;
-        if (this.audio) {
-            this.audio.pause();
-            this.audio.removeAttribute?.('src');
+        for (const a of this._audios || []) {
+            if (!a || !a.el) continue;
+            a.el.pause();
+            a.el.removeAttribute?.('src');
+            URL.revokeObjectURL(a.url);
         }
-        if (this.audioURL) URL.revokeObjectURL(this.audioURL);
+        this._audios = null;
+        this._audioSeg = -1;
+        this._crossing = false;
         this.audio = null;
         this.audioURL = '';
         this.engine.detach();
@@ -683,7 +843,20 @@ export class RecordingPlayer {
         const fork = this._button('player-fork', 'player-text-btn player-text-btn-primary', 'Make a painting from here', 'Make a painting from here');
         const exp = this._button('player-export', 'player-text-btn', 'Export video', 'Export video');
         const close = this._button('player-close', 'player-icon-btn player-close', 'Close the recording', '×');
-        for (const e of [play, slider, time, view, fork, exp, close]) bar.appendChild(e);
+        // the slider, with a mark where a later recording starts after unrecorded changes
+        const track = document.createElement('span');
+        track.className = 'player-track';
+        track.appendChild(slider);
+        const duration = this.duration;
+        for (const s of this.engine.segments) {
+            if (!s.offset || s.continues || !duration) continue;
+            const cut = document.createElement('span');
+            cut.className = 'player-cut';
+            cut.style.left = (100 * s.offset / duration) + '%';
+            cut.title = 'The painting changed here between the recordings';
+            track.appendChild(cut);
+        }
+        for (const e of [play, track, time, view, fork, exp, close]) bar.appendChild(e);
         const caption = document.createElement('div');
         caption.id = 'player-caption';
         caption.className = 'player-caption';

@@ -566,6 +566,10 @@
     font-size: 15px;
 }
 
+.collab-check[hidden] {
+    display: none;
+}
+
 /* the sharing of my canvas: three choices */
 .collab-access-row {
     display: flex;

@@ -16,12 +16,21 @@
 //        header.events.encoding says so (length: the JSON's byte length). What the painter did, beside
 //        what it made: the view, the toolbar and the raw input (eventCapture.js has the kinds).
 // Version 1 files (four sections, no events) are still read.
+//
+// Version 3 is a bundle of recordings, one file to share or keep:
+//   1. header, UTF-8 JSON {name, width, height, created, duration, segments: [{duration, continues}], painting}
+//   2. one section per segment: a whole version 1 or 2 file. A painting recorded in several sittings has a
+//      segment per sitting; `continues` says it starts on the picture the one before ended on (else the
+//      painting changed in between, unrecorded: the player shows a cut)
+//   3. when header.painting, the painting as it is now (a .paletta project file)
 
 import { crc32 } from '../projectFile.js';
 
 const MAGIC = 'PREC';
 const VERSION = 2;
+const BUNDLE = 3;
 const SECTIONS = { 1: 4, 2: 5 };
+const MAX_SEGMENTS = 1 << 16;
 const MAX_HEADER = 1 << 20;
 const MAX_SECTION_BYTES = 1 << 30;      // a compressed section's JSON
 const MAX_SIDE = 1 << 14;
@@ -42,6 +51,8 @@ class RecordingFileError extends Error {
  * @typedef {any[]} RecordedEvent  [t, kind, …]
  * @typedef {{header: RecordingHeader, project: Blob, ops: RecordedOp[], audio: Blob | null, events: RecordedEvent[]}} Recording
  * @typedef {Uint8Array<ArrayBuffer>} Bytes
+ * @typedef {{name: string, width: number, height: number, created: number, duration: number, version: number,
+ *            audioType: string, segments: {duration: number, continues: boolean}[], painting: boolean}} BundleHeader
  */
 
 /** @type {boolean | undefined} */
@@ -100,6 +111,19 @@ function u32(v) {
 /** @param {Bytes} payload @returns {Bytes[]} */
 function section(payload) {
     return [u32(payload.length), payload, u32(crc32(payload))];
+}
+
+/** The magic and the version. @param {number} version @returns {Bytes} */
+function fileStart(version) {
+    const head = new Uint8Array(6);
+    head.set(new TextEncoder().encode(MAGIC));
+    new DataView(head.buffer).setUint16(4, version, true);
+    return head;
+}
+
+/** @param {Blob} blob @returns {Promise<Bytes>} */
+async function bytesOf(blob) {
+    return new Uint8Array(await blob.arrayBuffer());
 }
 
 class RecordingWriter {
@@ -184,11 +208,8 @@ class RecordingWriter {
             events: { count: this._events.length, encoding, length: eventsJSON.length },
             ...this._meta,
         };
-        const head = new Uint8Array(6);
-        head.set(enc.encode(MAGIC));
-        new DataView(head.buffer).setUint16(4, VERSION, true);
         const parts = [
-            head,
+            fileStart(VERSION),
             ...section(enc.encode(JSON.stringify(header))),
             ...section(new Uint8Array(await this.project.arrayBuffer())),
             ...section(ops),
@@ -206,8 +227,8 @@ function checkStart(bytes) {
         throw new RecordingFileError('This is not a Paletta recording.');
     }
     const version = new DataView(bytes.buffer, bytes.byteOffset).getUint16(4, true);
-    if (version > VERSION) throw new RecordingFileError('This recording was made by a newer version of Paletta.');
-    if (!SECTIONS[version]) throw new RecordingFileError('This recording version (' + version + ') is not supported.');
+    if (version > BUNDLE) throw new RecordingFileError('This recording was made by a newer version of Paletta.');
+    if (!SECTIONS[version] && version !== BUNDLE) throw new RecordingFileError('This recording version (' + version + ') is not supported.');
     return version;
 }
 
@@ -262,9 +283,25 @@ function checkHeader(h, version) {
                                       _ops: { encoding: op.encoding, length: op.length } }) };
 }
 
+/** @param {any} h @returns {BundleHeader} */
+function checkBundleHeader(h) {
+    const time = (/** @type {any} */ v) => typeof v === 'number' && Number.isFinite(v) && v >= 0;
+    const segs = h && h.segments;
+    const ok = h && typeof h === 'object' && typeof h.name === 'string' &&
+               isInt(h.width, 1, MAX_SIDE) && isInt(h.height, 1, MAX_SIDE) && typeof h.created === 'number' &&
+               time(h.duration) && typeof h.painting === 'boolean' &&
+               Array.isArray(segs) && segs.length >= 1 && segs.length <= MAX_SEGMENTS &&
+               segs.every((/** @type {any} */ s, /** @type {number} */ i) => s && time(s.duration) && typeof s.continues === 'boolean' && !(i === 0 && s.continues));
+    if (!ok) throw new RecordingFileError('The recording is damaged: its header is invalid.');
+    return { name: h.name, width: h.width, height: h.height, created: h.created, duration: h.duration, version: BUNDLE,
+             audioType: '', segments: segs.map((/** @type {any} */ s) => ({ duration: s.duration, continues: s.continues })),
+             painting: h.painting };
+}
+
 /**
- * The header only: reads the first bytes of the file, not the whole of it.
- * @param {Blob} blob @returns {Promise<RecordingHeader>}
+ * The header only: reads the first bytes of the file, not the whole of it. A bundle (version 3) has its
+ * own header (BundleHeader).
+ * @param {Blob} blob @returns {Promise<any>} RecordingHeader, or BundleHeader
  */
 async function readRecordingInfo(blob) {
     const start = new Uint8Array(await blob.slice(0, 10).arrayBuffer());
@@ -277,19 +314,76 @@ async function readRecordingInfo(blob) {
     }
     const bytes = new Uint8Array(await blob.slice(0, 10 + length + 4).arrayBuffer());
     const s = readSection(bytes, 6, MAX_HEADER);
-    const header = /** @type {any} */ (checkHeader(parseJSON(bytes.subarray(s.start, s.end), 'header'), version));
+    const json = parseJSON(bytes.subarray(s.start, s.end), 'header');
+    if (version === BUNDLE) return checkBundleHeader(json);
+    const header = /** @type {any} */ (checkHeader(json, version));
     delete header._events;
     delete header._ops;
     return header;
 }
 
 /**
- * Reads and checks the whole file. Rejects with a RecordingFileError whose message can be shown.
+ * One file for a painting's recordings (its sittings, in order), and the painting with them when given.
+ * @param {{name?: string, width?: number, height?: number, created?: number}} meta  the first segment's by default
+ * @param {{blob: Blob, continues?: boolean}[]} segments  version 1 or 2 files
+ * @param {Blob | null} [painting]  a .paletta project file
+ * @returns {Promise<Blob>}
+ */
+async function writeRecordingBundle(meta, segments, painting = null) {
+    if (!segments.length || segments.length > MAX_SEGMENTS) throw new Error('writeRecordingBundle: 1 to ' + MAX_SEGMENTS + ' segments');
+    const infos = await Promise.all(segments.map((s) => readRecordingInfo(s.blob)));
+    if (infos.some((i) => i.version === BUNDLE)) throw new Error('writeRecordingBundle: a segment is a bundle');
+    const first = infos[0];
+    const header = {
+        name: meta.name || first.name, width: meta.width || first.width, height: meta.height || first.height,
+        created: meta.created || first.created,
+        duration: infos.reduce((n, i) => n + i.duration, 0),
+        segments: infos.map((i, k) => ({ duration: i.duration, continues: k > 0 && !!segments[k].continues })),
+        painting: !!painting,
+    };
+    const parts = [fileStart(BUNDLE), ...section(new TextEncoder().encode(JSON.stringify(header)))];
+    for (const s of segments) parts.push(...section(await bytesOf(s.blob)));
+    if (painting) parts.push(...section(await bytesOf(painting)));
+    return new Blob(parts, { type: 'application/x-paletta-recording' });
+}
+
+/**
+ * Any recording file, split: its segments (one for a version 1 or 2 file, the file itself) and the
+ * painting a bundle carries. Checks the bundle's checksums; a segment is read (and checked) by readRecording.
+ * @param {Blob} blob
+ * @returns {Promise<{info: any, segments: {blob: Blob, duration: number, continues: boolean}[], painting: Blob | null}>}
+ */
+async function readRecordingFile(blob) {
+    const info = await readRecordingInfo(blob);
+    if (info.version !== BUNDLE) return { info, segments: [{ blob, duration: info.duration, continues: false }], painting: null };
+    const bytes = await bytesOf(blob);
+    let at = readSection(bytes, 6, MAX_HEADER).end + 4;
+    const segments = [];
+    for (const s of info.segments) {
+        const r = readSection(bytes, at);
+        if (checkStart(bytes.subarray(r.start, r.end)) === BUNDLE) throw new RecordingFileError('The recording is damaged: a part of it is invalid.');
+        segments.push({ blob: blob.slice(r.start, r.end, 'application/x-paletta-recording'), duration: s.duration, continues: s.continues });
+        at = r.end + 4;
+    }
+    let painting = null;
+    if (info.painting) {
+        const r = readSection(bytes, at);
+        painting = blob.slice(r.start, r.end, 'application/octet-stream');
+        at = r.end + 4;
+    }
+    if (at !== bytes.length) throw new RecordingFileError('The recording is damaged: it has extra data at the end.');
+    return { info, segments, painting };
+}
+
+/**
+ * Reads and checks the whole file (one recording: version 1 or 2; readRecordingFile splits a bundle).
+ * Rejects with a RecordingFileError whose message can be shown.
  * @param {Blob} blob @returns {Promise<Recording>}
  */
 async function readRecording(blob) {
     const bytes = new Uint8Array(await blob.arrayBuffer());
     const version = checkStart(bytes);
+    if (version === BUNDLE) throw new RecordingFileError('This file holds several recordings: import it in the gallery.');
     const ranges = [];
     let at = 6;
     for (let i = 0; i < SECTIONS[version]; i++) {
@@ -352,4 +446,4 @@ async function isRecordingFile(blob) {
     return start.length === 4 && String.fromCharCode(start[0], start[1], start[2], start[3]) === MAGIC;
 }
 
-export { RecordingWriter, readRecording, readRecordingInfo, isRecordingFile, RecordingFileError };
+export { RecordingWriter, readRecording, readRecordingInfo, readRecordingFile, writeRecordingBundle, isRecordingFile, RecordingFileError };

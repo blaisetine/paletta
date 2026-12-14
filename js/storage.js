@@ -5,10 +5,15 @@
 //
 // Database "Paletta", version 2:
 //   projects  id → {id, name, width, height, created, modified, size, thumb, source?}  (what the gallery lists)
-//             a recording: the same fields plus {kind: 'recording', duration (ms), audioType}; its thumb is
-//             the PNG of the final frame (null when imported, until the player first reaches the end).
+//             a recording: the same fields plus {kind: 'recording', duration (ms, all segments), audioType,
+//             segments: [{key, duration, continues, size}], finalHash, painting}; its thumb is the PNG of
+//             the final frame (null when imported, until the player first reaches the end). A segment is a
+//             sitting: a recording file of its own under `key` in files (the first under the id), so going
+//             on with a recording adds a file and rewrites none. `finalHash`: the picture the last segment
+//             ends on (canvas.js pictureHash). `painting`: the id of the painting recorded, or null.
+//             Before segments, a recording was one file under its id (segmentsOf reads it so).
 //             No `kind`: a project.
-//   files     id → the project file Blob (v1, or v0 from before Phase 2), or the recording file Blob
+//   files     id → the project file Blob (v1, or v0 from before Phase 2); key → a recording segment's file
 //   settings  key → any structured-clonable value
 //   Projects  the version 1 store: read by the migration, never written or deleted here
 //
@@ -27,7 +32,9 @@ const STORES = ['projects', 'files', 'settings'];
 /**
  * @typedef {{id: number, name: string, width: number, height: number, created: number, modified: number,
  *            size: number, thumb: Blob | null, source?: string,
- *            kind?: 'recording', duration?: number, audioType?: string}} ProjectRecord
+ *            kind?: 'recording', duration?: number, audioType?: string, segments?: Segment[],
+ *            finalHash?: number | null, painting?: number | null}} ProjectRecord
+ * @typedef {{key: number | string, duration: number, continues: boolean, size: number}} Segment
  * @typedef {{imported: number, unreadable: number}} MigrationReport
  */
 
@@ -46,6 +53,15 @@ function completion(tx) {
         tx.onerror = () => reject(tx.error);
         tx.onabort = () => reject(tx.error || new DOMException('The write was cancelled.', 'AbortError'));
     });
+}
+
+/**
+ * A recording's segments, in order; a recording from before segments is one, under its id.
+ * @param {ProjectRecord} record @returns {Segment[]}
+ */
+function segmentsOf(record) {
+    return Array.isArray(record.segments) ? record.segments
+        : [{ key: record.id, duration: record.duration || 0, continues: false, size: record.size || 0 }];
 }
 
 // A millisecond timestamp from 2001–2286, as the old app used for ids.
@@ -152,34 +168,89 @@ class ProjectStore {
         return record;
     }
 
+    /** @param {number} id @returns {Promise<ProjectRecord | undefined>} */
+    record(id) {
+        return result(this.tx(['projects'], 'readonly').objectStore('projects').get(id));
+    }
+
     /**
-     * Stores a recording file (validated by reading its header) under `id`, or a new id when null.
+     * Adds a segment (a version 1 or 2 recording file, validated by reading its header) to the recording
+     * `id`, or starts a new recording with it when `id` is null or no longer stored.
      * @param {number | null} id @param {Blob} blob
-     * @param {{thumb?: Blob | null, name?: string, modified?: number}} [extra]  thumb: PNG of the final frame
+     * @param {{thumb?: Blob | null, name?: string, modified?: number, continues?: boolean, painting?: number | null}} [extra]
+     *        thumb: PNG of the final frame; continues: the segment starts on the picture the last one ended on
      * @returns {Promise<ProjectRecord>}
      */
-    async saveRecording(id, blob, extra = {}) {
+    async addSegment(id, blob, extra = {}) {
         const info = await readRecordingInfo(blob);
+        if (info.segments) throw new Error('addSegment: one recording at a time, not a bundle');
+        const old = (id === null) ? undefined : await this.record(id);
+        const rid = old ? old.id : await this.__newId();
+        const segments = old ? segmentsOf(old).slice() : [];
+        const key = segments.length ? rid + '/' + segments.length : rid;
+        segments.push({ key, duration: info.duration, continues: !!(old && extra.continues), size: blob.size });
         /** @type {ProjectRecord} */
         const record = {
-            id: (id === null) ? await this.__newId() : id,
-            kind: 'recording',
-            name: extra.name || info.name, width: info.width, height: info.height,
-            created: info.created, modified: extra.modified || Date.now(),
-            size: blob.size, thumb: extra.thumb || null,
-            duration: info.duration, audioType: info.audioType
+            id: rid, kind: 'recording',
+            name: extra.name || (old && old.name) || info.name, width: info.width, height: info.height,
+            created: old ? old.created : info.created, modified: extra.modified || Date.now(),
+            size: segments.reduce((n, s) => n + s.size, 0),
+            thumb: (extra.thumb !== undefined) ? extra.thumb : (old ? old.thumb : null),
+            duration: segments.reduce((n, s) => n + s.duration, 0),
+            audioType: info.audioType || (old && old.audioType) || '',
+            segments, finalHash: info.finalHash,
+            painting: (extra.painting !== undefined) ? extra.painting : ((old && old.painting) || null)
         };
         const tx = this.tx(['projects', 'files'], 'readwrite');
-        tx.objectStore('files').put(blob, record.id);
-        tx.objectStore('projects').put(record, record.id);
+        tx.objectStore('files').put(blob, key);
+        tx.objectStore('projects').put(record, rid);
         await completion(tx);
         return record;
     }
 
-    /** @param {number} id */
+    /**
+     * Stores a recording file as a new recording of one segment.
+     * @param {Blob} blob @param {{thumb?: Blob | null, name?: string, modified?: number, painting?: number | null}} [extra]
+     */
+    saveRecording(blob, extra = {}) {
+        return this.addSegment(null, blob, extra);
+    }
+
+    /**
+     * A recording's segment files, in order. Rejects when one is no longer stored.
+     * @param {ProjectRecord} record @returns {Promise<Blob[]>}
+     */
+    async loadRecording(record) {
+        const files = this.tx(['files'], 'readonly').objectStore('files');
+        const blobs = await Promise.all(segmentsOf(record).map((s) => result(files.get(s.key))));
+        if (blobs.some((b) => !b)) throw new Error('This recording is no longer stored.');
+        return /** @type {Blob[]} */ (blobs);
+    }
+
+    /**
+     * Changes a recording's picture, name or painting. Resolves to the record, or null when it is gone.
+     * @param {number} id @param {{thumb?: Blob | null, name?: string, painting?: number | null}} fields
+     * @returns {Promise<ProjectRecord | null>}
+     */
+    async updateRecording(id, fields) {
+        const old = await this.record(id);
+        if (!old || old.kind !== 'recording') return null;
+        const record = { ...old };
+        if (fields.thumb !== undefined) record.thumb = fields.thumb;
+        if (fields.name !== undefined) record.name = fields.name;
+        if (fields.painting !== undefined) record.painting = fields.painting;
+        const tx = this.tx(['projects'], 'readwrite');
+        tx.objectStore('projects').put(record, id);
+        await completion(tx);
+        return record;
+    }
+
+    /** A painting, or a recording with all its segments. @param {number} id */
     async remove(id) {
+        const old = await this.record(id);
+        const keys = (old && old.kind === 'recording') ? segmentsOf(old).map((s) => s.key) : [id];
         const tx = this.tx(['projects', 'files'], 'readwrite');
-        tx.objectStore('files').delete(id);
+        for (const key of keys) tx.objectStore('files').delete(key);
         tx.objectStore('projects').delete(id);
         await completion(tx);
     }
@@ -269,4 +340,4 @@ async function readAllEntries(root) {
     }
 }
 
-export { ProjectStore, StorageUnavailableError };
+export { ProjectStore, StorageUnavailableError, segmentsOf };

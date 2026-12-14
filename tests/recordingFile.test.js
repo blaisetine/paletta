@@ -1,6 +1,6 @@
 // Recording container (.paletta-rec): round trip, header-only reads, and rejection of damaged files.
 import { describe, it, expect } from 'vitest';
-import { RecordingWriter, readRecording, readRecordingInfo, isRecordingFile, RecordingFileError } from '../js/recording/recordingFile.js';
+import { RecordingWriter, readRecording, readRecordingInfo, readRecordingFile, writeRecordingBundle, isRecordingFile, RecordingFileError } from '../js/recording/recordingFile.js';
 import { crc32 } from '../js/projectFile.js';
 
 const PROJECT = new Blob([new Uint8Array([0x50, 0x4c, 0x54, 0x41, 1, 0, 0, 0, 9, 8, 7, 6, 5])]);
@@ -155,8 +155,10 @@ describe('damaged recordings are rejected with a readable error', () => {
     const bytes = await bytesOf(await make());
     const bad = bytes.slice(); bad[0] = 0x51;
     await rejects(new Blob([bad]), /not a Paletta recording/);
-    const newer = bytes.slice(); newer[4] = 3;
+    const newer = bytes.slice(); newer[4] = 4;
     await rejects(new Blob([newer]), /newer version/);
+    const bundle = bytes.slice(); bundle[4] = 3;                  // a bundle is split by readRecordingFile
+    await rejects(new Blob([bundle]), /several recordings/);
     const zero = bytes.slice(); zero[4] = 0;
     await rejects(new Blob([zero]), /not supported/);
     await rejects(new Blob([new Uint8Array([0x50, 0x52])]), /too short/);
@@ -190,5 +192,76 @@ describe('damaged recordings are rejected with a readable error', () => {
     await rejects(container([utf8({ ...HEADER, opCount: 2 }), good[1], utf8([{ t: 5, op: { kind: 'a' } }, { t: 1, op: { kind: 'b' } }]), good[3]]),
                   /operation is invalid/);
     await rejects(container(good.slice(0, 3)), /cut short/);
+  });
+});
+
+describe('version 3: a bundle of segments, with the painting', () => {
+  const PAINTING = new Blob([new Uint8Array([0x50, 0x4c, 0x54, 0x41, 1, 0, 0, 0, 42, 43, 44])]);
+
+  async function segment({ duration, audio = false, name = 'sitting' }) {
+    const w = new RecordingWriter({ name, width: 320, height: 200, audio });
+    w.start(PROJECT);
+    w.addOp(OPS[0], 0);
+    w.addOp(OPS[1], duration / 2);
+    return w.finish({ audioBlob: AUDIO, audioType: AUDIO.type, duration });
+  }
+
+  it('keeps every segment byte for byte, their continuity and the painting; each segment reads alone', async () => {
+    const a = await segment({ duration: 1000, audio: true, name: 'Portrait' }), b = await segment({ duration: 2500 }), c = await segment({ duration: 400 });
+    const bundle = await writeRecordingBundle({}, [{ blob: a }, { blob: b, continues: true }, { blob: c, continues: false }], PAINTING);
+    expect(await isRecordingFile(bundle)).toBe(true);
+    const info = await readRecordingInfo(bundle);
+    expect(info).toMatchObject({ version: 3, name: 'Portrait', width: 320, height: 200, duration: 3900, painting: true,
+                                 segments: [{ duration: 1000, continues: false }, { duration: 2500, continues: true }, { duration: 400, continues: false }] });
+    const parts = await readRecordingFile(bundle);
+    expect(parts.segments.length).toBe(3);
+    for (const [i, blob] of [a, b, c].entries()) expect(await bytesOf(parts.segments[i].blob)).toEqual(await bytesOf(blob));
+    expect(parts.segments.map(s => s.continues)).toEqual([false, true, false]);
+    expect(await bytesOf(parts.painting)).toEqual(await bytesOf(PAINTING));
+    const first = await readRecording(parts.segments[0].blob);
+    expect(await bytesOf(first.audio)).toEqual(await bytesOf(AUDIO));
+    expect((await readRecording(parts.segments[1].blob)).header.duration).toBe(2500);
+    await rejects(bundle, /several recordings/);
+  });
+
+  it('the first segment never continues; without a painting there is none; a plain file is one segment', async () => {
+    const a = await segment({ duration: 10 });
+    const parts = await readRecordingFile(await writeRecordingBundle({ name: 'n' }, [{ blob: a, continues: true }]));
+    expect(parts.segments.map(s => s.continues)).toEqual([false]);
+    expect(parts.painting).toBe(null);
+    expect(parts.info.name).toBe('n');
+    const plain = await readRecordingFile(a);
+    expect(plain.segments.length).toBe(1);
+    expect(plain.segments[0].blob).toBe(a);
+    expect(plain.painting).toBe(null);
+    await expect(writeRecordingBundle({}, [])).rejects.toThrow();
+    await expect(writeRecordingBundle({}, [{ blob: await writeRecordingBundle({}, [{ blob: a }]) }])).rejects.toThrow(/bundle/);
+  });
+
+  it('damaged bundles are refused (known-bad inputs)', async () => {
+    const a = await segment({ duration: 100 }), b = await segment({ duration: 200 });
+    const A = await bytesOf(a), B = await bytesOf(b), P = await bytesOf(PAINTING);
+    const head = (h) => utf8({ name: 'x', width: 10, height: 10, created: 1, duration: 300, painting: false,
+                               segments: [{ duration: 100, continues: false }, { duration: 200, continues: true }], ...h });
+    const split = (blob) => readRecordingFile(blob).then(() => null, (e) => e);
+    const refused = async (blob, pattern) => {
+      const e = await split(blob);
+      expect(e).toBeInstanceOf(RecordingFileError);
+      expect(e.message).toMatch(pattern);
+    };
+    expect((await readRecordingFile(container([head(), A, B], 3))).segments.length).toBe(2);            // the control passes
+    expect((await readRecordingFile(container([head({ painting: true }), A, B, P], 3))).painting).not.toBe(null);
+    await refused(container([head({ segments: [{ duration: 100, continues: true }] }), A], 3), /header is invalid/);
+    await refused(container([head({ segments: [] })], 3), /header is invalid/);
+    await refused(container([head({ segments: [{ duration: -1, continues: false }] }), A], 3), /header is invalid/);
+    await refused(container([head({ painting: 'yes' }), A, B], 3), /header is invalid/);
+    await refused(container([head(), A], 3), /cut short/);                                                  // a segment missing
+    await refused(container([head({ painting: true }), A, B], 3), /cut short/);                             // the painting missing
+    await refused(container([head(), A, B, P], 3), /extra data/);
+    await refused(container([head(), A, await bytesOf(container([head(), A, B], 3))], 3), /part of it is invalid/);
+    await refused(container([head(), A, new Uint8Array([1, 2, 3, 4, 5, 6, 7])], 3), /not a Paletta recording/);
+    const good = await bytesOf(container([head(), A, B], 3));
+    const flipped = good.slice(); flipped[good.length - 20] ^= 4;
+    await refused(new Blob([flipped]), /checksum/);
   });
 });

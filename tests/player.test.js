@@ -11,7 +11,7 @@ import { LayerActions } from '../js/collab/layerActions.js';
 import { wire } from '../js/collab/canvas.js';
 import { encodeProject } from '../js/projectFile.js';
 import { RecordingWriter, readRecording } from '../js/recording/recordingFile.js';
-import { ReplayEngine, RecordingPlayer } from '../js/recording/player.js';
+import { ReplayEngine, RecordingPlayer, EventTrack } from '../js/recording/player.js';
 import { TouchEvent } from '../js/touch.js';
 
 const W = 96, H = 64;
@@ -239,5 +239,122 @@ describe('recording player', () => {
     expect(hashOf(again)).toBe(timeline[8].hash);
     await engine.seek(1e9);
     expect(hashOf(again)).toBe(timeline[timeline.length - 1].hash);
+  });
+});
+
+// A sitting: a new recording of the host's canvas as it is now (a new session numbering its operations from
+// a mark), with `strokes` painted during it. Times are the sitting's own; the timeline has the hash after each.
+async function sitting(host, strokes, { events = [], start = null } = {}) {
+  join(host, 'h');
+  const d = host.device;
+  const writer = new RecordingWriter({ name: 'Sitting', width: W, height: H });
+  let seq = 0, t = 0;
+  const mark = { kind: 'mark', id: host.sync.nextId(), seq: ++seq };
+  host.sync.applyNumbered(mark);
+  writer.start(await encodeProject({ name: 'recording', width: W, height: H, bgColor: d.bgColor,
+    layers: d.layers.map(l => ({ opacity: l.canonicalOpacity, blendMode: l.blendMode, visible: l.visible, locked: l.locked,
+                                 colorBuffer: l.colorBuffer.slice(), ID: l.ID })) }, null));
+  writer.addOp(wire(mark), 0);
+  const timeline = [{ t: 0, hash: hashOf(host) }];
+  t = 100;
+  for (const st of strokes) {
+    const op = paint(host, st);
+    op.seq = ++seq;
+    host.sync.applyNumbered(op);
+    writer.addOp(wire(op), t);
+    timeline.push({ t, hash: hashOf(host) });
+    t += 150;
+  }
+  writer.setEvents(events);
+  if (start) writer.setMeta({ start });
+  const duration = t + 200;
+  return { blob: await writer.finish({ duration }), timeline, duration };
+}
+
+// Three sittings: the second starts where the first ended, the painting changes unrecorded before the third.
+async function threeSittings() {
+  const host = studio();
+  const L0 = host.device.layers[0].ID, L1 = host.device.layers[1].ID;
+  const a = await sitting(host, [{ color: 0xff0000, layerId: L0, pts: [[2, 10], [60, 14]] },
+                                 { color: 0x0000ff, layerId: L1, pts: [[6, 40], [70, 18]] }]);
+  const b = await sitting(host, [{ color: 0x00c000, layerId: L0, pts: [[10, 40], [80, 30]], size: 14 }]);
+  join(host, 'x');                                                              // painted without recording
+  const between = paint(host, { color: 0x804020, layerId: L1, pts: [[0, 0], [95, 63]], size: 6 });
+  between.seq = 1;
+  host.sync.applyNumbered(between);
+  const c = await sitting(host, [{ color: 0xffff00, layerId: L1, pts: [[30, 2], [40, 60]], tool: PaintTool.KNIFE },
+                                 { color: 0x101010, layerId: L0, pts: [[50, 5], [52, 55]], tool: PaintTool.PENCIL, size: 3 }]);
+  const offsets = [0, a.duration, a.duration + b.duration];
+  const timeline = [a, b, c].flatMap((s, k) => s.timeline.map(e => ({ t: e.t + offsets[k], hash: e.hash })));
+  const recs = [await readRecording(a.blob), await readRecording(b.blob), await readRecording(c.blob)];
+  return { a, b, c, offsets, timeline, recs, duration: offsets[2] + c.duration, final: hashOf(host) };
+}
+
+describe('a recording in segments (sittings)', () => {
+  it('plays the segments back to back: straight through and by seeking, each segment from its own start', async () => {
+    const { a, b, c, offsets, timeline, recs, duration, final } = await threeSittings();
+    expect(b.timeline[0].hash).toBe(a.timeline[a.timeline.length - 1].hash);     // the second goes on from the first
+    expect(c.timeline[0].hash).not.toBe(b.timeline[b.timeline.length - 1].hash); // the third does not
+    const p = studio();
+    const engine = new ReplayEngine(p.device, { segments: recs, continues: [false, true, false] });
+    expect(engine.duration).toBe(duration);
+    expect(engine.segments.map(s => s.offset)).toEqual(offsets);
+    expect(engine.segments.map(s => s.continues)).toEqual([false, true, false]);
+    await engine.load();
+    for (const [i, e] of timeline.entries()) {
+      await engine.advanceTo(e.t);
+      expect(hashOf(p), `straight, event ${i} at ${e.t}`).toBe(expectedAt(timeline, e.t));
+    }
+    await engine.advanceTo(duration);
+    expect(hashOf(p)).toBe(final);
+    expect(engine.seg).toBe(2);
+    const times = [duration, 0, offsets[1], offsets[2] - 1, offsets[2], offsets[1] + 100, 50, offsets[2] + 250, offsets[1] - 1, 1e9, -5];
+    for (const t of times) {
+      await engine.seek(t);
+      expect(hashOf(p), `seek ${t}`).toBe(expectedAt(timeline, Math.max(0, Math.min(duration, t))));
+      expect(engine.time).toBe(Math.max(0, Math.min(duration, t)));
+    }
+    // advance() alone stops at a segment's end and asks for the next one
+    await engine.seek(offsets[1] - 1);
+    engine.advance(offsets[1] + 120);
+    expect(engine.pending).toBe(true);
+    expect(engine.seg).toBe(0);
+    expect(engine.time).toBe(offsets[1]);
+  });
+
+  it('the player opens the segments: one cut mark (where the painting changed unrecorded), the last frame at the end', async () => {
+    const { a, b, c, offsets, duration, final } = await threeSittings();
+    const p = studio();
+    const player = new RecordingPlayer({ device: p.device, history: p.history, gallery: { current: null },
+                                         historyPrev: { enable() {} }, historyNext: { enable() {} } });
+    await player.open([a.blob, b.blob, c.blob], { id: 3, continues: [false, true, false] });
+    expect(player.duration).toBe(duration);
+    const cuts = player.el.bar.getElementsByClassName('player-cut');
+    expect(cuts.length).toBe(1);
+    expect(parseFloat(cuts[0].style.left)).toBeCloseTo(100 * offsets[2] / duration, 5);
+    await player.seek(duration);
+    expect(hashOf(p)).toBe(final);
+    player.close();
+    expect(player.isOpen).toBe(false);
+  });
+
+  it('the event track starts each segment from its own start state, and names a cut', () => {
+    const segs = [{ header: { start: { tool: 1, color: 0x112233 } }, events: [[10, 'u', 'tool', 2], [20, 'v', 1, 0, 5, 5, 10, 10]] },
+                  { header: { start: { tool: 4, color: 0x445566 } }, events: [[5, 'u', 'color', 0x778899]] },
+                  { header: { start: { tool: 0 } }, events: [] }];
+    const track = EventTrack.of(segs, [0, 100, 300], [false, true, false]);
+    track.advance(50);
+    expect(track.tool).toBe(2);
+    track.advance(100);
+    expect([track.tool, track.color]).toEqual([4, 0x445566]);
+    expect((track.caption() || { text: '' }).text).not.toMatch(/changed between/);   // it goes on: no cut
+    track.advance(105);
+    expect(track.color).toBe(0x778899);
+    expect(track.view[0]).toBe(20);                     // the view stays until the next one
+    track.advance(300);
+    expect(track.tool).toBe(0);
+    expect(track.caption().text).toMatch(/changed between/);
+    track.advance(150);                                 // back: from the first segment's start again
+    expect([track.tool, track.color]).toEqual([4, 0x778899]);
   });
 });

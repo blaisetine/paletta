@@ -3,7 +3,8 @@
 import * as utils from './utils.js';
 import { Globals } from './settings.js';
 import { decodeProject } from './projectFile.js';
-import { isRecordingFile } from './recording/recordingFile.js';
+import { isRecordingFile, readRecordingFile, readRecordingInfo, writeRecordingBundle } from './recording/recordingFile.js';
+import { segmentsOf } from './storage.js';
 import { RecordingPlayer, formatTime } from './recording/player.js';
 import { finalSaving } from './collab/canvas.js';
 import { toast, describeError } from './ui/toast.js';
@@ -27,6 +28,8 @@ var Gallery = function () {
     this.menuEdit = null;
     this.menuExport = null;
     this.menuExportRec = null;      // the export menu of a recording
+    this.playButton = null;         // the edit menu's Play: a painting's recording
+    this.recButtons = [];           // the export menu's buttons for a painting's recording
     this.player = null;             // the RecordingPlayer, made on first use
     this.shareButton = null;
     this.shareFile = null;          // the PNG of the painting the export menu is open for
@@ -114,6 +117,7 @@ Gallery.prototype.init = function () {
     this.menuEdit = document.getElementById('gallery-edit');
     this.menuExport = document.getElementById('gallery-export');
     this.menuExportRec = this.__makeRecordingExportMenu();
+    this.__makeRecordingButtons();
     this.newProjBgColor = document.getElementById('gallery-color');
     this.newProjWidth   = document.getElementById('gallery-width');
     this.newProjHeight  = document.getElementById('gallery-height');
@@ -137,7 +141,18 @@ Gallery.prototype.init = function () {
     //--
     if (app.storage.available) {
         app.storage.list().then(function (records) {
-            records.forEach(function (record) { that.files.appendChild(that.__makeProjectFile(null, record).thumb); });
+            // a recording of a stored painting is played from the painting's tile; the newest, when several
+            var paintings = new Set(), linked = {};
+            records.forEach(function (r) { if (r.kind !== 'recording') paintings.add(r.id); });
+            records.forEach(function (r) {
+                if (r.kind === 'recording' && r.painting && paintings.has(r.painting) && !linked[r.painting]) linked[r.painting] = r;
+            });
+            records.forEach(function (record) {
+                if (record.kind === 'recording' && linked[record.painting] === record) {
+                    return;
+                }
+                that.files.appendChild(that.__makeProjectFile(null, record, linked[record.id] || null).thumb);
+            });
         }, function (e) {
             toast(describeError(e), {kind: 'error'});
         });
@@ -222,19 +237,27 @@ Gallery.prototype.close = function () {
 };
 
 // A gallery tile for a stored project record, or the "new project" tile when record is null.
-// Reuses `project` (and its tile's place) when given.
-Gallery.prototype.__makeProjectFile = function (project, record) {
+// Reuses `project` (and its tile's place) when given. `linked`: the painting's recording record (by
+// default the one `project` had), played from a mark on the tile.
+Gallery.prototype.__makeProjectFile = function (project, record, linked) {
     //--
     var thumb;
     var img;
     var url = '';
+    var process = null;
+    if (linked === undefined) {
+        linked = (project && project.recording) || null;
+    }
 
     //--
     if (record) {
         url = record.thumb ? URL.createObjectURL(record.thumb) : '';
         var recording = (record.kind === 'recording');
+        if (recording) {
+            linked = null;
+        }
         thumb = document.createElement('div');
-        thumb.className = recording ? 'fileItem is-recording' : 'fileItem';
+        thumb.className = recording ? 'fileItem is-recording' : linked ? 'fileItem has-recording' : 'fileItem';
 
         img = document.createElement('div');
         if (url) {
@@ -247,6 +270,13 @@ Gallery.prototype.__makeProjectFile = function (project, record) {
             mark.className = 'fileItem-play';
             mark.setAttribute('aria-hidden', 'true');
             img.appendChild(mark);
+        } else if (linked) {
+            process = document.createElement('span');
+            process.className = 'fileItem-process';
+            process.setAttribute('role', 'button');
+            process.setAttribute('aria-label', 'Play how it was painted');
+            process.title = 'Play how it was painted (' + formatTime(linked.duration || 0) + ')';
+            img.appendChild(process);
         }
 
         var desc = document.createElement('p');
@@ -277,10 +307,15 @@ Gallery.prototype.__makeProjectFile = function (project, record) {
     project.img    = img;
     project.kind   = (record && record.kind) || 'project';
     project.record = record;
+    project.recording = linked || null;
 
     img.__project = project;
     if (mark) {
         mark.__project = project;
+    }
+    if (process) {
+        process.__project = project;
+        process.__play = true;
     }
 
     return project;
@@ -332,6 +367,7 @@ Gallery.prototype.__onSelectProject = function (project) {
         if (project.id) {
             this.active_project = project;
             this.active_menu = this.menuEdit;
+            this.playButton.style.display = project.recording ? '' : 'none';
         } else {
             this.active_project = null;
             this.active_menu = this.menuNew;
@@ -387,7 +423,9 @@ Gallery.prototype.__onThumbNailTouch = function (event) {
             break;                      // released over something else: no click
         }
         if (!this.menuVisible) {
-            if (project.id) {
+            if (event.target.__play && project.recording) {
+                this.__openRecording(this.__recordingOf(project));
+            } else if (project.id) {
                 this.userOpen = true;
                 this.__openProject();
             } else {
@@ -576,6 +614,7 @@ Gallery.prototype.__delete = function () {
     var project = this.selected_project;
 
     //--
+    var linked = project.recording;
     app.storage.remove(project.id).then(function () {
         if (that.current && that.current.id === project.id) {
             // the open painting's record is gone: the next save creates a new one
@@ -584,9 +623,18 @@ Gallery.prototype.__delete = function () {
         if (project.url) {
             URL.revokeObjectURL(project.url);
         }
+        var place = project.thumb.nextSibling;
         that.files.removeChild(project.thumb);
         that.__onSelectProject(null);
-    }, function (e) {
+        if (linked) {
+            // its recording stays, on a tile of its own
+            return app.storage.updateRecording(linked.id, {painting: null}).then(function (record) {
+                if (record) {
+                    that.files.insertBefore(that.__makeProjectFile(null, record).thumb, place);
+                }
+            });
+        }
+    }).catch(function (e) {
         toast(describeError(e), {kind: 'error'});
     });
 };
@@ -698,6 +746,7 @@ Gallery.prototype.__export = function () {
             var canShare = !!(navigator.canShare && navigator.canShare({files: [file]}));
             that.shareFile = file;
             that.shareButton.style.display = canShare ? '' : 'none';
+            that.recButtons.forEach(function (b) { b.style.display = project.recording ? '' : 'none'; });
             if (that.active_menu) {
                 that.active_menu.style.display = 'none';
             }
@@ -767,6 +816,10 @@ Gallery.prototype.saveCopy = async function(device, name) {
 };
 
 // ── recordings ──────────────────────────────────────────────────────────────
+//
+// A recording of a stored painting (its `painting` field) is played from the painting's tile and exported
+// from the painting's menu; a recording without one (imported alone, or its painting erased) has a tile of
+// its own. A recording made on a painting that has one goes on with it: a segment per sitting.
 
 // The export menu of a recording: the recording file, or a video made from it.
 Gallery.prototype.__makeRecordingExportMenu = function () {
@@ -776,20 +829,62 @@ Gallery.prototype.__makeRecordingExportMenu = function () {
     menu.id = 'gallery-export-recording';
     menu.className = 'gallery-menu';
     menu.style.display = 'none';
-    [['gallery-export-rec-btn', 'Recording file', function () { that.__downloadRecording(); }],
-     ['gallery-export-video-btn', 'Video', function () { that.__exportVideo(); }]].forEach(function (b) {
-        var button = document.createElement('button');
-        button.id = b[0];
-        button.className = 'button';
-        button.type = 'button';
-        button.textContent = b[1];
-        button.addEventListener('click', b[2], false);
-        menu.appendChild(button);
+    [['gallery-export-rec-btn', 'Recording file', function () { that.__downloadRecording(that.active_project); }],
+     ['gallery-export-video-btn', 'Video', function () { that.__exportVideo(that.active_project); }]].forEach(function (b) {
+        menu.appendChild(that.__menuButton(b[0], b[1], b[2]));
     });
     if (this.menuExport && this.menuExport.parentNode) {
         this.menuExport.parentNode.insertBefore(menu, this.menuExport.nextSibling);
     }
     return menu;
+};
+
+Gallery.prototype.__menuButton = function (id, text, run) {
+    //--
+    var button = document.createElement('button');
+    button.id = id;
+    button.className = 'button';
+    button.type = 'button';
+    button.textContent = text;
+    button.addEventListener('click', run, false);
+    return button;
+};
+
+// A painting's recording: Play in its menu; the painting with it, the recording alone and a video in its
+// export menu (shown for a painting that has one).
+Gallery.prototype.__makeRecordingButtons = function () {
+    //--
+    var that = this;
+    var open = document.getElementById('gallery-open-btn');
+    this.playButton = this.__menuButton('gallery-play-btn', 'Play', function () {
+        var project = that.active_project;
+        if (project && project.recording) {
+            that.__openRecording(that.__recordingOf(project));
+        }
+    });
+    this.playButton.style.display = 'none';
+    if (open && open.parentNode) {
+        open.parentNode.insertBefore(this.playButton, open.nextSibling);
+    }
+    var forPainting = function (run) {
+        return function () {
+            var project = that.active_project;
+            if (project && project.recording) {
+                run(project);
+            }
+        };
+    };
+    this.recButtons = [
+        this.__menuButton('gallery-export-bundle-btn', 'Project with recording', forPainting(function (p) { that.__downloadBundle(p); })),
+        this.__menuButton('gallery-export-painting-rec-btn', 'Recording', forPainting(function (p) { that.__downloadRecording(that.__recordingOf(p)); })),
+        this.__menuButton('gallery-export-painting-video-btn', 'Video', forPainting(function (p) { that.__exportVideo(that.__recordingOf(p)); }))
+    ];
+    if (this.menuExport) {
+        this.recButtons.forEach(function (b) {
+            b.style.display = 'none';
+            that.menuExport.appendChild(b);
+        });
+    }
 };
 
 Gallery.prototype.__showMenu = function (menu) {
@@ -814,48 +909,153 @@ Gallery.prototype.__projectById = function (id) {
     return null;
 };
 
-Gallery.prototype.__addTile = function (record) {
+// What the player and the exports take for a painting's recording (a recording's tile is its own).
+Gallery.prototype.__recordingOf = function (project) {
     //--
-    var project = this.__makeProjectFile(null, record);
+    if (!project || project.kind === 'recording') {
+        return project;
+    }
+    var record = project.recording;
+    return record ? {id: record.id, name: record.name, kind: 'recording', record: record, painting: project} : null;
+};
+
+// The stored recording `id`: its tile, or the painting's whose recording it is.
+Gallery.prototype.__recordingById = function (id) {
+    //--
+    var items = this.files ? this.files.children : [];
+    for (var i = 0; i < items.length; ++i) {
+        var img = items[i].getElementsByClassName('img')[0];
+        var project = img && img.__project;
+        if (project && project.kind === 'recording' && project.id === id) {
+            return project;
+        }
+        if (project && project.recording && project.recording.id === id) {
+            return this.__recordingOf(project);
+        }
+    }
+    return null;
+};
+
+/** The recording record of the stored painting `id`, or null: recording on it goes on with that one. */
+Gallery.prototype.recordingFor = function (id) {
+    //--
+    var project = (id === null || id === undefined) ? null : this.__projectById(id);
+    return (project && project.kind !== 'recording' && project.recording) || null;
+};
+
+Gallery.prototype.__addTile = function (record, linked) {
+    //--
+    var project = this.__makeProjectFile(null, record, linked);
     this.files.insertBefore(project.thumb, this.files.firstChild.nextSibling);
     return project;
 };
 
-Gallery.prototype.__importRecording = function (file) {
+// Shows a recording record: on its painting's tile when it has one there, else on a tile of its own.
+Gallery.prototype.__showRecording = function (record) {
     //--
-    var that = this;
-
-    //--
-    app.storage.saveRecording(null, file, {modified: Date.now()}).then(function (record) {
-        that.__addTile(record);
-        toast('Imported the recording “' + record.name + '”.');
-    }, function (e) {
-        toast(describeError(e), {kind: 'error'});
-    });
+    var own = this.__projectById(record.id);
+    var painting = record.painting ? this.__projectById(record.painting) : null;
+    if (painting && painting.kind !== 'recording') {
+        if (own && own.thumb.parentNode === this.files) {
+            this.files.removeChild(own.thumb);
+        }
+        this.__replaceTile(painting, painting.record, record);
+        return;
+    }
+    if (own) {
+        this.__replaceTile(own, record);
+    } else {
+        this.__addTile(record);
+    }
 };
 
-// Downloads the selected recording's file, as stored.
-Gallery.prototype.__downloadRecording = function () {
+Gallery.prototype.__replaceTile = function (project, record, linked) {
+    //--
+    var oldThumb = project.thumb;
+    this.__makeProjectFile(project, record, linked);
+    if (oldThumb.parentNode === this.files) {
+        this.files.replaceChild(project.thumb, oldThumb);
+    }
+};
+
+// A recording file: its segments become a recording (and a bundle's painting a painting, with it).
+Gallery.prototype.__importRecording = async function (file) {
+    //--
+    try {
+        var parts = await readRecordingFile(file);
+        await Promise.all(parts.segments.map(function (s) { return readRecordingInfo(s.blob); }));
+        var painting = null;
+        if (parts.painting) {
+            await decodeProject(parts.painting);
+            painting = await app.storage.save(null, parts.painting, {modified: Date.now()});
+        }
+        var record = null;
+        for (var i = 0; i < parts.segments.length; ++i) {
+            var s = parts.segments[i];
+            record = await app.storage.addSegment(record ? record.id : null, s.blob, {
+                continues: s.continues, name: parts.info.name, modified: Date.now(), painting: painting ? painting.id : null});
+        }
+        if (painting) {
+            this.__addTile(painting, record);
+            toast('Imported “' + painting.name + '” with its recording.');
+        } else {
+            this.__addTile(record);
+            toast('Imported the recording “' + record.name + '”.');
+        }
+    } catch (e) {
+        toast(describeError(e), {kind: 'error'});
+    }
+};
+
+// The recording's segment files and their continuity, from its record as stored now.
+Gallery.prototype.__loadRecording = async function (project) {
+    //--
+    var record = await app.storage.record(project.id);
+    if (!record || record.kind !== 'recording') {
+        throw new Error('This recording is no longer stored.');
+    }
+    var blobs = await app.storage.loadRecording(record);
+    return {record: record, blobs: blobs, continues: segmentsOf(record).map(function (s) { return s.continues; })};
+};
+
+// Downloads a recording: its file as stored, or one file for its segments.
+Gallery.prototype.__downloadRecording = function (project) {
     //--
     var that = this;
-    var project = this.active_project;
-
-    //--
-    app.storage.load(project.id).then(function (blob) {
-        if (!blob) {
-            throw new Error('This recording is no longer stored.');
+    this.__loadRecording(project).then(function (r) {
+        if (r.blobs.length === 1) {
+            return r.blobs[0];
         }
+        return writeRecordingBundle({name: r.record.name}, r.blobs.map(function (blob, i) { return {blob: blob, continues: r.continues[i]}; }));
+    }).then(function (blob) {
         utils.saveAs(blob, that.__fileName(project) + '.paletta-rec');
     }).catch(function (e) {
         toast(describeError(e), {kind: 'error'});
     });
 };
 
-// A video plays the recording in real time: the player shows it, with its progress and Cancel.
-Gallery.prototype.__exportVideo = function () {
+// Downloads a painting with its recording, in one file: importing it brings back both.
+Gallery.prototype.__downloadBundle = function (painting) {
     //--
     var that = this;
-    this.__openRecording(this.active_project, function () { that.player.exportAndSave(); });
+    Promise.all([app.storage.load(painting.id), this.__loadRecording(this.__recordingOf(painting))]).then(function (got) {
+        if (!got[0]) {
+            throw new Error('This painting is no longer stored.');
+        }
+        var r = got[1];
+        return writeRecordingBundle({name: r.record.name}, r.blobs.map(function (blob, i) { return {blob: blob, continues: r.continues[i]}; }), got[0]);
+    }).then(function (blob) {
+        utils.saveAs(blob, that.__fileName(painting) + '.paletta');
+    }).catch(function (e) {
+        toast(describeError(e), {kind: 'error'});
+    });
+};
+
+// A video plays the recording in real time: the player shows it, with its progress and Cancel.
+Gallery.prototype.__exportVideo = function (project) {
+    //--
+    var that = this;
+    this.__openRecording(project, function () { that.player.exportAndSave(); });
 };
 
 // The player shows the recording on the painting screen; `then` runs once it is open.
@@ -870,17 +1070,14 @@ Gallery.prototype.__openRecording = function (project, then) {
     this.__unlessUnsaved(function () {
         that.__setBusy(true);
         var progress = toast('Opening…', {timeout: 0});
-        app.storage.load(project.id).then(function (blob) {
-            if (!blob) {
-                throw new Error('This recording is no longer stored.');
-            }
+        that.__loadRecording(project).then(function (r) {
             var player = that.__player();
             that.__onSelectProject(null);
             that.gallery.style.display = 'none';
             that.mainframe.style.display = 'block';
             that.current = null;
-            player.onEnd = function () { that.__recordingEnded(project, blob); };
-            return player.open(blob, {id: project.id});
+            player.onEnd = function () { that.__recordingEnded(project, r.record); };
+            return player.open(r.blobs, {id: project.id, continues: r.continues});
         }).then(function () {
             progress.close();
             that.__setBusy(false);
@@ -915,20 +1112,19 @@ Gallery.prototype.__player = function () {
     return this.player;
 };
 
-// An imported recording has no picture until it was played to its end once: the final frame.
-Gallery.prototype.__recordingEnded = function (project, blob) {
+// An imported recording has no picture until it was played to its end once: the final frame. A painting's
+// recording shows on the painting's tile and needs none.
+Gallery.prototype.__recordingEnded = function (project, record) {
     //--
     var that = this;
-    var record = project.record;
-    if (!record || record.thumb || !app.storage.available) {
+    if (!record || record.thumb || project.painting || !app.storage.available) {
         return;
     }
     var thumb = utils.dataURItoBlob(utils.generateThumbNail(app.device.getCanvas(), Globals.GALLERY_THUMBNAIL_SIZE, 'image/png'));
-    app.storage.saveRecording(record.id, blob, {thumb: thumb, name: record.name, modified: record.modified}).then(function (saved) {
-        var oldThumb = project.thumb;
-        that.__makeProjectFile(project, saved);
-        if (oldThumb.parentNode === that.files) {
-            that.files.replaceChild(project.thumb, oldThumb);
+    app.storage.updateRecording(record.id, {thumb: thumb}).then(function (saved) {
+        var tile = that.__projectById(record.id);
+        if (saved && tile) {
+            that.__replaceTile(tile, saved);
         }
     }, function () {
         // the tile keeps its play mark without a picture
@@ -938,8 +1134,8 @@ Gallery.prototype.__recordingEnded = function (project, blob) {
 /** Opens the stored recording `id` in the player (the toast after a recording stops offers this). */
 Gallery.prototype.openRecording = function (id) {
     //--
-    var project = this.__projectById(id);
-    if (!project || project.kind !== 'recording') {
+    var project = this.__recordingById(id);
+    if (!project) {
         toast('This recording is no longer stored.', {kind: 'error'});
         return;
     }
@@ -947,11 +1143,16 @@ Gallery.prototype.openRecording = function (id) {
 };
 
 /**
- * Stores a recording file made on this device and adds its tile. Call it while the canvas shows the
- * recording's final frame: that frame is the tile's picture. Resolves to the stored record.
+ * Stores a recording file made on this device (a sitting) and shows it. Call it while the canvas shows
+ * the recording's final frame: that frame is the recording's picture. Resolves to the stored record.
+ * @param {Blob} blob @param {string} name
+ * @param {{painting?: number | null, resume?: number | null, continues?: boolean}} [options]
+ *        painting: the stored painting recorded; resume: the recording this one goes on with (a new one when
+ *        null or no longer stored); continues: it starts on the picture that one ended on
  */
-Gallery.prototype.saveRecording = async function (blob, name) {
+Gallery.prototype.saveRecording = async function (blob, name, options) {
     //--
+    options = options || {};
     if (!app.storage.available) {
         throw new Error("Recordings can't be saved in this browser mode.");
     }
@@ -961,8 +1162,19 @@ Gallery.prototype.saveRecording = async function (blob, name) {
     } catch {
         thumb = null;               // a tile without a picture still opens
     }
-    var record = await app.storage.saveRecording(null, blob, {thumb: thumb, name: name});
-    this.__addTile(record);
+    var painting = options.painting || null;
+    var resume = options.resume || null;
+    var before = painting ? this.recordingFor(painting) : null;
+    var record = await app.storage.addSegment(resume, blob, {
+        thumb: thumb, name: resume ? undefined : name, painting: painting, continues: !!options.continues});
+    if (before && before.id !== record.id) {
+        // a new recording of the painting: the one it had keeps a tile of its own
+        var unlinked = await app.storage.updateRecording(before.id, {painting: null});
+        if (unlinked) {
+            this.__showRecording(unlinked);
+        }
+    }
+    this.__showRecording(record);
     return record;
 };
 
