@@ -7,7 +7,7 @@ import { PaintTool } from '../tools/paintTools.js';
 
 //--
 var WIDGET_SIZE = 48;
-var MAX_COLUMNS = 3;        // a landscape phone: every tool in view, in up to 3 columns
+var MAX_COLUMNS = 4;        // a landscape phone: every tool in view, in up to 4 columns
 var PHONE_HEIGHT = 480;     // shorter than this in landscape: a phone on its side
 
 var Toolbar = function () {
@@ -51,6 +51,7 @@ Toolbar.prototype.init = function () {
     this.addWidget('historyNext', app.historyNext);
     this.addWidget('settings', app.settings);
     this.addWidget('collab', app.collabUI);
+    this.addWidget('record', app.recordButton);
     this.addWidget('info', app.info);
 
     //--

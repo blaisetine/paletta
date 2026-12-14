@@ -6,6 +6,8 @@
 // opened); a device shows one canvas at a time, chosen from the avatar strip. Voice and camera are
 // room-wide (roomMedia.js, negotiate.js, video.js) and never follow the canvas shown; pointers do
 // (pointer.js). An owner can record its own canvas; the people concerned are asked first.
+// Recording alone uses the same flow (the toolbar's Record button, the same dialog, bar and file): a
+// canvas session with no network numbers the strokes, as a session would.
 //
 // Calls into the feature modules are guarded: a failure turns that feature off with a notice, and
 // painting together goes on.
@@ -14,7 +16,7 @@ import { newRoom, parseRoomCode, hostRendezvous, guestRendezvous } from './rende
 import { Peer } from './peer.js';
 import { Room } from './room.js';
 import { CanvasSession, CanvasRouter } from './canvas.js';
-import { RoomMedia } from './roomMedia.js';
+import { RoomMedia, captureMicrophone } from './roomMedia.js';
 import { Negotiator } from './negotiate.js';
 import { PointerHub, PointerOverlay, PointMode } from './pointer.js';
 import { VideoOverlay } from './video.js';
@@ -54,6 +56,34 @@ function micText(state) {
 
 function isIOS() {
     return /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+}
+
+/** A room with nobody else in it: recording alone. */
+function localRoom() {
+    return { pid: 'me', links: new Map(), send() {}, sendBinary() {}, broadcast() {}, on() {} };
+}
+
+/** The toolbar's Record button: starts and stops a recording, alone or in a session. */
+export class RecordButton {
+    init() {
+        this.update(false);
+    }
+
+    open() {
+        app.collabUI.recordTap();
+        return false;
+    }
+
+    close() {}
+
+    update(recording) {
+        const b = this.widget && this.widget.button;
+        if (!b) return;
+        b.classList.toggle('is-recording', recording);
+        b.title = recording ? 'Stop recording' : 'Record';
+        b.setAttribute('aria-label', b.title);
+        b.setAttribute('role', 'button');
+    }
 }
 
 /** The pointer packets' canvas byte for a canvas (its owner's pid): 'h' → 0, 'gN' → N. */
@@ -168,7 +198,8 @@ export class CollabUI {
         on('collab-end-btn', () => this._end());
         on('collab-rec-btn', () => this._recordTap());
         on('collab-rec-start', () => this._recordStart());
-        on('collab-rec-cancel', () => this._show('collab-session'));
+        on('collab-rec-cancel', () => this._recordCancelDialog());
+        on('collab-bar-mic', () => this._barMute());
         on('collab-consent-ok', () => this._consent(true));
         on('collab-consent-leave', () => this._consent(false));
         // the private call prompt in the bar
@@ -194,9 +225,14 @@ export class CollabUI {
         return !!this.session;
     }
 
-    /** Runs `fn` once the session ends (now if there is none). */
+    /** True while I record (or wait to), alone or in a session. */
+    get isRecording() {
+        return !!this._rec;
+    }
+
+    /** Runs `fn` once the session, or a recording made alone, ends (now if there is none). */
     afterSession(fn) {
-        if (this.session) {
+        if (this.session || (this._rec && this._rec.solo)) {
             this._afterSession.push(fn);
         } else {
             fn();
@@ -208,6 +244,11 @@ export class CollabUI {
         const hash = location.hash;
         const m = /^#(join|reply)=/.exec(hash);
         if (!m) {
+            return;
+        }
+        if (this._rec && this._rec.solo) {
+            toast('Stop recording to paint together.');
+            this.afterSession(() => this.openLink());
             return;
         }
         history.replaceState(null, '', location.pathname + location.search);
@@ -330,7 +371,19 @@ export class CollabUI {
     // (rendezvous.js), and the host lets each one in. A guest who lost the connection taps the same
     // link again.
 
+    /** Recording alone: painting together waits until it stops (true, with a hint). */
+    _blockedBySoloRecording() {
+        if (this._rec && this._rec.solo) {
+            toast('Stop recording to paint together.');
+            return true;
+        }
+        return false;
+    }
+
     async _startInvite() {
+        if (this._blockedBySoloRecording()) {
+            return;
+        }
         const name = this._takeName('collab-name');
         if (!name || this._invite || this._preparing) {
             return;
@@ -546,6 +599,9 @@ export class CollabUI {
 
     _joinTap() {
         this._unlockAudio();                // inside the tap (iOS autoplay rule)
+        if (this._blockedBySoloRecording()) {
+            return;
+        }
         const name = this._takeName('collab-join-name');
         if (!name || this._join) {
             return;
@@ -1026,6 +1082,10 @@ export class CollabUI {
             this._cancelInvite();
         }
         this._updateBar();
+        this._runAfterSession();
+    }
+
+    _runAfterSession() {
         const after = this._afterSession;
         this._afterSession = [];
         after.forEach((fn) => { try { fn(); } catch (e) { console.error(e); } });
@@ -1299,17 +1359,27 @@ export class CollabUI {
 
     _updateBar() {
         const s = this.session;
+        const solo = !s && this._rec && this._rec.solo ? this._rec : null;
         const bar = $('collab-session-bar');
-        bar.style.display = s ? 'flex' : 'none';
+        bar.style.display = s || solo ? 'flex' : 'none';
         this._renderStrip(s);
+        globalThis.app?.recordButton?.update(!!this._rec);
         if (!s) {
+            // recording alone: the same bar, with the dot and what is recorded
             $('collab-call').hidden = true;
+            $('collab-rec-dot').hidden = !solo || solo.waiting;
+            $('collab-canvas-status').textContent = !solo ? '' : solo.waiting ? 'Starting the recording…'
+                : !solo.audio ? 'Recording your canvas'
+                : solo.solo.muted ? 'Recording your canvas · muted' : 'Recording your canvas and your voice';
+            $('collab-session-status').textContent = '';
+            this._renderBarMic();
             return;
         }
         this._updateForced();
         this._updateBlocker();
         const media = s.media;
         const micState = this._micState();
+        this._renderBarMic();
         if (micState !== s.sentMic) {
             s.sentMic = micState;
             s.room.broadcast({ type: 'presence', mic: micState });
@@ -1699,23 +1769,54 @@ export class CollabUI {
     // later viewers and late joiners are asked on arrival, and a person's voice is mixed only after
     // they agree. During my private call the audio pauses (the call is never recorded).
 
-    _recordTap() {
+    /** The toolbar's Record button: the same flow alone and in a session. */
+    recordTap() {
         const s = this.session;
-        if (!s || !s.mine) {
+        if (s && !s.mine && !this._rec) {
+            toast('Create your canvas to record it.');
             return;
         }
+        this._recordTap();
+    }
+
+    _recordTap() {
+        const s = this.session;
         if (this._rec) {
             this._recordStop();
             return;
         }
+        if (s ? !s.mine : this._invite || this._preparing || this._join) {
+            if (!s) toast('Record once the session has started, or cancel the invitation.');
+            return;
+        }
         $('collab-rec-audio').checked = false;      // Include audio is off by default
+        $('collab-rec-text').textContent = s
+            ? 'Paletta records your canvas as it happens, everyone’s strokes on it included, so it can be played back later. The people viewing it are asked first.'
+            : 'Paletta records your canvas as it happens, so it can be played back later.';
+        $('collab-rec-audio-text').textContent = s ? 'Include audio (the group conversation)' : 'Include audio (your microphone)';
         this._show('collab-record');
         this._openPanel();
     }
 
+    _recordCancelDialog() {
+        if (this.session) {
+            this._show('collab-session');
+        } else {
+            this._show('collab-idle');
+            this._closePanel();
+        }
+    }
+
     _recordStart() {
         const s = this.session;
-        if (!s || !s.mine || this._rec) {
+        if (this._rec) {
+            return;
+        }
+        if (!s) {
+            this._soloStart();
+            return;
+        }
+        if (!s.mine) {
             return;
         }
         this._rec = { audio: $('collab-rec-audio').checked, waiting: true, asked: new Set(), agreed: new Set(), streams: new Map(),
@@ -1725,10 +1826,71 @@ export class CollabUI {
         this._updateBar();
     }
 
+    /** Recording alone: the microphone first (when asked for), then a canvas session with no network. */
+    async _soloStart() {
+        const rec = this._rec = { solo: { cs: null, mic: null, muted: false }, audio: $('collab-rec-audio').checked, waiting: true,
+                                  ops: null, project: null, capture: null, local: null, started: 0, name: this._pictureName(true), size: null };
+        this._show('collab-idle');
+        this._closePanel();
+        this._closePlayer();
+        this._updateBar();
+        if (rec.audio) {
+            let mic;
+            try {
+                mic = await captureMicrophone();
+            } catch (e) {
+                if (this._rec === rec) {
+                    this._rec = null;
+                    toast(describeError(e) + ' The recording did not start.', { kind: 'error' });
+                    this._soloDone(rec);
+                    this._updateBar();
+                }
+                return;
+            }
+            rec.solo.mic = mic;
+            if (this._rec !== rec) {            // stopped meanwhile
+                this._soloDone(rec);
+                return;
+            }
+        }
+        const d = app.device;
+        try {
+            rec.solo.cs = new CanvasSession({ owner: 'me', room: localRoom(), device: d, access: 'private', name: rec.name });
+            await rec.solo.cs.show();
+        } catch (e) {
+            if (this._rec === rec) {
+                this._rec = null;
+                toast('The recording could not start (' + describeError(e) + ').', { kind: 'error' });
+                this._updateBar();
+            }
+            this._soloDone(rec);
+            return;
+        }
+        if (this._rec !== rec) {
+            return;                             // stopped meanwhile: _recordStop cleaned up
+        }
+        rec.size = { w: d.canvasWidth, h: d.canvasHeight };
+        this._recBegin();
+    }
+
+    /** A recording made alone is over: its canvas session goes (the painting is saved, as at a session's end), the microphone stops. */
+    _soloDone(rec) {
+        const solo = rec && rec.solo;
+        if (!solo) {
+            return;
+        }
+        if (solo.cs) this._call(solo.cs, 'destroy');
+        if (solo.mic) for (const t of solo.mic.getTracks()) t.stop();
+        solo.cs = solo.mic = null;
+        if (!this.session && !this._rec) {
+            this._runAfterSession();
+        }
+    }
+
     /** Asks whoever should be asked and is not yet; starts once nobody viewing my canvas is still deciding. */
     _recSync() {
         const s = this.session, rec = this._rec;
-        if (!s || !rec || !s.mine) {
+        if (!s || !rec || rec.solo || !s.mine) {
             return;
         }
         for (const pid of s.room.links.keys()) {
@@ -1746,14 +1908,16 @@ export class CollabUI {
 
     _recBegin() {
         const s = this.session, rec = this._rec;
+        const mine = rec.solo ? rec.solo.cs : s.mine;
         rec.waiting = false;
         rec.ops = [];
         rec.started = Date.now();
         try {
-            rec.project = s.mine.startRecording((op, t) => rec.ops.push({ op, t }));
+            rec.project = mine.startRecording((op, t) => rec.ops.push({ op, t }));
         } catch (e) {
             this._rec = null;
             toast('The recording could not start (' + describeError(e) + ').', { kind: 'error' });
+            this._soloDone(rec);
             this._updateBar();
             return;
         }
@@ -1764,10 +1928,13 @@ export class CollabUI {
                 return c;
             });
             this._recMediaChanged();
-            for (const pid of rec.agreed) this._recAddTracks(pid);
+            if (!rec.solo) for (const pid of rec.agreed) this._recAddTracks(pid);
         }
-        s.room.broadcast({ type: 'rec', owner: s.room.pid, phase: 'on', audio: rec.audio });
-        toast(rec.audio ? 'Recording your canvas and the conversation.' : 'Recording your canvas.');
+        if (!rec.solo) {
+            s.room.broadcast({ type: 'rec', owner: s.room.pid, phase: 'on', audio: rec.audio });
+        }
+        toast(!rec.audio ? 'Recording your canvas.'
+              : rec.solo ? 'Recording your canvas and your voice.' : 'Recording your canvas and the conversation.');
         this._updateBar();
     }
 
@@ -1779,18 +1946,21 @@ export class CollabUI {
         if (!rec) {
             return;
         }
-        if (s) {
+        if (s && !rec.solo) {
             s.room.broadcast({ type: 'rec', owner: s.room.pid, phase: 'off' });
         }
         if (rec.waiting) {
             toast('The recording did not start.');
+            this._soloDone(rec);
             return;
         }
-        if (s && s.mine) {
-            this._call(s.mine, 'stopRecording');
+        const mine = rec.solo ? rec.solo.cs : s && s.mine;
+        if (mine) {
+            this._call(mine, 'stopRecording');
         }
         try {
             const captured = rec.capture ? await rec.capture.stop() : null;
+            this._soloDone(rec);
             const audio = captured && captured.blob ? captured : null;
             const project = await rec.project;
             const w = new RecordingWriter({ name: rec.name, width: rec.size.w, height: rec.size.h, audio: !!audio });
@@ -1800,8 +1970,9 @@ export class CollabUI {
                                           duration: Date.now() - rec.started });
             const record = await app.gallery.saveRecording(blob, rec.name);
             toast('The recording is saved in your gallery.', { timeout: 8000, action: {
-                label: 'Open', run: () => { if (!this.session) app.gallery.openRecording(record.id); } } });
+                label: 'Open', run: () => { if (!this.session && !this._rec) app.gallery.openRecording(record.id); } } });
         } catch (e) {
+            this._soloDone(rec);
             toast('The recording could not be saved (' + describeError(e) + ').', { kind: 'error' });
         }
     }
@@ -1809,7 +1980,18 @@ export class CollabUI {
     /** My microphone in the mix (or not), and the pause while I am in a private call. */
     _recMediaChanged() {
         const s = this.session, rec = this._rec;
-        if (!s || !rec || !rec.capture || !s.media) {
+        if (!rec || !rec.capture) {
+            return;
+        }
+        if (rec.solo) {
+            const mic = rec.solo.mic;
+            if (mic && rec.local !== mic) {
+                this._call(rec.capture, 'addStream', 'local', mic);
+                rec.local = mic;
+            }
+            return;
+        }
+        if (!s || !s.media) {
             return;
         }
         const mic = s.media.micStream;
@@ -2016,6 +2198,40 @@ export class CollabUI {
             toast(e && e.message ? e.message : 'The microphone did not start.', { kind: 'error' });
         }
         this._updateBar();
+    }
+
+    /** The bar's mute button shows my microphone: in a session, or in a recording made alone. */
+    _barMicState() {
+        const rec = this._rec;
+        if (!this.session && rec && rec.solo) {
+            return !rec.solo.mic ? 'off' : rec.solo.muted ? 'muted' : 'live';
+        }
+        return this.session ? this._micState() : 'off';
+    }
+
+    _barMute() {
+        const rec = this._rec;
+        if (!this.session && rec && rec.solo) {
+            if (!rec.solo.mic) return;
+            rec.solo.muted = !rec.solo.muted;
+            for (const t of rec.solo.mic.getAudioTracks()) t.enabled = !rec.solo.muted;     // muted: silence, in step
+        } else {
+            const state = this._micState();
+            if (state === 'off') return;
+            this._call(this.session.media, 'setMuted', state === 'live');
+        }
+        this._updateBar();
+    }
+
+    _renderBarMic() {
+        const state = this._barMicState();
+        const b = $('collab-bar-mic');
+        b.hidden = state === 'off';
+        b.classList.toggle('is-live', state === 'live');
+        b.classList.toggle('is-muted', state === 'muted');
+        b.title = state === 'muted' ? 'Unmute' : 'Mute';
+        b.setAttribute('aria-label', b.title);
+        b.setAttribute('aria-pressed', String(state === 'muted'));
     }
 
     _micOff() {

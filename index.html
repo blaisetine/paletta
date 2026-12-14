@@ -67,6 +67,7 @@
                 <span id="collab-strip" class="collab-strip"></span>
                 <span id="collab-rec-dot" class="collab-rec-dot" hidden role="img" aria-label="Recording" title="Recording"></span>
                 <span id="collab-canvas-status" class="collab-canvas-status"></span>
+                <button id="collab-bar-mic" class="collab-icon-btn collab-bar-mic" type="button" hidden title="Mute" aria-label="Mute" aria-pressed="false"><span class="collab-icon collab-icon-mic"></span></button>
                 <span id="collab-session-status"></span>
                 <span id="collab-call" class="collab-call" role="group" aria-label="Private call" hidden>
                     <span id="collab-call-text" aria-live="polite"></span>
@@ -232,8 +233,8 @@
                 </div>
                 <div class="collab-view" id="collab-record" style="display:none">
                     <p class="collab-text collab-title">Record your canvas</p>
-                    <p class="collab-text">Paletta records your canvas as it happens, everyone's strokes on it included, so it can be played back later. The people viewing it are asked first.</p>
-                    <label class="collab-check"><input id="collab-rec-audio" type="checkbox"> Include audio (the group conversation)</label>
+                    <p class="collab-text" id="collab-rec-text">Paletta records your canvas as it happens, everyone's strokes on it included, so it can be played back later. The people viewing it are asked first.</p>
+                    <label class="collab-check"><input id="collab-rec-audio" type="checkbox"> <span id="collab-rec-audio-text">Include audio (the group conversation)</span></label>
                     <div class="collab-row">
                         <button id="collab-rec-start" class="collab-btn collab-btn-primary" type="button">Start</button>
                         <button id="collab-rec-cancel" class="collab-btn" type="button">Cancel</button>
@@ -356,6 +357,7 @@
 <li><span class="help-icon" data-icon="historyPrev" role="img" aria-label="Undo"></span> <span class="help-icon" data-icon="historyNext" role="img" aria-label="Redo"></span> <b>Undo</b> and <b>redo</b>.</li>
 <li><span class="help-icon" data-icon="settings" role="img" aria-label="Settings"></span> <b>Settings:</b> how much paint the brush picks up (<b>Blending</b>), how colours mix, and what pen pressure changes.</li>
 <li><span class="help-icon" data-icon="collab" role="img" aria-label="Paint together"></span> <b>Paint together:</b> invite people to paint on this painting with you. Send them the link; when one taps it and joins, let them in. Tap an avatar at the top to see that person's canvas. Long-press (or right-click) your avatar for the microphone, camera, pointing, recording and your own canvas, or another person's avatar for a private call.</li>
+<li><span class="help-icon" data-icon="record" role="img" aria-label="Record"></span> <b>Record:</b> records your painting as you paint, with your voice if you tick <b>Include audio</b>. Tap it again to stop: the recording is saved in your gallery, where you can play it, continue from any moment, or export it as a video. While you record with audio, the microphone button at the top mutes you. In a session it records your own canvas, and the people concerned are asked first.</li>
 </ul>
                     </section>
                     <section id="help-colour" class="help-page" role="tabpanel" aria-labelledby="help-tab-colour" hidden>

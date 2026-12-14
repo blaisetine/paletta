@@ -252,6 +252,12 @@
 .collab-icon-btn.is-live { color: #5cd65c; }
 .collab-icon-btn.is-muted { color: #f0b040; }
 
+/* the bar's mute button: whenever my microphone is on (a session, or a recording alone with audio) */
+.collab-bar-mic {
+    width: 30px;
+    height: 30px;
+}
+
 .collab-icon-btn-small {
     width: 26px;
     height: 26px;

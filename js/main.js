@@ -16,7 +16,7 @@ import { BrushTool, CleanBrushTool, EraserTool, EyeDropperTool, OpacityTool, Pai
 import { Playback } from './playback.js';
 import { Reference } from './reference.js';
 import { Settings } from './settings.js';
-import { CollabUI } from './collab/collabUI.js';
+import { CollabUI, RecordButton } from './collab/collabUI.js';
 import { Preferences } from './preferences.js';
 import { ProjectStore } from './storage.js';
 import { toast, describeError } from './ui/toast.js';
@@ -30,6 +30,7 @@ var Application = function () {
     //--
     this.settings     = new Settings();
     this.collabUI     = new CollabUI();
+    this.recordButton = new RecordButton();
     this.logger       = null;//new Worker('src/logger.js');
     this.playback     = new Playback(new URLSearchParams(window.location.search).get('playback'));
     this.touch        = new utils.Touch();
@@ -124,8 +125,8 @@ Application.prototype.registerServiceWorker = function () {
         if (offered) {
             return;
         }
-        if (that.collabUI.isSessionActive) {
-            // reloading would end the session: the offer waits until it is over
+        if (that.collabUI.isSessionActive || that.collabUI.isRecording) {
+            // reloading would end the session (or lose the recording): the offer waits until it is over
             that.collabUI.afterSession(function () { offer(worker); });
             return;
         }

@@ -72,6 +72,11 @@ async function capture(device, constraints) {
     }
 }
 
+/** The microphone alone (a recording made without a session): the same settings and error texts. */
+export function captureMicrophone() {
+    return capture('microphone', MIC_CONSTRAINTS);
+}
+
 /** One direct link's senders and the remote tracks that arrive on it. */
 class LinkMedia {
     constructor(pid, peer, owner) {
