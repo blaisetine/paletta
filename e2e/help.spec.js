@@ -165,19 +165,19 @@ test.describe('help', () => {
   test.describe('on a phone', () => {
     test.use({ viewport: { width: 375, height: 667 }, isMobile: true, hasTouch: true, deviceScaleFactor: 2 });
 
-    test('a sheet inside the screen; no page is cut off sideways; the tab row scrolls to the current tab', async ({ page }) => {
+    test('a sheet inside the screen; no page is cut off sideways; every tab in view', async ({ page }) => {
       await open(page, true);
       await expect(page.locator('#help')).toBeVisible();
       for (const t of TABS) {
         await page.evaluate((t) => app.info.select(t), t);
-        const r = await page.evaluate((t) => {
+        const r = await page.evaluate(() => {
           const help = document.getElementById('help').getBoundingClientRect();
           const body = document.getElementById('help-body');
-          const tab = document.getElementById('help-tab-' + t).getBoundingClientRect();
-          const row = document.getElementById('help-tabs').getBoundingClientRect();
+          const tabs = document.getElementById('help-tabs'), row = tabs.getBoundingClientRect();
           return { left: help.left, right: help.right, top: help.top, bottom: help.bottom,
-                   overflow: body.scrollWidth - body.clientWidth, tabIn: tab.left >= row.left - 1 && tab.right <= row.right + 1 };
-        }, t);
+                   overflow: body.scrollWidth - body.clientWidth,
+                   tabIn: [...tabs.children].every((tab) => { const b = tab.getBoundingClientRect(); return b.left >= row.left - 1 && b.right <= row.right + 1; }) };
+        });
         expect(r.left, t).toBeGreaterThanOrEqual(0);
         expect(r.right, t).toBeLessThanOrEqual(375);
         expect(r.top, t).toBeGreaterThanOrEqual(0);

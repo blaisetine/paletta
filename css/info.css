@@ -25,25 +25,18 @@
     flex: none;
 }
 
-/* one row of tabs, scrolled sideways when it does not fit */
+/* every tab in view: they wrap onto more rows when one does not hold them */
 #help-tabs {
     flex: none;
     display: flex;
-    overflow-x: auto;
-    touch-action: pan-x;
-    overscroll-behavior: contain;
-    scrollbar-width: none;
+    flex-wrap: wrap;
     background: #4a4a4a;
-}
-
-#help-tabs::-webkit-scrollbar {
-    display: none;
 }
 
 .help-tab {
     flex: none;
     min-height: 44px;
-    padding: 0 12px;
+    padding: 0 10px;
     border: 0;
     border-bottom: 3px solid transparent;
     background: transparent;

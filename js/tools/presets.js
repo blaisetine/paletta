@@ -19,18 +19,9 @@ import { Globals } from '../settings.js';
 /** @typedef {{id: string, name: string, label: string, grey?: number, values: PresetValues}} Preset */
 /** @typedef {Record<string, {selected: string, edits: Record<string, Partial<PresetValues>>}>} PresetsJSON */
 
-// The Blending choices (percent of the paint under the brush it picks up per newly covered pixel), and
-// how much full pen pressure widens the line (percent of the stated size).
-const BLENDING_LEVELS = [0, 2.5, 10, 25];
-const BLENDING_NAMES = ['Off', 'Low', 'Medium', 'High'];
-const PRESSURE_SIZE_LEVELS = [0, 25, 50, 75, 100];
-// Grain: how much of the tone goes onto the paper's tooth (rendering/grain.js), percent. Edge: how much of
-// the radius fades out, percent (0: the hard disc).
-const GRAIN_LEVELS = [0, 25, 50, 75, 100];
-const GRAIN_NAMES = ['Off', '25', '50', '75', '100'];
-const EDGE_LEVELS = [0, 25, 50, 75, 100];
-const EDGE_NAMES = ['Hard', '25', '50', '75', '100'];
-
+// All in percent: blending, of the paint under the brush picked up per newly covered pixel; pressureSize,
+// how much full pen pressure widens the line; grain, how much of the tone goes onto the paper's tooth
+// (rendering/grain.js); edge, how much of the radius fades out (0: the hard disc).
 /** @type {Record<number, Preset[]>} */
 const PRESETS = {
     [PaintTool.BRUSH]: [
@@ -281,6 +272,5 @@ class Presets {
     }
 }
 
-export { Presets, PRESETS, PRESET_TOOLS, DEFAULT_PRESET, KIND_NAMES, BLENDING_LEVELS, BLENDING_NAMES, PRESSURE_SIZE_LEVELS,
-         GRAIN_LEVELS, GRAIN_NAMES, EDGE_LEVELS, EDGE_NAMES,
+export { Presets, PRESETS, PRESET_TOOLS, DEFAULT_PRESET, KIND_NAMES,
          hasPresets, presetsOf, findPreset, defaultValues, presetKeys, validPresets };

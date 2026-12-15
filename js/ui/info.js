@@ -1,7 +1,7 @@
 /* Copyright 2014, Blaise Tine. */
 
 // The Help panel: a short guide in tabs (index.html #help), opened by the toolbar's "?" button, and
-// once by itself, on Getting started, the first time the user opens a painting. The last tab read is
+// once by itself, on Start, the first time the user opens a painting. The last tab read is
 // remembered. Keys: Left and Right move between the tabs, Home and End go to the first and the last.
 
 var TABS = ['start', 'painting', 'colour', 'canvas', 'layers', 'reference', 'saving', 'shortcuts', 'about'];
@@ -59,7 +59,6 @@ Info.prototype.open = function (tab) {
     this.select((TABS.indexOf(tab) >= 0) ? tab : this.tab);    // before it is placed: the page sets its height
     this.isOpen = true;
     app.panels.open(this);
-    this.__scrollTab();
     this.__remember('help.seen', true);
     this.seen = true;
     return true;
@@ -71,7 +70,7 @@ Info.prototype.close = function () {
     app.panels.close(this);
 };
 
-// The first painting the user opens shows Help on Getting started, once.
+// The first painting the user opens shows Help on Start, once.
 Info.prototype.openFirstTime = function () {
     //--
     if (this.seen || this.isOpen) {
@@ -92,7 +91,6 @@ Info.prototype.select = function (id, focus) {
         tab.tabIndex = on ? 0 : -1;
         document.getElementById('help-' + t).hidden = !on;
     });
-    this.__scrollTab();
     if (focus) {
         document.getElementById('help-tab-' + id).focus();
     }
@@ -101,15 +99,6 @@ Info.prototype.select = function (id, focus) {
         this.__showVersion();
     }
     this.__remember('help.tab', id);
-};
-
-// On a phone the tab row scrolls sideways: the current tab stays in view.
-Info.prototype.__scrollTab = function () {
-    //--
-    var tab = document.getElementById('help-tab-' + this.tab);
-    if (this.isOpen && tab.scrollIntoView) {
-        tab.scrollIntoView({block: 'nearest', inline: 'nearest'});
-    }
 };
 
 Info.prototype.__onKey = function (event) {

@@ -170,7 +170,7 @@ test.describe('turning a phone', () => {
 test.describe('new-painting form on a phone', () => {
   test.use(phone(375, 667, 2));
 
-  test('a tap on "+" opens a labelled form with presets and 44 px buttons; Create makes the painting', async ({ page }) => {
+  test('a tap on "+" opens a labelled form with size shapes and 44 px buttons; Create makes the painting', async ({ page }) => {
     const errors = collectErrors(page);
     await open(page, { painting: false });
     await page.evaluate(() => app.gallery.open());

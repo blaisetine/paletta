@@ -56,7 +56,7 @@ test('the player opens the panels the painter used, shows their choices and touc
   // the brush's size from its panel (a tap on the selected tool opens it), then closed the same way
   await tap(page, 'toolbar-brushTool');
   await expect(page.locator('#toolPopover')).toBeVisible();
-  await page.locator('#toolPopover-size-presets button[data-value="32"]').click();
+  await page.locator('#toolPopover-size-value').fill('32');
   await tap(page, 'toolbar-brushTool');
   await expect(page.locator('#toolPopover')).toBeHidden();
   // a layer added, made Multiply from its blend menu, the panel closed

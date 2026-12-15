@@ -2,7 +2,7 @@
 
 #toolPopover {
     position: absolute;
-    width: 380px;           /* the seven size presets in one row */
+    width: 360px;
     max-width: calc(100vw - 56px);
     box-sizing: border-box;
     border-radius: 5px;
@@ -23,67 +23,73 @@
     overflow-y: auto;       /* a short window: the presets and details scroll, the header stays */
 }
 
+/* the presets of the brush or pencil: a row of chips under a small caption */
 #toolPopover fieldset {
-    border: 1px solid #8a8a8a;
-    border-radius: 4px;
-    margin: 0 0 8px;
-    padding: 2px 8px 6px;
+    border: 0;
+    margin: 0 0 6px;
+    padding: 0;
+}
+
+#toolPopover legend {
+    padding: 0;
+    color: #c8c8c8;
+    font-size: 12px;
+}
+
+/* one row per value: its name, a slider and the exact number */
+.toolPopover-attrs {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) 56px auto;
+    align-items: center;
+    gap: 0 8px;
+}
+
+.toolPopover-attrs-more:not([hidden]) {
+    display: contents;
+}
+
+.toolPopover-attrs-more[hidden] {
+    display: none;
 }
 
 #toolPopover input[type=range] {
     display: block;
     width: 100%;
-    height: 44px;
+    height: 40px;
     margin: 0;
     touch-action: none;
 }
 
-.toolPopover-row {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-}
-
-.toolPopover-row[hidden] {
-    display: none;
-}
-
-.toolPopover-row .inputtext {
-    width: 72px;
+.toolPopover-attrs .inputtext {
+    width: 56px;
+    min-height: 36px;
+    padding: 0 2px;
     text-align: center;
 }
 
-.toolPopover-unit {
-    flex: 1;
+.toolPopover-label {
+    font-size: 13px;
 }
 
-.toolPopover-step,
+.toolPopover-unit {
+    color: #c8c8c8;
+    font-size: 13px;
+}
+
 .toolPopover-preset {
     min-width: 44px;
-    height: 44px;
+    height: 40px;
     padding: 0 6px;
     border: 1px solid #6a6a6a;
     border-radius: 8px;
     background: #3a3a3a;
     color: #ffffff;
-    font: 18px sans-serif;
+    font: 14px sans-serif;
     cursor: pointer;
 }
 
-.toolPopover-step:active,
 .toolPopover-preset:active {
     background: #555555;
-}
-
-.toolPopover-presets {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 4px;
-    margin-top: 6px;
-}
-
-.toolPopover-preset {
-    font-size: 14px;
 }
 
 .toolPopover-preset[aria-pressed="true"] {
@@ -91,20 +97,10 @@
     border-color: #83994c;
 }
 
-.toolPopover-caption {
-    margin-top: 2px;
-    color: #c8c8c8;
-    font-size: 12px;
-}
-
-.toolPopover-caption + .toolPopover-presets {
-    margin-top: 2px;
-}
-
 /* the brush and pencil presets: one row; a dot on one whose values were changed */
 .toolPopover-kinds {
-    flex-wrap: nowrap;
-    margin-top: 2px;
+    display: flex;
+    gap: 4px;
 }
 
 .toolPopover-kind {
@@ -124,28 +120,10 @@
     background: #f0c040;
 }
 
-.toolPopover-label {
-    flex: none;
-    width: 64px;
-    font-size: 13px;
-}
-
-.toolPopover-choices {
-    display: flex;
-    flex: 1;
-    gap: 4px;
-    margin: 2px 0;
-}
-
-.toolPopover-choice {
-    flex: 1 1 auto;
-    min-width: 40px;
-    padding: 0 2px;
-}
-
 .toolPopover-reset {
-    display: block;
-    margin: 4px 0 0 auto;
+    grid-column: 1 / -1;
+    justify-self: end;
+    margin: 4px 0;
     height: 36px;
     padding: 0 12px;
     border: 1px solid #6a6a6a;
@@ -222,7 +200,7 @@
     white-space: nowrap;
 }
 
-/* as a sheet on a phone: tighter, so the presets still fit one row on a 390 px screen */
+/* as a sheet on a phone: tighter */
 #toolPopover.is-sheet {
     max-width: calc(100vw - 50px);
 }
@@ -231,17 +209,27 @@
     padding: 6px 8px 2px;
 }
 
-#toolPopover.is-sheet fieldset {
-    border: 0;
-    padding: 0;
-    margin-bottom: 4px;
-}
-
-#toolPopover.is-sheet .toolPopover-presets,
-#toolPopover.is-sheet .toolPopover-choices {
+#toolPopover.is-sheet .toolPopover-kinds {
     gap: 2px;
 }
 
 #toolPopover.is-sheet .value-swatch {
-    height: 64px;
+    height: 56px;
+}
+
+/* a short window (a phone on its side): the values in two columns, a smaller preview */
+@media (max-height: 500px) {
+    #toolPopover {
+        width: 600px;
+    }
+
+    #toolPopover .value-swatch,
+    #toolPopover.is-sheet .value-swatch {
+        height: 40px;
+        margin-bottom: 4px;
+    }
+
+    .toolPopover-attrs {
+        grid-template-columns: auto minmax(0, 1fr) 56px auto auto minmax(0, 1fr) 56px auto;
+    }
 }
