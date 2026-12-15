@@ -2,12 +2,12 @@
    recording tiles of the gallery. */
 
 /* painting, the toolbar and the panels are off while a recording plays; a recording that teaches
-   (player-teach) shows its painter's toolbar, inert */
+   (player-teach) shows its painter's toolbar and the panels they used (the player opens them), inert */
 #mainframe.player-mode:not(.player-teach) #toolbar,
 #mainframe.player-mode #startButton,
 #mainframe.player-mode #collab-session-bar,
-#mainframe.player-mode .panel,
-#mainframe.player-mode #toolPopover {
+#mainframe.player-mode:not(.player-teach) .panel,
+#mainframe.player-mode:not(.player-teach) #toolPopover {
     display: none !important;
 }
 

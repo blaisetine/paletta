@@ -35,7 +35,7 @@ async function drag(page, selector, from, to, steps = 12) {
 }
 
 const shown = (page) => page.evaluate(() => {
-  const vis = (id) => { const el = document.getElementById(id); return !!el && el.style.display !== 'none' && !el.hidden; };
+  const vis = (id) => { const el = document.getElementById(id); return !!el && el.style.display !== 'none' && !el.hidden && getComputedStyle(el).display !== 'none'; };
   return { colours: vis('colorPicker'), layers: vis('layers'), blend: vis('layers-blend'), size: vis('toolPopover') };
 });
 
