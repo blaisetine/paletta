@@ -8,7 +8,7 @@ import { PaintTool } from './tools/paintTools.js';
 import { Globals } from './settings.js';
 import { encodeProject, decodeProject } from './projectFile.js';
 import { mixPaintF, mixLightF } from './rendering/pigment.js';
-import { discMask } from './rendering/brushMask.js';
+import { discMask, tipMask, tipAngle, tipHalves, TIP_DOWN, TIP_COS, TIP_SIN, TIP_SHAPES } from './rendering/brushMask.js';
 import { grainTile, grainFill, grainRows, GRAIN_STAGGER } from './rendering/grain.js';
 import { defaultValues, findPreset, DEFAULT_PRESET } from './tools/presets.js';
 
@@ -154,6 +154,91 @@ function dabSpacing(brushSize) {
     return Math.max(1, Math.floor(Math.sqrt(brushSize / 2)));
 }
 
+// Shaped tips' masks (rendering/brushMask.js) with their coverage spans, made when a dab first needs them
+// and shared by every painter (they depend on the tip, size and angle only). Per entry, the outline in
+// the dab's frame for the soft edge: cosine and sine of the stroke direction, 1 / the squared half
+// width and half thickness. Past TIP_CACHE_BYTES the cache starts again.
+var TIP_CACHE = new Map();
+var TIP_CACHE_BYTES = 24 << 20;
+var tipCacheBytes = 0;
+
+function tipEntry(tip, size, k) {
+    //--
+    var key = (tip * 64 + k) * 65536 + size;
+    var entry = TIP_CACHE.get(key);
+    if (entry === undefined) {
+        var mask = tipMask(tip, size, k), h = tipHalves(tip, size);
+        entry = { tip: tip, size: size, angle: k, mask: mask, spans: coverageSpans(mask, size + 1), co: TIP_COS[k], si: TIP_SIN[k],
+                  invA2: 1 / (h.a * h.a), invB2: 1 / (h.b * h.b), rect: TIP_SHAPES[tip].rect };
+        tipCacheBytes += mask.length + entry.spans.length * 4;
+        if (tipCacheBytes > TIP_CACHE_BYTES) {
+            TIP_CACHE.clear();
+            tipCacheBytes = mask.length + entry.spans.length * 4;
+        }
+        TIP_CACHE.set(key, entry);
+    }
+    return entry;
+}
+
+// A shaped tip's footprint as the tip turns or changes size: its paint turns and scales with it. Each of
+// the w1² cells of dst (N values per cell, rows `stride` cells apart) that the new mask (mask1) uses takes
+// the nearest of the w0² cells of src that the old mask (mask0) used, `dk` tip angles back (−32…31, π/64
+// each) and scaled about the centre; when the rounding falls outside the old mask it steps towards the
+// centre. Cells outside a mask hold paint the tip never laid down (the reload's): read, it would leak in
+// as streaks. Cells the new mask does not use are left as they are. src may be dst. Between strokes a
+// tip's footprint lies at TIP_DOWN (see __settleTip).
+var RESAMPLE_SCRATCH = new Float32Array(0);
+
+function resampleTip(dst, w1, mask1, src, w0, mask0, stride, N, dk) {
+    //--
+    var rowLength = w0 * N;
+    if (RESAMPLE_SCRATCH.length < w0 * rowLength) {
+        RESAMPLE_SCRATCH = new Float32Array(w0 * rowLength);
+    }
+    var old = RESAMPLE_SCRATCH;
+    for (var r = 0; r < w0; ++r) {
+        old.set(src.subarray(r * stride * N, r * stride * N + rowLength), r * rowLength);
+    }
+    var k = (w0 - 1) / (w1 - 1 || 1);
+    var c = TIP_COS[dk < 0 ? -dk : dk] * k, s = ((dk < 0) ? -TIP_SIN[-dk] : TIP_SIN[dk]) * k;
+    var mid1 = (w1 - 1) / 2, mid0 = (w0 - 1) / 2, last = w0 - 1;
+    for (var y = 0; y < w1; ++y) {
+        var Y = y - mid1;
+        for (var x = 0; x < w1; ++x) {
+            if (coverageMask(mask1, x, y, w1) == 0) {
+                continue;
+            }
+            var X = x - mid1;
+            var fx = X * c + Y * s, fy = Y * c - X * s;
+            var sx = Math.max(0, Math.min(last, Math.round(fx + mid0)));
+            var sy = Math.max(0, Math.min(last, Math.round(fy + mid0)));
+            for (var j = 0; j < 8 && coverageMask(mask0, sx, sy, w0) == 0; ++j) {
+                var r1 = Math.max(Math.abs(fx), Math.abs(fy));
+                if (r1 <= 1) {
+                    sx = Math.round(mid0);
+                    sy = sx;
+                    break;
+                }
+                fx -= fx / r1;
+                fy -= fy / r1;
+                sx = Math.max(0, Math.min(last, Math.round(fx + mid0)));
+                sy = Math.max(0, Math.min(last, Math.round(fy + mid0)));
+            }
+            var d = (x + y * stride) * N, o = sx * N + sy * rowLength;
+            for (var i = 0; i < N; ++i) {
+                dst[d + i] = old[o + i];
+            }
+        }
+    }
+}
+
+// A shaped tip turns with the stroke. Its axis starts as the direction from the stroke's first sample to
+// the first one at least TIP_START px (or an eighth of its size) away: nothing is drawn before, so the
+// first dab already lies along the stroke. Then each segment pulls the axis towards its own by its length
+// over TIP_SMOOTH px (or a quarter of the size), so the tip follows curves without the pointer's jitter.
+var TIP_START = 2;
+var TIP_SMOOTH = 6;
+
 // One painter's brush and stroke state. The device draws with one painter's state at a time: these
 // fields are swapped in as a block (see withContext), so the rasterizers read them as plain fields.
 // The local painter's state lives in the device; another painter's (collaborative painting) in a
@@ -169,10 +254,10 @@ var CONTEXT_FIELDS = ['paintTool', '__draw', 'brushColor', 'pencilColor', 'textu
 //   SAMPLE x y size opacity   a pointer sample in canvas Q16, dab size in px, opacity in Q15; the first
 //                             of a stroke places the brush, later ones draw a segment to it
 //   CLEAN size                the brush was cleaned (to the brush colour) for a dab of this size
-//   STATE tool color mixing loading pencilColor grain edge   the painter changed tool, colour, mixing,
-//                             blending, pencil, grain or edge during the stroke (mixing: 0 paint, 1 light;
+//   STATE tool color mixing loading pencilColor grain edge tip   the painter changed tool, colour, mixing,
+//                             blending, pencil, grain, edge or tip during the stroke (mixing: 0 paint, 1 light;
 //                             colours in the device's internal byte order; grain and edge in percent, the
-//                             tool's)
+//                             tool's; tip a rendering/brushMask.js Tip)
 var StrokeEvent = Object.freeze({ SAMPLE: 0, CLEAN: 1, STATE: 2 });
 
 var Device = function () {
@@ -222,16 +307,19 @@ var Device = function () {
     this.toolSizes = [];    // CSS px per paint tool, as given to setBrushSize
     this.toolOpacity = [];  // percent per paint tool (`opacity` is the current tool's)
     this.toolPressureSize = []; // percent of the stated size full pen pressure adds, per paint tool (100 if unset)
-    this.toolTexture = [];      // the brush's and the pencil's grain and soft edge: {grain, edge} in percent, per paint tool
+    this.toolTexture = [];      // the brush's and the pencil's grain, soft edge (percent) and tip: {grain, edge, tip}, per paint tool
     this.brushColor = 0x0;
     this.pencilColor = 0x0; // the pencil's graphite, apart from the brush colour (internal byte order)
-    this.texture = null;    // the current tool's {grain, edge} (percent) when either is not 0, else null
+    this.texture = null;    // the current tool's {grain, edge, tip} when any is not 0, else null
     this.loading = Globals.DEFAULT_BRUSH_LOAD;
     this.maxBrushSize = utils.ceilE(Globals.MAX_BRUSH_SIZE * window.devicePixelRatio);
     //--
     this.isStrokeStart = false;
     this.eyeDropperTimeoutID = null;
-    this.prevCoords = {x:0, y:0};
+    // the last sample (Q16), and a shaped tip's steering from the samples (see __steerTip): its axis (a doubled
+    // angle), its angle (-1: not known yet) and the last dab's mask entry. Not device fields of their own: a few
+    // more of those make V8 compile the dab loops measurably slower (bench/stroke.mjs).
+    this.prevCoords = {x: 0, y: 0, tip: { ax: 0, ay: 0, angle: -1, last: null }};
     this.prevOpacity = 0;
     this.prevBrushSize = 0;
     this.last_x = 0;            // top-left of the last brush dab, in canvas px (may be negative)
@@ -403,6 +491,7 @@ Device.prototype.resetTools = function () {
         this.setPressureSize(tool, v.pressureSize);
         this.setGrain(tool, v.grain);
         this.setEdge(tool, v.edge);
+        this.setTip(tool, findPreset(tool, DEFAULT_PRESET[tool]).tip || 0);
     }, this);
     this.setBlending(defaultValues(PaintTool.BRUSH).blending);
     this.setPencilColor(findPreset(PaintTool.PENCIL, DEFAULT_PRESET[PaintTool.PENCIL]).grey);
@@ -668,12 +757,12 @@ Device.prototype.setPaintTool = function (paintTool) {
     this.__sinkState();
 };
 
-// The rasterizer for `tool` with `texture` ({grain, edge}): a brush or pencil with grain or a soft edge
-// has its own (__drawBrushTextured, __drawGraphite), so that the plain ones stay exactly as they were.
-// The eraser and the knife have neither.
+// The rasterizer for `tool` with `texture` ({grain, edge, tip}): a brush or pencil with grain, a soft edge
+// or a shaped tip has its own (__drawBrushTextured, __drawGraphite), so that the plain ones stay exactly
+// as they were. The eraser and the knife have none of them.
 Device.prototype.__useTool = function (tool, texture) {
     //--
-    var t = ((tool == PaintTool.BRUSH || tool == PaintTool.PENCIL) && texture && (texture.grain || texture.edge)) ? texture : null;
+    var t = ((tool == PaintTool.BRUSH || tool == PaintTool.PENCIL) && texture && (texture.grain || texture.edge || texture.tip)) ? texture : null;
     this.texture = t;
     this.__draw = (tool == PaintTool.PENCIL) ? (t ? this.__drawGraphite : this.__drawPencil) :
                   (tool == PaintTool.ERASER) ? this.__erase :
@@ -695,9 +784,21 @@ Device.prototype.getEdge = function (paintTool) {
     return t ? t.edge : 0;
 };
 
+// `paintTool`'s tip (rendering/brushMask.js Tip): its preset's shape, round (0) by default.
+Device.prototype.getTip = function (paintTool) {
+    //--
+    var t = this.toolTexture[paintTool];
+    return t ? t.tip : 0;
+};
+
+Device.prototype.setTip = function (paintTool, tip) {
+    //--
+    this.__setTexture(paintTool, this.getGrain(paintTool), this.getEdge(paintTool), tip);
+};
+
 Device.prototype.setGrain = function (paintTool, percent) {
     //--
-    this.__setTexture(paintTool, percent, this.getEdge(paintTool));
+    this.__setTexture(paintTool, percent, this.getEdge(paintTool), this.getTip(paintTool));
     if (app.presets) {
         app.presets.edited(paintTool, 'grain', percent);
     }
@@ -705,15 +806,15 @@ Device.prototype.setGrain = function (paintTool, percent) {
 
 Device.prototype.setEdge = function (paintTool, percent) {
     //--
-    this.__setTexture(paintTool, this.getGrain(paintTool), percent);
+    this.__setTexture(paintTool, this.getGrain(paintTool), percent, this.getTip(paintTool));
     if (app.presets) {
         app.presets.edited(paintTool, 'edge', percent);
     }
 };
 
-Device.prototype.__setTexture = function (paintTool, grain, edge) {
+Device.prototype.__setTexture = function (paintTool, grain, edge, tip) {
     //--
-    this.toolTexture[paintTool] = { grain: grain, edge: edge };
+    this.toolTexture[paintTool] = { grain: grain, edge: edge, tip: tip };
     if (paintTool == this.paintTool) {
         this.__useTool(paintTool, this.toolTexture[paintTool]);
         this.__sinkState();
@@ -844,6 +945,10 @@ Device.prototype.setBrushSize = function (paintTool, size) {
 
 Device.prototype.drawLine = function (cx, cy, brushSize, opacity) {
     //--
+    var tip = (this.texture !== null) ? this.texture.tip : 0;
+    if (tip && !this.__steerTip(cx, cy, brushSize)) {
+        return;                                         // the tip's direction is not known yet
+    }
     var px = this.prevCoords.x;
     var py = this.prevCoords.y;
     this.prevCoords.x = cx;
@@ -877,7 +982,7 @@ Device.prototype.drawLine = function (cx, cy, brushSize, opacity) {
     //--
     var __deltaXY = __deltaX | __deltaY;
     var spaced = this.paintTool != PaintTool.BRUSH && this.paintTool != PaintTool.KNIFE;     // the brush and knife carry paint pixel by pixel
-    var spacing = (this.dabSpacing && spaced) ? dabSpacing(Math.min(brushSize, pBrushSize)) : 1;
+    var spacing = (this.dabSpacing && spaced) ? dabSpacing(tip ? 2 * tipHalves(tip, Math.min(brushSize, pBrushSize)).b : Math.min(brushSize, pBrushSize)) : 1;
     if (spacing > 1) {
         this.__drawSpaced(px, py, cx, cy, pBrushSize, pOpacity, brushSize, opacity, spacing);
     } else if (__deltaXY == 0x10000 || __deltaXY == 0) {
@@ -933,6 +1038,34 @@ Device.prototype.drawLine = function (cx, cy, brushSize, opacity) {
     }
     this.__markStroke(x0, y0, x1, y1);
     this.__dirtyFrame(x0, y0, x1, y1);
+};
+
+// Turns a shaped tip towards the segment from the last sample to (cx, cy) (Q16), see TIP_START. The axis
+// is kept as a doubled angle (cos 2θ, sin 2θ), which needs no trigonometry: opposite directions are one
+// axis. Returns whether the tip's direction is known, so that the segment can be drawn.
+Device.prototype.__steerTip = function (cx, cy, brushSize) {
+    //--
+    var ts = this.prevCoords.tip;
+    var dx = (cx - this.prevCoords.x) / 0x10000, dy = (cy - this.prevCoords.y) / 0x10000;
+    var d2 = dx * dx + dy * dy;
+    if (d2 == 0) {
+        return ts.angle >= 0;
+    }
+    var ux = (dx * dx - dy * dy) / d2, uy = 2 * dx * dy / d2;
+    if (ts.angle < 0) {
+        var start = Math.max(TIP_START, brushSize / 8);
+        if (d2 < start * start) {
+            return false;
+        }
+        ts.ax = ux;
+        ts.ay = uy;
+    } else {
+        var k = Math.min(1, Math.sqrt(d2) / Math.max(TIP_SMOOTH, brushSize / 4));
+        ts.ax += (ux - ts.ax) * k;
+        ts.ay += (uy - ts.ay) * k;
+    }
+    ts.angle = tipAngle(ts.ax, ts.ay);
+    return true;
 };
 
 // Pencil and eraser dabs every `spacing` px along the segment (Q16 ends), continuing the spacing of
@@ -1147,11 +1280,23 @@ Device.prototype.__dabTextured = function (cx, cy, brushSize, opacity) {
     var colorBuffer   = this.colorBuffer;
     var stencilBuffer = this.stencilBuffer;
     var stagingBuffer = this.stagingBuffer;
-    var brushBuffer   = this.brushBuffers[brushSize-1];
     var aaBuffer      = this.aaBuffer;
     var loading       = this.loading;
     var mix           = this.__mix;
     var S             = 3;   // values per footprint cell
+
+    //--
+    // the dab's mask: the disc of its size, or its shaped tip at the stroke's angle (see __steerTip)
+    var tip = this.texture.tip, ts = this.prevCoords.tip, entry = null;
+    var brushBuffer, spans;
+    if (tip) {
+        entry = tipEntry(tip, brushSize, (ts.angle < 0) ? TIP_DOWN : ts.angle);
+        brushBuffer = entry.mask;
+        spans = entry.spans;
+    } else {
+        brushBuffer = this.brushBuffers[brushSize-1];
+        spans = this.brushSpans[brushSize];
+    }
 
     //--
     var cbrushBuffer  = this.cbrushBuffer;
@@ -1187,10 +1332,25 @@ Device.prototype.__dabTextured = function (cx, cy, brushSize, opacity) {
     this.last_frac = (yfrac << 16) | xfrac;
     var pbrushWidth = this.last_brushSize+1;
     this.last_brushSize = brushSize;
-    var pbrushBuffer = this.brushBuffers[pbrushWidth-2];
+    // the previous dab's mask: its tip's when it had one of this size, else the disc
+    var pentry = ts.last, pbrushBuffer, pspans;
+    ts.last = entry;
+    if (pentry !== null && pentry.size == pbrushWidth - 1) {
+        pbrushBuffer = pentry.mask;
+        pspans = pentry.spans;
+    } else {
+        pbrushBuffer = this.brushBuffers[pbrushWidth-2];
+        pspans = this.brushSpans[pbrushWidth - 1];      // undefined before the first dab ever
+    }
 
     //--
-    if (brushWidth != psw) {
+    // A shaped tip's paint turns and scales with it: from the previous dab's angle (TIP_DOWN at a stroke's
+    // start) and size, see resampleTip.
+    var from = (pentry !== null) ? pentry.angle : TIP_DOWN;
+    if (entry !== null && psw > 1 && (from != entry.angle || brushWidth != psw)) {
+        resampleTip(cbrushBuffer, brushWidth, entry.mask, cbrushBufferP, psw, tipEntry(tip, psw - 1, from).mask,
+                    maxBrushSize, S, ((entry.angle - from + 96) & 63) - 32);
+    } else if (brushWidth != psw) {
         if (brushWidth > psw) {
             resizeNearestN(cbrushBuffer, brushWidth, cbrushBufferP, psw, maxBrushSize, S);
         } else {
@@ -1244,14 +1404,17 @@ Device.prototype.__dabTextured = function (cx, cy, brushSize, opacity) {
     var ymax = srcY + srcHeight;
 
     //--
-    var spans  = this.brushSpans[brushSize];
-    var pspans = this.brushSpans[pbrushWidth - 1];      // undefined before the first dab ever
     var tex = dabTexture(this.texture, opacity, true);
     var rows = tex.rows, tile = tex.tile, row = tex.row, base = tex.base;
     var soft = tex.soft, core2 = tex.core2, invFade = tex.invFade;
     // the disc's centre in footprint pixels (where its coverage mask is centred), and 1 / its radius squared
     var cxF = brushSize / 2 + xfrac / 65536, cyF = brushSize / 2 + yfrac / 65536;
     var invR2 = 4 / (brushSize * brushSize);
+    // a tip's soft edge, in its own frame: u along the stroke, v across it
+    var tco = 0, tsi = 0, invA2 = 0, invB2 = 0, rect = false;
+    if (entry !== null) {
+        tco = entry.co; tsi = entry.si; invA2 = entry.invA2; invB2 = entry.invB2; rect = entry.rect;
+    }
 
     //--
     for (var y = srcY; y < ymax; ++y) {
@@ -1284,7 +1447,14 @@ Device.prototype.__dabTextured = function (cx, cy, brushSize, opacity) {
             var aa, bb;
             var eff = (rows !== null) ? base + rows[row + tile[gRow | ((x + gShift) & 255)]] : base;
             if (soft) {
-                var fdx = x + 0.5 - cxF, q = (fdx * fdx + fdy2) * invR2;
+                var fdx = x + 0.5 - cxF, q;
+                if (entry === null) {
+                    q = (fdx * fdx + fdy2) * invR2;
+                } else {
+                    var tu = fdx * tco + fdy * tsi, tv = fdy * tco - fdx * tsi;
+                    var qu = tu * tu * invB2, qv = tv * tv * invA2;
+                    q = rect ? Math.max(qu, qv) : qu + qv;
+                }
                 if (q > core2) {
                     var u = (q - core2) * invFade;
                     eff = (u < 1) ? Math.round(eff * (1 - u * u * (3 - 2 * u))) : 0;
@@ -1840,8 +2010,21 @@ Device.prototype.__drawGraphite = function (cx, cy, brushSize, opacity) {
     var colorBuffer   = this.colorBuffer;
     var stencilBuffer = this.stencilBuffer;
     var stagingBuffer = this.stagingBuffer;
-    var brushBuffer   = this.brushBuffers[brushSize-1];
     var aaBuffer      = this.aaBuffer;
+
+    //--
+    // the dab's mask: the disc of its size, or its shaped tip at the stroke's angle (see __steerTip)
+    var tip = this.texture.tip, entry = null;
+    var brushBuffer, spans;
+    if (tip) {
+        var angle = this.prevCoords.tip.angle;
+        entry = tipEntry(tip, brushSize, (angle < 0) ? TIP_DOWN : angle);
+        brushBuffer = entry.mask;
+        spans = entry.spans;
+    } else {
+        brushBuffer = this.brushBuffers[brushSize-1];
+        spans = this.brushSpans[brushSize];
+    }
 
     //--
     var brushColor  = this.pencilColor;
@@ -1898,12 +2081,16 @@ Device.prototype.__drawGraphite = function (cx, cy, brushSize, opacity) {
     var ymax = srcY + srcHeight;
 
     //--
-    var spans = this.brushSpans[brushSize];
     var tex = dabTexture(this.texture, opacity, false);
     var rows = tex.rows, tile = tex.tile, row = tex.row, base = tex.base;
     var soft = tex.soft, core2 = tex.core2, invFade = tex.invFade;
     var cxF = brushSize / 2 + xfrac / 65536, cyF = brushSize / 2 + yfrac / 65536;
     var invR2 = 4 / (brushSize * brushSize);
+    // a tip's soft edge, in its own frame: u along the stroke, v across it
+    var tco = 0, tsi = 0, invA2 = 0, invB2 = 0, rect = false;
+    if (entry !== null) {
+        tco = entry.co; tsi = entry.si; invA2 = entry.invA2; invB2 = entry.invB2; rect = entry.rect;
+    }
     for (var y = srcY; y < ymax; ++y) {
         //--
         var dstRow = offsetX + (y + offsetY) * canvasWidth;
@@ -1924,7 +2111,14 @@ Device.prototype.__drawGraphite = function (cx, cy, brushSize, opacity) {
             }
             var eff = (rows !== null) ? base + rows[row + tile[gRow | ((x + gShift) & 255)]] : base;
             if (soft) {
-                var fdx = x + 0.5 - cxF, q = (fdx * fdx + fdy2) * invR2;
+                var fdx = x + 0.5 - cxF, q;
+                if (entry === null) {
+                    q = (fdx * fdx + fdy2) * invR2;
+                } else {
+                    var tu = fdx * tco + fdy * tsi, tv = fdy * tco - fdx * tsi;
+                    var qu = tu * tu * invB2, qv = tv * tv * invA2;
+                    q = rect ? Math.max(qu, qv) : qu + qv;
+                }
                 if (q > core2) {
                     var u = (q - core2) * invFade;
                     eff = (u < 1) ? Math.round(eff * (1 - u * u * (3 - 2 * u))) : 0;
@@ -2172,6 +2366,7 @@ Device.prototype.__beginAt = function (x, y, brushSize, opacity, layer) {
     this.isStrokeStart = true;
     this.dabCarry = Infinity;                           // the first segment starts with a dab
     this.dabDirection = null;
+    this.prevCoords.tip.angle = -1;
 };
 
 Device.prototype.moveStroke = function (pageX, pageY, pressure) {
@@ -2367,6 +2562,7 @@ Device.prototype.__markStroke = function (x0, y0, x1, y1) {
 
 Device.prototype.__commitStroke = function () {
     //--
+    this.__settleTip();
     var record = this.recorder.end();
     if (record) {
         if (this.painters.current === this.painters.local && !this.painters.sink) {
@@ -2378,6 +2574,19 @@ Device.prototype.__commitStroke = function () {
     //--
     this.isCanvasDirty = true;
     return record;
+};
+
+// A shaped tip's footprint turned back to TIP_DOWN as its stroke ends, so that the next stroke starts
+// from it (and its stroke state, __footprint, holds it so).
+Device.prototype.__settleTip = function () {
+    //--
+    var ts = this.prevCoords.tip, last = ts.last;
+    ts.last = null;
+    if (last !== null && last.angle != TIP_DOWN && this.cbrushSize == last.size) {
+        var w = last.size + 1;
+        resampleTip(this.cbrushBufferP, w, tipEntry(last.tip, last.size, TIP_DOWN).mask, this.cbrushBufferP, w, last.mask,
+                    this.maxBrushSize + 1, 3, ((TIP_DOWN - last.angle + 96) & 63) - 32);
+    }
 };
 
 // Aborts the current stroke: its pixels and the brush pickup state return to how they were at
@@ -2424,6 +2633,7 @@ Device.prototype.__cancelCore = function () {
     this.last_brushSize = pickup.last_brushSize;
     this.resetBrushColor = pickup.resetBrushColor;
     this.isStrokeStart = false;
+    this.prevCoords.tip.last = null;
 
     //--
     for (var i = 0; i < tiles.length; ++i) {
@@ -2449,7 +2659,7 @@ Device.prototype.__strokeState = function () {
     var fp = (this.paintTool == PaintTool.BRUSH && this.resetBrushColor) ? null : this.__footprint();
     var t = this.texture;
     return { tool: this.paintTool, color: this.brushColor, pencilColor: this.pencilColor, mixing: (this.mixing == 'light') ? 1 : 0,
-             loading: this.loading, grain: t ? t.grain : 0, edge: t ? t.edge : 0, knifePickup: this.knifePickup,
+             loading: this.loading, grain: t ? t.grain : 0, edge: t ? t.edge : 0, tip: t ? t.tip : 0, knifePickup: this.knifePickup,
              dabSpacing: this.dabSpacing, brushSize: this.cbrushSize, brushFootprint: fp };
 };
 
@@ -2469,7 +2679,7 @@ Device.prototype.__sinkState = function () {
     if (this.painters.sinking && this.painters.current === this.painters.local) {
         var t = this.texture;
         this.painters.sink.events([StrokeEvent.STATE, this.paintTool, this.brushColor, (this.mixing == 'light') ? 1 : 0, this.loading,
-                                   this.pencilColor, t ? t.grain : 0, t ? t.edge : 0]);
+                                   this.pencilColor, t ? t.grain : 0, t ? t.edge : 0, t ? t.tip : 0]);
     }
 };
 
@@ -2535,7 +2745,7 @@ Device.prototype.createStrokeContext = function (maxBrushSize) {
     ctx.last_frac = 0;
     ctx.last_brushSize = 0;
     ctx.resetBrushColor = false;
-    ctx.prevCoords = {x: 0, y: 0};
+    ctx.prevCoords = {x: 0, y: 0, tip: { ax: 0, ay: 0, angle: -1, last: null }};
     ctx.prevBrushSize = 0;
     ctx.prevOpacity = 0;
     ctx.dabCarry = 0;
@@ -2609,7 +2819,7 @@ Device.prototype.remoteBegin = function (ctx, state, layer) {
         if (this.recorder.active) {
             this.__commitStroke();
         }
-        this.__applyState(state.tool, state.color, state.mixing, state.loading, state.pencilColor, state.grain, state.edge);
+        this.__applyState(state.tool, state.color, state.mixing, state.loading, state.pencilColor, state.grain, state.edge, state.tip);
         this.knifePickup = state.knifePickup;
         this.dabSpacing = state.dabSpacing;
         // the brush as the stroke began (none: it is cleaned at the first sample)
@@ -2623,10 +2833,10 @@ Device.prototype.remoteBegin = function (ctx, state, layer) {
     ctx.remoteLayer = layer;                            // its layer until its first sample places the brush
 };
 
-Device.prototype.__applyState = function (tool, color, mixing, loading, pencilColor, grain, edge) {
+Device.prototype.__applyState = function (tool, color, mixing, loading, pencilColor, grain, edge, tip) {
     //--
     this.paintTool = tool;
-    this.__useTool(tool, { grain: grain, edge: edge });
+    this.__useTool(tool, { grain: grain, edge: edge, tip: tip });
     this.brushColor = color;
     this.pencilColor = pencilColor;
     this.mixing = mixing ? 'light' : 'paint';
@@ -2653,8 +2863,8 @@ Device.prototype.remoteEvents = function (ctx, events) {
                 i += 2;
                 break;
             case StrokeEvent.STATE:
-                this.__applyState(events[i+1], events[i+2], events[i+3], events[i+4], events[i+5], events[i+6], events[i+7]);
-                i += 8;
+                this.__applyState(events[i+1], events[i+2], events[i+3], events[i+4], events[i+5], events[i+6], events[i+7], events[i+8]);
+                i += 9;
                 break;
             default:
                 throw new Error('remoteEvents: unknown stroke event ' + events[i]);

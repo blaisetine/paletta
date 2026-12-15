@@ -1,23 +1,28 @@
 /* Copyright 2014, Blaise Tine. */
 
 import { PaintTool, TOOL_NAMES } from '../tools/paintTools.js';
+import { tipHalves, TIP_SHAPES } from '../rendering/brushMask.js';
 
 var FLASH_MS = 600;         // how long a keyboard change shows the preview
 var MIN_SWATCH = 64;        // the checkerboard around a small dab
 
 // Draws a dab of `paintTool` at `size` and `opacity` into `dab`, an element on a checkerboard: the
 // real on-screen diameter, the tool's colour at that opacity (the brush colour, the pencil's grey, or
-// `color`, 0xRRGGBB); the eraser and the knife, which lay no colour, as an outline.
+// `color`, 0xRRGGBB); the eraser and the knife, which lay no colour, as an outline. A shaped tip shows
+// as it lies across a stroke down the screen: as wide as the dab, as thick as the tip.
 function renderDab(dab, paintTool, size, opacity, color) {
     //--
     var d = app.device.dabScreenDiameter(size);
+    var tip = (paintTool == PaintTool.BRUSH || paintTool == PaintTool.PENCIL) ? app.device.getTip(paintTool) : 0;
+    var h = tip ? 2 * tipHalves(tip, d).b : d;
     var outline = (paintTool == PaintTool.ERASER || paintTool == PaintTool.KNIFE);
     var rgb = (color !== undefined) ? color
             : ((paintTool == PaintTool.PENCIL) ? app.device.getPencilColor() : app.device.getBrushColor()) & 0xffffff;
     var a = opacity / 100;
     dab.style.width = d + 'px';
-    dab.style.height = d + 'px';
+    dab.style.height = h + 'px';
     dab.classList.toggle('is-outline', outline);
+    dab.classList.toggle('is-flat', !!tip && TIP_SHAPES[tip].rect);
     dab.style.backgroundColor = outline ? 'rgba(255, 255, 255, ' + (a * 0.5) + ')'
                               : 'rgba(' + (rgb >> 16) + ', ' + ((rgb >> 8) & 0xff) + ', ' + (rgb & 0xff) + ', ' + a + ')';
     return d;

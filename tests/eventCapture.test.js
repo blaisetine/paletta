@@ -23,6 +23,7 @@ class FakeDevice {
   setPressureSize(tool, p) { this.calls.push(['pressureSize', tool, p]); }
   setGrain(tool, p) { this.calls.push(['grain', tool, p]); }
   setEdge(tool, p) { this.calls.push(['edge', tool, p]); }
+  setTip() {}                                         // a preset's tip: not a recorded value (the preset is)
   setPencilColor(c) { this.calls.push(['pencil', c]); }
   cleanBrush() { this.calls.push(['clean']); }
 }

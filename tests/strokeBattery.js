@@ -2,6 +2,7 @@
 // determinism test (e2e/determinism.spec.js, through tests/browser/harness.html): both must give
 // the fixture's hashes byte for byte.
 import { PaintTool } from '../js/tools/paintTools.js';
+import { Tip } from '../js/rendering/brushMask.js';
 import { stroke } from './makeDevice.js';
 
 export const W = 160, H = 120, STROKES = 75;
@@ -78,10 +79,20 @@ for (const dpr of [1, 2]) {
   CASES.push({ key: `graphiteSide@${dpr}`, tool: PaintTool.PENCIL, dpr, texture: [100, 50], light: 0.3, spaced: true });
 }
 
+// Shaped tips (phase 3): a flat, a filbert (with its soft edge), a flat catching the grain, and the pencil's
+// side (soft, grainy, its dabs spaced along its thickness). They turn with the battery's wandering strokes.
+for (const dpr of [1, 2]) {
+  CASES.push({ key: `brushFlat@${dpr}`, tool: PaintTool.BRUSH, dpr, tip: Tip.FLAT });
+  CASES.push({ key: `brushFilbert@${dpr}`, tool: PaintTool.BRUSH, dpr, tip: Tip.FILBERT, texture: [0, 25] });
+  CASES.push({ key: `brushFlatGrain@${dpr}`, tool: PaintTool.BRUSH, dpr, tip: Tip.FLAT, texture: [100, 0], light: 0.3, mixing: 'light' });
+  CASES.push({ key: `pencilSide@${dpr}`, tool: PaintTool.PENCIL, dpr, tip: Tip.SIDE, texture: [100, 50], light: 0.3, spaced: true });
+}
+
 // The fixture's hashes for one case, rendered on Devices made by `makeDevice(dpr, W, H)`.
 export const runCase = (makeDevice, c) =>
   battery(makeDevice, c.tool, c.dpr, (d) => {
     d.dabSpacing = !!c.spaced;
     if (c.mixing) d.setMixing(c.mixing);
     if (c.texture) { d.setGrain(c.tool, c.texture[0]); d.setEdge(c.tool, c.texture[1]); }
+    if (c.tip) d.setTip(c.tool, c.tip);
   }, c.ground, c.light);

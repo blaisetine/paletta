@@ -2,8 +2,9 @@
 /* Copyright 2014, Blaise Tine. */
 
 // Brush and pencil presets: each is a set of values for the brush engine (size, opacity, blending, how
-// much pen pressure widens the line, how much of the paper's tooth it catches, how soft its edge is) and,
-// for a pencil, its graphite grey.
+// much pen pressure widens the line, how much of the paper's tooth it catches, how soft its edge is), its
+// tip (a flat, a filbert, the side of a lead; round when it has none) and, for a pencil, its graphite grey.
+// The tip and the grey are what the preset is: they are not values to edit.
 // The painter picks one per tool; editing a value edits the preset picked, which remembers it until
 // its Reset. Only the edits are kept, so a preset never edited follows its defaults.
 //
@@ -14,9 +15,10 @@
 
 import { PaintTool } from './paintTools.js';
 import { Globals } from '../settings.js';
+import { Tip } from '../rendering/brushMask.js';
 
 /** @typedef {{size: number, opacity: number, blending?: number, pressureSize: number, grain: number, edge: number}} PresetValues */
-/** @typedef {{id: string, name: string, label: string, grey?: number, values: PresetValues}} Preset */
+/** @typedef {{id: string, name: string, label: string, grey?: number, tip?: number, values: PresetValues}} Preset */
 /** @typedef {Record<string, {selected: string, edits: Record<string, Partial<PresetValues>>}>} PresetsJSON */
 
 // All in percent: blending, of the paint under the brush picked up per newly covered pixel; pressureSize,
@@ -26,8 +28,8 @@ import { Globals } from '../settings.js';
 const PRESETS = {
     [PaintTool.BRUSH]: [
         { id: 'round',   name: 'Round',     label: 'Round',   values: { size: Globals.DEFAULT_BRUSH_SIZE, opacity: 100, blending: 2.5, pressureSize: 100, grain: 0, edge: 0 } },
-        { id: 'flat',    name: 'Flat',      label: 'Flat',    values: { size: 32, opacity: 100, blending: 2.5, pressureSize: 50, grain: 0, edge: 0 } },
-        { id: 'filbert', name: 'Filbert',   label: 'Filbert', values: { size: 28, opacity: 100, blending: 2.5, pressureSize: 50, grain: 0, edge: 25 } },
+        { id: 'flat',    name: 'Flat',      label: 'Flat',    tip: Tip.FLAT, values: { size: 32, opacity: 100, blending: 2.5, pressureSize: 50, grain: 0, edge: 0 } },
+        { id: 'filbert', name: 'Filbert',   label: 'Filbert', tip: Tip.FILBERT, values: { size: 28, opacity: 100, blending: 2.5, pressureSize: 50, grain: 0, edge: 25 } },
         { id: 'blender', name: 'Blender',   label: 'Blender', values: { size: 40, opacity: 35,  blending: 25,  pressureSize: 0,  grain: 0, edge: 25 } },
         { id: 'detail',  name: 'Detail',    label: 'Detail',  values: { size: 3,  opacity: 100, blending: 0,   pressureSize: 50, grain: 0, edge: 0 } },
         // dry: the paint catches only the tooth; opacity is how much of it a light touch fills, pressure fills more
@@ -40,7 +42,7 @@ const PRESETS = {
         { id: 'hb',   name: 'HB',   label: 'HB',   grey: Globals.DEFAULT_PENCIL_COLOR, values: { size: Globals.DEFAULT_PENCIL_SIZE, opacity: 70, pressureSize: 50, grain: 50, edge: 0 } },
         { id: '2b',   name: '2B',   label: '2B',   grey: 0x36373b, values: { size: 4,  opacity: 80, pressureSize: 75,  grain: 75,  edge: 0 } },
         { id: '6b',   name: '6B',   label: '6B',   grey: 0x1e1e22, values: { size: 6,  opacity: 85, pressureSize: 100, grain: 100, edge: 0 } },
-        { id: 'side', name: 'Side', label: 'Side', grey: 0x46474c, values: { size: 24, opacity: 25, pressureSize: 50,  grain: 100, edge: 50 } },
+        { id: 'side', name: 'Side', label: 'Side', grey: 0x46474c, tip: Tip.SIDE, values: { size: 24, opacity: 25, pressureSize: 50,  grain: 100, edge: 50 } },
     ],
 };
 
@@ -258,6 +260,7 @@ class Presets {
             d.setPressureSize(tool, v.pressureSize);
             d.setGrain(tool, v.grain);
             d.setEdge(tool, v.edge);
+            d.setTip(tool, p.tip || Tip.ROUND);
             if (v.blending !== undefined) d.setBlending(v.blending);
             if (p.grey !== undefined) d.setPencilColor(p.grey);
         } finally {
