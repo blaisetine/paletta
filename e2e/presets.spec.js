@@ -56,11 +56,9 @@ test.describe('presets', () => {
     await expect(page.locator('#toolPopover')).toBeVisible();
     await expect(page.locator('#toolPopover-kinds-legend')).toHaveText('Brushes');
     await expect(chips(page)).toHaveText(['Round', 'Flat', 'Filbert', 'Blender', 'Detail', 'Dry']);
-    await expect(page.locator('#toolPopover-sizes-caption')).toHaveText('sizes');
     await expect(chip(page, 'Round')).toHaveAttribute('aria-pressed', 'true');
-    await expect(page.locator('#toolPopover-details-legend')).toHaveText('Round');
-    await expect(page.locator('#toolPopover-blending button[aria-pressed="true"]')).toHaveText('Low');
-    await expect(page.locator('#toolPopover-pressure button[aria-pressed="true"]')).toHaveText('×2');
+    await expect(page.locator('#toolPopover-blending-value')).toHaveValue('2.5');
+    await expect(page.locator('#toolPopover-pressure-value')).toHaveValue('100');
     await expect(page.locator('#toolPopover-reset')).toBeDisabled();
 
     // another brush: its values, and a clean brush
@@ -69,11 +67,11 @@ test.describe('presets', () => {
     await expect(page.locator('#toolPopover-size-value')).toHaveValue('32');
     expect(await values(page, 0)).toEqual({ size: 32, opacity: 100, pressure: 50, loading: 1638 });
     expect(await page.evaluate(() => app.device.resetBrushColor)).toBe(true);
-    await expect(page.locator('#toolPopover-pressure button[aria-pressed="true"]')).toHaveText('×1.5');
+    await expect(page.locator('#toolPopover-pressure-value')).toHaveValue('50');
 
     // edits: a dot on it, Reset enabled; Blending is the brush's
-    await page.locator('#toolPopover-size-presets button[data-value="16"]').click();
-    await page.locator('#toolPopover-blending button', { hasText: 'High' }).click();
+    await page.locator('#toolPopover-size-value').fill('16');
+    await page.locator('#toolPopover-blending-value').fill('25');
     await expect(chip(page, 'Flat')).toHaveAttribute('data-modified', 'true');
     await expect(page.locator('#toolPopover-reset')).toBeEnabled();
     await expect(page.locator('#toolPopover-reset')).toHaveText('Reset Flat');
@@ -104,7 +102,7 @@ test.describe('presets', () => {
     await expect(chip(page, 'HB')).toHaveAttribute('aria-pressed', 'true');
     await expect(page.locator('#toolPopover-blending-row')).toBeHidden();
     await chip(page, '6B').click();
-    await page.locator('#toolPopover-opacity-presets button[data-value="50"]').click();
+    await page.locator('#toolPopover-opacity-value').fill('50');
     await expect(chip(page, '6B')).toHaveAttribute('data-modified', 'true');
     const dab = await page.evaluate(() => getComputedStyle(document.getElementById('toolPopover-dab')).backgroundColor);
     expect(dab).toBe('rgba(30, 30, 34, 0.5)');                                   // the 6B grey, not the brush colour
@@ -156,11 +154,11 @@ test.describe('presets', () => {
       return x - 200;
     });
     await tap(page, 'toolbar-brushTool');
-    await expect(page.locator('#toolPopover-blending button[aria-pressed="true"]')).toHaveText('Low');
+    await expect(page.locator('#toolPopover-blending-value')).toHaveValue('2.5');
     await page.locator('#toolPopover-close').click();
     const low = await reach();
     await tap(page, 'toolbar-brushTool');
-    await page.locator('#toolPopover-blending button', { hasText: 'High' }).click();
+    await page.locator('#toolPopover-blending-slider').fill('25');
     await page.locator('#toolPopover-close').click();
     expect(await page.evaluate(() => app.device.loading)).toBe(16384);
     await page.evaluate(() => { app.gallery.open(); app.gallery.__newProject(); });
@@ -172,7 +170,8 @@ test.describe('presets', () => {
     expect(await page.evaluate(() => [app.device.loading, app.presets.toJSON()[0]]))
       .toEqual([16384, { selected: 'round', edits: { round: { size: 40, blending: 25 } } }]);
     await tap(page, 'toolbar-brushTool');
-    await expect(page.locator('#toolPopover-blending button[aria-pressed="true"]')).toHaveText('High');
+    await expect(page.locator('#toolPopover-blending-value')).toHaveValue('25');
+    await expect(page.locator('#toolPopover-blending-slider')).toHaveValue('25');
   });
 
   test('on a phone the presets fit one row of the sheet, and the sheet fits the window', async ({ page }) => {
@@ -202,13 +201,13 @@ test.describe('presets', () => {
     await page.locator('#collab-rec-start').click();
     await expect(page.locator('#collab-canvas-status')).toHaveText('Recording your canvas');
     await tap(page, 'toolbar-brushTool');
-    await expect(page.locator('#toolPopover-grain button[aria-pressed="true"]')).toHaveText('Off');     // Round
-    await expect(page.locator('#toolPopover-edge button[aria-pressed="true"]')).toHaveText('Hard');
+    await expect(page.locator('#toolPopover-grain-value')).toHaveValue('0');     // Round
+    await expect(page.locator('#toolPopover-edge-value')).toHaveValue('0');
     await chip(page, 'Dry').click();
-    await expect(page.locator('#toolPopover-grain button[aria-pressed="true"]')).toHaveText('100');
-    await expect(page.locator('#toolPopover-edge button[aria-pressed="true"]')).toHaveText('Hard');
+    await expect(page.locator('#toolPopover-grain-value')).toHaveValue('100');
+    await expect(page.locator('#toolPopover-edge-value')).toHaveValue('0');
     await page.waitForTimeout(100);
-    await page.locator('#toolPopover-edge button', { hasText: '50' }).click();
+    await page.locator('#toolPopover-edge-slider').fill('50');
     await expect(chip(page, 'Dry')).toHaveAttribute('data-modified', 'true');
     expect(await page.evaluate(() => [app.device.getGrain(0), app.device.getEdge(0), app.presets.edits[0]])).toEqual([100, 50, { dry: { edge: 50 } }]);
     await page.locator('#toolPopover-close').click();
@@ -228,7 +227,7 @@ test.describe('presets', () => {
     await tap(page, 'toolbar-brushTool');
     await expect(page.locator('#toolPopover')).toBeVisible();
     await page.locator('#toolPopover-reset').click();
-    await expect(page.locator('#toolPopover-edge button[aria-pressed="true"]')).toHaveText('Hard');
+    await expect(page.locator('#toolPopover-edge-value')).toHaveValue('0');
     expect(await page.evaluate(() => [app.device.getGrain(0), app.device.getEdge(0), app.presets.isModified(0)])).toEqual([100, 0, false]);
     await page.locator('#toolPopover-close').click();
 
@@ -252,9 +251,9 @@ test.describe('presets', () => {
     await expect.poll(() => page.evaluate(() => !!(app.gallery.player && app.gallery.player.isOpen)), { timeout: 15000 }).toBe(true);
     await page.evaluate((t) => app.gallery.player.seek(t), picked[0] + 1);
     await expect(page.locator('#toolPopover')).toBeVisible();
-    await expect(page.locator('#toolPopover-edge button[aria-pressed="true"]')).toHaveText('Hard');
+    await expect(page.locator('#toolPopover-edge-value')).toHaveValue('0');
     await page.evaluate((t) => app.gallery.player.seek(t), edited[0] + 1);
-    await expect(page.locator('#toolPopover-edge button[aria-pressed="true"]')).toHaveText('50');
+    await expect(page.locator('#toolPopover-edge-value')).toHaveValue('50');
     await expect(chip(page, 'Dry')).toHaveAttribute('data-modified', 'true');
     await expect(page.locator('#player-caption')).toHaveText('Brush edge 50% soft');
     await page.locator('#player-close').click();
@@ -268,7 +267,7 @@ test.describe('presets', () => {
     await expect(page.locator('#toolPopover')).toBeVisible();
     await chip(page, 'Detail').click();
     await page.waitForTimeout(100);
-    await page.locator('#toolPopover-blending button', { hasText: 'Medium' }).click();
+    await page.locator('#toolPopover-blending-value').fill('10');
     await page.waitForTimeout(100);
     await tap(page, 'toolbar-brushTool');
     await expect(page.locator('#toolPopover')).toBeHidden();
@@ -319,7 +318,7 @@ test.describe('presets', () => {
     await expect(page.locator('#player-caption')).toHaveText('Brush: Detail');
     await seek(edited[0] + 1);
     await expect(chip(page, 'Detail')).toHaveAttribute('data-modified', 'true');
-    await expect(page.locator('#toolPopover-blending button[aria-pressed="true"]')).toHaveText('Medium');
+    await expect(page.locator('#toolPopover-blending-value')).toHaveValue('10');
     await expect(page.locator('#toolPopover-reset')).toBeEnabled();
     await seek(opened[0] + 1);                                                    // back: as it started
     await expect(chip(page, 'Round')).toHaveAttribute('aria-pressed', 'true');

@@ -127,7 +127,10 @@ Gallery.prototype.init = function () {
     this.sizeTyped = false;
     this.onResize();
     // a typed size stays until both fields are cleared; the default then follows the window again
-    var typed = function () { that.sizeTyped = !!(that.newProjWidth.value || that.newProjHeight.value); };
+    var typed = function () {
+        that.sizeTyped = !!(that.newProjWidth.value || that.newProjHeight.value);
+        that.__markPreset(that.sizeTyped ? null : 'screen');
+    };
     this.newProjWidth.addEventListener('input', typed, false);
     this.newProjHeight.addEventListener('input', typed, false);
 
@@ -332,6 +335,15 @@ Gallery.prototype.__presetSize = function (preset) {
     this.newProjWidth.value = w;
     this.newProjHeight.value = h;
     this.sizeTyped = (preset != 'screen');
+    this.__markPreset(preset);
+};
+
+// The size button shown pressed: the preset in use, or none for a typed size.
+Gallery.prototype.__markPreset = function (preset) {
+    //--
+    ['screen', 'portrait', 'landscape'].forEach(function (p) {
+        document.getElementById('gallery-size-' + p).setAttribute('aria-pressed', String(p === preset));
+    });
 };
 
 // The action bar shows above the paintings, which slide down by its height.

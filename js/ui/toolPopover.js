@@ -3,13 +3,9 @@
 import { PaintTool, TOOL_NAMES, valueTool, sizeStep } from '../tools/paintTools.js';
 import { renderDab } from './valuePreview.js';
 import { Globals } from '../settings.js';
-import { hasPresets, presetsOf, KIND_NAMES, BLENDING_LEVELS, BLENDING_NAMES, PRESSURE_SIZE_LEVELS, GRAIN_LEVELS, GRAIN_NAMES,
-         EDGE_LEVELS, EDGE_NAMES } from '../tools/presets.js';
+import { hasPresets, presetsOf, KIND_NAMES } from '../tools/presets.js';
 
 var SLIDER_MAX = 1000;                  // the size slider's steps (logarithmic, 1 to MAX_BRUSH_SIZE px)
-var SIZE_PRESETS = [1, 2, 4, 8, 16, 32, 64];
-var OPACITY_PRESETS = [10, 25, 50, 75, 100];
-var OPACITY_STEP = 5;                   // the - / + buttons
 var KEY_OPACITY_STEP = 10;              // Shift+[ and Shift+]
 
 function sizeToSlider(size) {
@@ -34,11 +30,11 @@ function isTyping(event) {
     return (t instanceof Element) && (t.closest('input, textarea, select') !== null || t.isContentEditable);
 }
 
-// Exact values for a tool: its size (log slider, number field, - / +, presets) and opacity (slider,
-// number field, - / +, presets), with a preview of the dab. A tap on the selected tool's button, or on
-// the opacity button, opens it; it closes like the other panels (×, Escape, a tap outside, the button).
+// Exact values for a tool, one row each: a slider and a number field for its size (the slider
+// logarithmic) and opacity, with a preview of the dab. A tap on the selected tool's button, or on the
+// opacity button, opens it; it closes like the other panels (×, Escape, a tap outside, the button).
 // For the brush and the pencil, a row of presets (tools/presets.js) comes first: the values below edit
-// the one picked, and its details (Blending, pressure, grain, edge, Reset) come last.
+// the one picked, and its own rows (Blending, pressure, grain, edge, Reset) come last.
 //
 // Shortcuts, for the current tool (the brush while the eyedropper or the hand is selected):
 // [ and ] a size step, Shift+[ and Shift+] opacity -10 / +10 %, 1 to 9 opacity 10 to 90 %, 0 100 %.
@@ -60,101 +56,64 @@ ToolPopover.prototype.init = function () {
     var el = this.el;
     this.panel = document.getElementById('toolPopover');
     this.body = this.panel.querySelector('.panel-body');
-    ['title', 'dab', 'size-slider', 'size-value', 'size-presets', 'opacity-slider', 'opacity-value', 'opacity-presets',
-     'kinds', 'kinds-legend', 'kind-chips', 'details', 'details-legend', 'blending-row', 'blending', 'pressure', 'grain', 'edge',
-     'reset']
+    ['title', 'dab', 'kinds', 'kinds-legend', 'kind-chips', 'details', 'blending-row', 'reset']
         .forEach(function (id) { el[id] = document.getElementById('toolPopover-' + id); });
 
     //--
-    el['size-slider'].max = String(SLIDER_MAX);
-    el['size-value'].max = String(Globals.MAX_BRUSH_SIZE);
-    el['size-slider'].addEventListener('input', function () { that.setSize(sliderToSize(Number(el['size-slider'].value))); }, false);
-    el['opacity-slider'].addEventListener('input', function () { that.setOpacity(Number(el['opacity-slider'].value)); }, false);
-    this.__bindField(el['size-value'], 1, Globals.MAX_BRUSH_SIZE, function (v) { that.setSize(v); });
-    this.__bindField(el['opacity-value'], 0, 100, function (v) { that.setOpacity(v); });
-    this.__addPresets(el['size-presets'], SIZE_PRESETS, ' px', function (v) { that.setSize(v); });
-    this.__addPresets(el['opacity-presets'], OPACITY_PRESETS, ' %', function (v) { that.setOpacity(v); });
-    this.__addChoices(el.blending, BLENDING_LEVELS, BLENDING_NAMES, 'Blending ', function (v) {
-        app.device.setBlending(v);
-        that.render();
-    });
-    this.__addChoices(el.pressure, PRESSURE_SIZE_LEVELS, PRESSURE_SIZE_LEVELS.map(function (v) { return '×' + (1 + v / 100); }),
-                      'Pressure size ', function (v) {
-        app.device.setPressureSize(that.paintTool, v);
-        that.render();
-    });
-    this.__addChoices(el.grain, GRAIN_LEVELS, GRAIN_NAMES, 'Grain ', function (v) {
-        app.device.setGrain(that.paintTool, v);
-        that.render();
-    });
-    this.__addChoices(el.edge, EDGE_LEVELS, EDGE_NAMES, 'Edge ', function (v) {
-        app.device.setEdge(that.paintTool, v);
-        that.render();
-    });
+    document.getElementById('toolPopover-size-value').max = String(Globals.MAX_BRUSH_SIZE);
+    document.getElementById('toolPopover-size-slider').max = String(SLIDER_MAX);
+    var setter = function (set) { return function (v) { set(v); that.render(); }; };
+    this.attrs = [
+        this.__bindAttr('size', 1, Globals.MAX_BRUSH_SIZE, function (v) { that.setSize(v); }, sizeToSlider, sliderToSize),
+        this.__bindAttr('opacity', 0, 100, function (v) { that.setOpacity(v); }),
+        this.__bindAttr('blending', 0, 25, setter(function (v) { app.device.setBlending(v); })),
+        this.__bindAttr('pressure', 0, 100, setter(function (v) { app.device.setPressureSize(that.paintTool, v); })),
+        this.__bindAttr('grain', 0, 100, setter(function (v) { app.device.setGrain(that.paintTool, v); })),
+        this.__bindAttr('edge', 0, 100, setter(function (v) { app.device.setEdge(that.paintTool, v); })),
+    ];
     el.reset.addEventListener('click', function () {
         app.presets.reset(that.paintTool);
         that.render(true);
     }, false);
-    this.panel.querySelectorAll('[data-step]').forEach(function (button) {
-        button.addEventListener('click', function () {
-            var dir = Number(button.dataset.step);
-            if (button.dataset.value == 'size') {
-                that.setSize(sizeStep(app.device.getBrushSize(that.paintTool), dir));
-            } else {
-                that.setOpacity(app.device.getBrushOpacity(that.paintTool) + dir * OPACITY_STEP);
-            }
-        }, false);
-    });
 
     //--
     app.panels.register(this.panel, this, {outside: 'always'});
     window.addEventListener('keydown', function (event) { that.onKey(event); }, false);
 };
 
-// Typing sets each valid value as it comes; leaving the field (or Enter) brings it back in range.
-ToolPopover.prototype.__bindField = function (field, lo, hi, set) {
+// The slider and number field of value `name` (toolPopover-<name>-slider / -value), from `lo` to `hi`:
+// the slider sets it as it moves (through toSlider / fromSlider when not linear); typing sets each valid
+// value as it comes, and leaving the field (or Enter) brings it back in range.
+ToolPopover.prototype.__bindAttr = function (name, lo, hi, set, toSlider, fromSlider) {
     //--
     var that = this;
+    var slider = document.getElementById('toolPopover-' + name + '-slider');
+    var field = document.getElementById('toolPopover-' + name + '-value');
+    var step = Number(field.step) || 1;
+    slider.addEventListener('input', function () {
+        set(fromSlider ? fromSlider(Number(slider.value)) : Number(slider.value));
+    }, false);
     field.addEventListener('input', function () {
         var v = Number(field.value);
-        if (field.value !== '' && Number.isInteger(v) && v >= lo && v <= hi) {
+        if (field.value !== '' && Number.isFinite(v) && v >= lo && v <= hi && Number.isInteger(v / step)) {
             set(v);
         }
     }, false);
     field.addEventListener('change', function () {
         if (field.value !== '' && Number.isFinite(Number(field.value))) {
-            set(Number(field.value));             // set() keeps it in range
+            set(Math.min(Math.max(Math.round(Number(field.value) / step) * step, lo), hi));
         }
         that.render(true);
     }, false);
-};
-
-ToolPopover.prototype.__addPresets = function (row, values, unit, set) {
-    //--
-    values.forEach(function (v) {
-        var chip = document.createElement('button');
-        chip.type = 'button';
-        chip.className = 'toolPopover-preset';
-        chip.textContent = String(v);
-        chip.dataset.value = String(v);
-        chip.setAttribute('aria-label', v + unit);
-        chip.addEventListener('click', function () { set(v); }, false);
-        row.appendChild(chip);
-    });
-};
-
-ToolPopover.prototype.__addChoices = function (row, values, names, label, set) {
-    //--
-    values.forEach(function (v, i) {
-        var chip = document.createElement('button');
-        chip.type = 'button';
-        chip.className = 'toolPopover-preset toolPopover-choice';
-        chip.textContent = names[i];
-        chip.dataset.value = String(v);
-        chip.setAttribute('aria-label', label + names[i]);
-        chip.addEventListener('click', function () { set(v); }, false);
-        row.appendChild(chip);
-    });
+    return {
+        // shows `v`; the field keeps the text being typed into it unless `fields` is set
+        show: function (v, fields) {
+            slider.value = String(toSlider ? toSlider(v) : v);
+            if (fields || document.activeElement !== field) {
+                field.value = String(v);
+            }
+        },
+    };
 };
 
 // The preset chips of `paintTool` (none for a tool without presets).
@@ -277,35 +236,25 @@ ToolPopover.prototype.show = function (paintTool, size, opacity, presets) {
 
 ToolPopover.prototype.__renderValues = function (size, opacity, fields, presets) {
     //--
-    var el = this.el, tool = this.paintTool;
+    var el = this.el, tool = this.paintTool, attrs = this.attrs;
     var preset = (presets && hasPresets(tool)) ? presets.preset(tool) : null;
     if (preset) {
-        var values = presets.values(tool), modified = presets.isModified(tool);
+        var values = presets.values(tool);
         el['kind-chips'].querySelectorAll('button').forEach(function (chip) {
             chip.setAttribute('aria-pressed', String(chip.dataset.value === preset.id));
             chip.dataset.modified = String(presets.isModified(tool, chip.dataset.value));
         });
-        el['details-legend'].textContent = preset.name;
-        [[el.blending, values.blending], [el.pressure, values.pressureSize], [el.grain, values.grain], [el.edge, values.edge]].forEach(function (pair) {
-            pair[0].querySelectorAll('button').forEach(function (chip) {
-                chip.setAttribute('aria-pressed', String(Number(chip.dataset.value) === pair[1]));
-            });
-        });
-        el.reset.disabled = !modified;
+        if (values.blending !== undefined) {
+            attrs[2].show(values.blending, fields);
+        }
+        attrs[3].show(values.pressureSize, fields);
+        attrs[4].show(values.grain, fields);
+        attrs[5].show(values.edge, fields);
+        el.reset.disabled = !presets.isModified(tool);
         el.reset.textContent = 'Reset ' + preset.name;
     }
-    el['size-slider'].value = String(sizeToSlider(size));
-    el['opacity-slider'].value = String(opacity);
-    [[el['size-value'], size], [el['opacity-value'], opacity]].forEach(function (pair) {
-        if (fields || document.activeElement !== pair[0]) {
-            pair[0].value = String(pair[1]);
-        }
-    });
-    [[el['size-presets'], size], [el['opacity-presets'], opacity]].forEach(function (pair) {
-        pair[0].querySelectorAll('button').forEach(function (chip) {
-            chip.setAttribute('aria-pressed', String(Number(chip.dataset.value) == pair[1]));
-        });
-    });
+    attrs[0].show(size, fields);
+    attrs[1].show(opacity, fields);
     renderDab(el.dab, tool, size, opacity, (preset && preset.grey !== undefined) ? preset.grey : undefined);
 };
 

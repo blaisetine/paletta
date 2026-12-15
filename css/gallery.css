@@ -72,45 +72,97 @@
     font: 15px sans-serif;
 }
 
+/* icons only: the size (width × height and the shapes that set them), the background, then the actions */
 #gallery-new {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 6px 10px;
+    gap: 6px;
+    padding: 4px 6px;
 }
 
-#gallery-new .field {
+.gallery-group {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    padding: 0 0 0 4px;
+    border: 1px solid #4a4a4a;
+    border-radius: 10px;
+    background: #222222;
+}
+
+.gallery-swatch {
+    padding: 0 4px;
+}
+
+.gallery-actions {
     display: inline-flex;
     align-items: center;
     gap: 6px;
-    min-height: 44px;
+    margin-left: auto;
 }
 
 #gallery-new input[type="number"] {
     box-sizing: border-box;
-    width: 76px;
+    width: 62px;
     height: 36px;
     border: none;
     border-radius: 6px;
+    text-align: center;
     font: 16px sans-serif;
+}
+
+.gallery-times {
+    color: #9a9a9a;
 }
 
 #gallery-new input[type="color"] {
     width: 44px;
-    height: 36px;
-    padding: 0;
+    height: 44px;
+    padding: 4px 2px;
     border: none;
     background: none;
 }
 
-#gallery-new .presets {
+.gallery-icon-btn {
     display: inline-flex;
-    gap: 4px;
+    align-items: center;
+    justify-content: center;
+    box-sizing: border-box;
+    width: 44px;
+    height: 44px;
+    padding: 0;
+    border: 0;
+    border-radius: 8px;
+    background: transparent;
+    color: #d8d8d8;
+    cursor: pointer;
 }
 
-#gallery-menu-close {
-    margin-left: auto;
+.gallery-icon-btn[aria-pressed="true"],
+.gallery-icon-btn.primary {
+    background: #5b7a2a;
+    color: #ffffff;
 }
+
+.gallery-icon-btn:active {
+    background: #555555;
+}
+
+.gallery-icon {
+    display: block;
+    width: 24px;
+    height: 24px;
+    background-color: currentColor;
+    -webkit-mask: var(--icon) center / contain no-repeat;
+    mask: var(--icon) center / contain no-repeat;
+}
+
+.gallery-icon-screen    { --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5'/%3E%3C/svg%3E"); }
+.gallery-icon-portrait  { --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linejoin='round'%3E%3Crect x='7' y='3' width='10' height='18' rx='1'/%3E%3C/svg%3E"); }
+.gallery-icon-landscape { --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linejoin='round'%3E%3Crect x='3' y='7' width='18' height='10' rx='1'/%3E%3C/svg%3E"); }
+.gallery-icon-import    { --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 6h6l2 2h10v12H3zM12 11v6M9 14l3 3 3-3'/%3E%3C/svg%3E"); }
+.gallery-icon-create    { --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 12l5 5 9-10'/%3E%3C/svg%3E"); }
 
 #gallery-files {
 	position: absolute;

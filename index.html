@@ -37,17 +37,20 @@
                 <div id="gallery-header-content"><div id="gallery-logo"></div></div>
             </div>
             <div id="gallery-new" class="gallery-menu" style="display:none">
-                <label class="field">Width <input id="gallery-width" type="number" min="64" max="2048" step="1" value="0" inputmode="numeric"></label>
-                <label class="field">Height <input id="gallery-height" type="number" min="64" max="2048" step="1" value="0" inputmode="numeric"></label>
-                <label class="field">Background <input id="gallery-color" type="color" value="#ffffff"></label>
-                <span class="presets" role="group" aria-label="Size">
-                    <button id="gallery-size-screen" class="button" type="button">Screen</button>
-                    <button id="gallery-size-portrait" class="button" type="button">Portrait</button>
-                    <button id="gallery-size-landscape" class="button" type="button">Landscape</button>
+                <span class="gallery-group" role="group" aria-label="Canvas size">
+                    <input id="gallery-width" type="number" min="64" max="2048" step="1" value="0" inputmode="numeric" aria-label="Width" title="Width">
+                    <span class="gallery-times" aria-hidden="true">×</span>
+                    <input id="gallery-height" type="number" min="64" max="2048" step="1" value="0" inputmode="numeric" aria-label="Height" title="Height">
+                    <button id="gallery-size-screen" class="gallery-icon-btn" type="button" aria-label="Screen size" title="Screen size" aria-pressed="true"><span class="gallery-icon gallery-icon-screen"></span></button>
+                    <button id="gallery-size-portrait" class="gallery-icon-btn" type="button" aria-label="Portrait" title="Portrait" aria-pressed="false"><span class="gallery-icon gallery-icon-portrait"></span></button>
+                    <button id="gallery-size-landscape" class="gallery-icon-btn" type="button" aria-label="Landscape" title="Landscape" aria-pressed="false"><span class="gallery-icon gallery-icon-landscape"></span></button>
                 </span>
-                <input id="gallery-create-btn" class="button primary" type="submit" value="Create">
-                <label id="gallery-import-btn" class="button">Import<input id="gallery-import-file" type="file" hidden></label>
-                <button id="gallery-menu-close" class="panel-close" type="button" aria-label="Close" title="Close">×</button>
+                <label class="gallery-group gallery-swatch" title="Background colour"><input id="gallery-color" type="color" value="#ffffff" aria-label="Background"></label>
+                <span class="gallery-actions">
+                    <label id="gallery-import-btn" class="gallery-icon-btn" title="Import a painting or recording" aria-label="Import"><span class="gallery-icon gallery-icon-import"></span><input id="gallery-import-file" type="file" hidden></label>
+                    <button id="gallery-create-btn" class="gallery-icon-btn primary" type="button" aria-label="Create" title="Create"><span class="gallery-icon gallery-icon-create"></span></button>
+                    <button id="gallery-menu-close" class="panel-close" type="button" aria-label="Close" title="Close">×</button>
+                </span>
             </div>
             <div id="gallery-edit" class="gallery-menu" style="display:none">
                 <input id="gallery-open-btn" class="button" type="submit" value="Open">
@@ -282,49 +285,37 @@
                         <div id="toolPopover-kind-chips" class="toolPopover-presets toolPopover-kinds" role="group" aria-labelledby="toolPopover-kinds-legend"></div>
                     </fieldset>
                     <div class="value-swatch"><div id="toolPopover-dab" class="value-dab"></div></div>
-                    <fieldset>
-                        <legend>Size</legend>
+                    <div class="toolPopover-attrs">
+                        <span class="toolPopover-label">Size</span>
                         <input id="toolPopover-size-slider" type="range" min="0" step="1" aria-label="Size">
-                        <div class="toolPopover-row">
-                            <button type="button" class="toolPopover-step" data-value="size" data-step="-1" aria-label="Smaller">−</button>
-                            <input id="toolPopover-size-value" class="inputtext" type="number" inputmode="numeric" min="1" step="1" aria-label="Size in px">
-                            <span class="toolPopover-unit">px</span>
-                            <button type="button" class="toolPopover-step" data-value="size" data-step="1" aria-label="Larger">+</button>
-                        </div>
-                        <div id="toolPopover-sizes-caption" class="toolPopover-caption">sizes</div>
-                        <div id="toolPopover-size-presets" class="toolPopover-presets" role="group" aria-labelledby="toolPopover-sizes-caption"></div>
-                    </fieldset>
-                    <fieldset>
-                        <legend>Opacity</legend>
+                        <input id="toolPopover-size-value" class="inputtext" type="number" inputmode="numeric" min="1" step="1" aria-label="Size in px">
+                        <span class="toolPopover-unit">px</span>
+                        <span class="toolPopover-label">Opacity</span>
                         <input id="toolPopover-opacity-slider" type="range" min="0" max="100" step="1" aria-label="Opacity">
-                        <div class="toolPopover-row">
-                            <button type="button" class="toolPopover-step" data-value="opacity" data-step="-1" aria-label="Less opaque">−</button>
-                            <input id="toolPopover-opacity-value" class="inputtext" type="number" inputmode="numeric" min="0" max="100" step="1" aria-label="Opacity in %">
+                        <input id="toolPopover-opacity-value" class="inputtext" type="number" inputmode="numeric" min="0" max="100" step="1" aria-label="Opacity in %">
+                        <span class="toolPopover-unit">%</span>
+                        <div id="toolPopover-details" class="toolPopover-attrs-more" hidden>
+                            <div id="toolPopover-blending-row" class="toolPopover-attrs-more">
+                                <span class="toolPopover-label" title="How much paint the brush picks up">Blending</span>
+                                <input id="toolPopover-blending-slider" type="range" min="0" max="25" step="0.5" aria-label="Blending">
+                                <input id="toolPopover-blending-value" class="inputtext" type="number" inputmode="decimal" min="0" max="25" step="0.5" aria-label="Blending in %">
+                                <span class="toolPopover-unit">%</span>
+                            </div>
+                            <span class="toolPopover-label" title="How much full pen pressure widens the line">Pressure</span>
+                            <input id="toolPopover-pressure-slider" type="range" min="0" max="100" step="1" aria-label="Pressure">
+                            <input id="toolPopover-pressure-value" class="inputtext" type="number" inputmode="numeric" min="0" max="100" step="1" aria-label="Pressure in %">
                             <span class="toolPopover-unit">%</span>
-                            <button type="button" class="toolPopover-step" data-value="opacity" data-step="1" aria-label="More opaque">+</button>
+                            <span class="toolPopover-label" title="How much of the paper's grain it catches">Grain</span>
+                            <input id="toolPopover-grain-slider" type="range" min="0" max="100" step="1" aria-label="Grain">
+                            <input id="toolPopover-grain-value" class="inputtext" type="number" inputmode="numeric" min="0" max="100" step="1" aria-label="Grain in %">
+                            <span class="toolPopover-unit">%</span>
+                            <span class="toolPopover-label" title="How soft its edge is">Edge</span>
+                            <input id="toolPopover-edge-slider" type="range" min="0" max="100" step="1" aria-label="Edge">
+                            <input id="toolPopover-edge-value" class="inputtext" type="number" inputmode="numeric" min="0" max="100" step="1" aria-label="Edge in %">
+                            <span class="toolPopover-unit">%</span>
+                            <button id="toolPopover-reset" type="button" class="toolPopover-reset" disabled>Reset</button>
                         </div>
-                        <div id="toolPopover-opacity-presets" class="toolPopover-presets"></div>
-                    </fieldset>
-                    <fieldset id="toolPopover-details" hidden>
-                        <legend id="toolPopover-details-legend">Round</legend>
-                        <div id="toolPopover-blending-row" class="toolPopover-row">
-                            <span id="toolPopover-blending-label" class="toolPopover-label" title="How much paint the brush picks up">Blending</span>
-                            <div id="toolPopover-blending" class="toolPopover-choices" role="group" aria-labelledby="toolPopover-blending-label"></div>
-                        </div>
-                        <div class="toolPopover-row">
-                            <span id="toolPopover-pressure-label" class="toolPopover-label" title="How much pen pressure widens the line">Pressure</span>
-                            <div id="toolPopover-pressure" class="toolPopover-choices" role="group" aria-labelledby="toolPopover-pressure-label"></div>
-                        </div>
-                        <div class="toolPopover-row">
-                            <span id="toolPopover-grain-label" class="toolPopover-label" title="How much of the paper's grain it catches">Grain</span>
-                            <div id="toolPopover-grain" class="toolPopover-choices" role="group" aria-labelledby="toolPopover-grain-label"></div>
-                        </div>
-                        <div class="toolPopover-row">
-                            <span id="toolPopover-edge-label" class="toolPopover-label" title="How soft its edge is">Edge</span>
-                            <div id="toolPopover-edge" class="toolPopover-choices" role="group" aria-labelledby="toolPopover-edge-label"></div>
-                        </div>
-                        <button id="toolPopover-reset" type="button" class="toolPopover-reset" disabled>Reset</button>
-                    </fieldset>
+                    </div>
                 </div>
             </div>
             <div id="help" style="display:none" class="control panel" role="dialog" aria-labelledby="help-title">
@@ -333,10 +324,10 @@
                     <button id="help-close" class="panel-close" aria-label="Close" title="Close">×</button>
                 </div>
                 <div id="help-tabs" role="tablist" aria-label="Help topics">
-                    <button id="help-tab-start" class="help-tab" role="tab" aria-controls="help-start" aria-selected="false" tabindex="-1">Getting started</button>
+                    <button id="help-tab-start" class="help-tab" role="tab" aria-controls="help-start" aria-selected="false" tabindex="-1">Start</button>
                     <button id="help-tab-painting" class="help-tab" role="tab" aria-controls="help-painting" aria-selected="false" tabindex="-1">Painting</button>
                     <button id="help-tab-colour" class="help-tab" role="tab" aria-controls="help-colour" aria-selected="false" tabindex="-1">Colour</button>
-                    <button id="help-tab-canvas" class="help-tab" role="tab" aria-controls="help-canvas" aria-selected="false" tabindex="-1">Moving around</button>
+                    <button id="help-tab-canvas" class="help-tab" role="tab" aria-controls="help-canvas" aria-selected="false" tabindex="-1">Moving</button>
                     <button id="help-tab-layers" class="help-tab" role="tab" aria-controls="help-layers" aria-selected="false" tabindex="-1">Layers</button>
                     <button id="help-tab-reference" class="help-tab" role="tab" aria-controls="help-reference" aria-selected="false" tabindex="-1">Reference</button>
                     <button id="help-tab-saving" class="help-tab" role="tab" aria-controls="help-saving" aria-selected="false" tabindex="-1">Saving</button>
@@ -347,7 +338,7 @@
                     <section id="help-start" class="help-page" role="tabpanel" aria-labelledby="help-tab-start" hidden>
 <p>Paletta is for painting with a finger, a pen or a mouse.</p>
 <ul>
-<li><b>A new painting:</b> in the gallery, tap <b>+</b>. Pick a size (<b>Screen</b> fills the screen) and a background colour, then tap <b>Create</b>.</li>
+<li><b>A new painting:</b> in the gallery, tap <b>+</b>. Type its width × height, or tap a shape beside them (the corners fill the screen, then upright or on its side); pick a background colour, then tap the tick to create it.</li>
 <li><b>Open a painting:</b> tap it. Touch and hold it for <b>Open</b>, <b>Erase</b> and <b>Export</b>.</li>
 <li><span class="help-icon" data-icon="startButton" role="img" aria-label="Start button"></span> The round button at the top left shows and hides the toolbar. Its colour is your brush colour.</li>
 <li><span class="help-icon" data-icon="gallery" role="img" aria-label="Gallery"></span> <b>Gallery:</b> back to your paintings. Paletta asks whether to save first.</li>

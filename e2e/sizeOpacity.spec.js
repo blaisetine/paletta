@@ -113,32 +113,30 @@ test.describe('size and opacity', () => {
     expect(Math.abs(zoomed.d - zoomed.want)).toBeLessThanOrEqual(1);
   });
 
-  test('a tap on the selected tool opens the popover: typing, presets, steps and the slider set exact values', async ({ page }) => {
+  test('a tap on the selected tool opens the popover: a slider and a number field per value set exact values', async ({ page }) => {
     await page.locator('#toolbar-brushTool').click();
     const popover = page.locator('#toolPopover');
     await expect(popover).toBeVisible();
     await expect(page.locator('#toolPopover-title')).toHaveText('Brush');
     await expect(page.locator('#toolbar-brushTool')).toHaveClass(/is-open/);
     await expect(page.locator('#toolPopover-size-value')).toHaveValue('24');
+    // no step or preset buttons: the values have a slider and a number each
+    await expect(page.locator('#toolPopover .panel-body button:not(.toolPopover-kind)')).toHaveCount(1);       // Reset
 
     await page.locator('#toolPopover-size-value').fill('12');
     expect(await page.evaluate(() => app.device.getBrushSize(0))).toBe(12);
-    await page.locator('#toolPopover-size-presets button[data-value="32"]').click();
-    expect(await page.evaluate(() => app.device.getBrushSize(0))).toBe(32);
-    await expect(page.locator('#toolPopover-size-value')).toHaveValue('32');
-    await expect(page.locator('#toolPopover-size-presets button[data-value="32"]')).toHaveAttribute('aria-pressed', 'true');
-    await page.locator('[data-value="size"][data-step="1"]').click();
-    expect(await page.evaluate(() => app.device.getBrushSize(0))).toBe(40);
     await page.locator('#toolPopover-size-value').fill('500');             // out of range: kept until it is left
+    expect(await page.evaluate(() => app.device.getBrushSize(0))).toBe(12);
     await page.locator('#toolPopover-size-value').press('Enter');
     expect(await page.evaluate(() => app.device.getBrushSize(0))).toBe(64);
     await expect(page.locator('#toolPopover-size-value')).toHaveValue('64');
 
-    await page.locator('#toolPopover-opacity-presets button[data-value="25"]').click();
-    await page.locator('[data-value="opacity"][data-step="1"]').click();
+    await page.locator('#toolPopover-opacity-value').fill('30');
     expect(await page.evaluate(() => app.device.getBrushOpacity(0))).toBe(30);
+    await expect(page.locator('#toolPopover-opacity-slider')).toHaveValue('30');
     await page.locator('#toolPopover-opacity-slider').fill('70');
     expect(await page.evaluate(() => app.device.getBrushOpacity(0))).toBe(70);
+    await expect(page.locator('#toolPopover-opacity-value')).toHaveValue('70');
 
     // the size slider is logarithmic: its middle is 8 px (the geometric middle of 1 and 64)
     await page.locator('#toolPopover-size-slider').fill('500');
