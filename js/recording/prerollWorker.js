@@ -1,7 +1,7 @@
 // @ts-check
 // The player's pre-roll (preroll.js) in a worker: the recording painted once, at full speed, beside playback.
 //   in:  {blobs: Blob[], continues: boolean[], dpr: number, options?: {every, msPerKB, max}}
-//   out: {snapshot: {seg, index, t, blob}} as each is taken, then {done: true}; {error: string} when it fails
+//   out: {snapshot: {seg, index, t, blob, carry}} as each is taken, then {done: true}; {error: string} when it fails
 
 import { installPage, studio } from './headless.js';
 

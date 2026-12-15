@@ -202,7 +202,7 @@ export function inviteLink(base, code, name) {
  */
 export function parseCode(text) {
     let s = String(text || '').trim();
-    const m = /#(?:join|reply)=([^&]*)/.exec(s);
+    const m = /#join=([^&]*)/.exec(s);
     if (m) s = m[1];
     s = s.replace(/\s+/g, '');
     try { s = decodeURIComponent(s); } catch { /* not percent-encoded */ }
@@ -216,19 +216,9 @@ export function parseLinkName(text) {
     try { return cleanName(decodeURIComponent(m[1])); } catch { return ''; }
 }
 
-/**
- * 'room' (an invitation: a room id and its key), 'old' (a code from the earlier two-link versions,
- * which carried a WebRTC offer or answer) or null (not a code).
- * @param {string} code
- */
-export function codeType(code) {
-    if (/^[A-Za-z0-9_-]{22}\.[A-Za-z0-9_-]{43}$/.test(code)) return 'room';
-    try {
-        const v = JSON.parse(atob(code));
-        return (v && typeof v.sdp === 'string') ? 'old' : null;
-    } catch {
-        return null;
-    }
+/** Whether `code` is an invitation: a room id and its key. @param {string} code */
+export function isInvitation(code) {
+    return /^[A-Za-z0-9_-]{22}\.[A-Za-z0-9_-]{43}$/.test(code);
 }
 
 // ---- version ---------------------------------------------------------------------------------

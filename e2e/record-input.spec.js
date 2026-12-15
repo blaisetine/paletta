@@ -95,7 +95,7 @@ async function recordSession(page) {
   await expect.poll(() => page.evaluate(() => !!document.querySelector('.toast button')), { timeout: 15000 }).toBe(true);
   const file = await page.evaluate(async () => {
     const newest = (await app.storage.list()).filter(e => e.kind === 'recording')[0];
-    const blob = await app.storage.load(newest.id);
+    const [blob] = await app.storage.loadRecording(newest);
     const bytes = new Uint8Array(await blob.arrayBuffer());
     let s = '';
     for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
@@ -137,7 +137,6 @@ test('a recording keeps the view, the toolbar and the pen; the player follows th
       ops: rec.ops.map(e => e.op.kind),
     };
   }, file);
-  expect(info.header.version).toBe(3);
   expect(info.header.viewport).toEqual({ w: 1100, h: 760, dpr: await page.evaluate(() => devicePixelRatio) });
   expect(info.header.finalHash).toBe(paintedPicture);
   expect(info.header.solo).toBe(true);

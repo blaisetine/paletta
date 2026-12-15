@@ -81,9 +81,9 @@ describe('tool.opacity preference (UI 1, per tool)', () => {
     return (await new Preferences(store).restore())['tool.opacity'];
   };
 
-  it('accepts a per-tool array and an older single number; rejects anything else', async () => {
+  it('accepts a per-tool array; rejects anything else (a single number too)', async () => {
     expect(await restore([100, 50, 30, null, null, 75])).toEqual([100, 50, 30, null, null, 75]);
-    expect(await restore(40)).toBe(40);
+    expect(await restore(40)).toBeUndefined();
     expect(await restore(400)).toBeUndefined();
     expect(await restore([100, 101])).toBeUndefined();
     expect(await restore(new Array(9).fill(50))).toBeUndefined();

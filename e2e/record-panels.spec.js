@@ -75,7 +75,7 @@ test('the player opens the panels the painter used, shows their choices and touc
     const { readRecording } = await import('/js/recording/recordingFile.js');
     const { hsv2rgb } = await import('/js/utils.js');
     const newest = (await app.storage.list()).filter(e => e.kind === 'recording')[0];
-    const rec = await readRecording(await app.storage.load(newest.id));
+    const rec = await readRecording((await app.storage.loadRecording(newest))[0]);
     return rec.events.filter(e => e[1] === 'u').map(e => [e[0], ...e.slice(2)])
       .map(e => (e[1] === 'pick' ? [...e, hsv2rgb({ h: e[2], s: e[3], v: e[4] })] : e));     // its colour, last
   });

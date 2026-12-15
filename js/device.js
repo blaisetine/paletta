@@ -42,7 +42,7 @@ function pickUp(c, i, to, t, mixF) {
 }
 
 // The brush footprint grown from sw² to dw² cells (nearest), N values per cell, rows `stride` cells
-// apart: utils.bitBlt32_nearest's mapping.
+// apart.
 function resizeNearestN(dst, dw, src, sw, stride, N) {
     var a = Math.round((sw << 16) / dw), b = a >> 1;
     for (var y = 0; y < dw; ++y) {
@@ -57,7 +57,7 @@ function resizeNearestN(dst, dw, src, sw, stride, N) {
 }
 
 // The brush footprint shrunk from sw² to dw² cells, each cell blended with its 8 neighbours weighted
-// by the new brush mask `aBuffer` (row length awidth): utils.resize32_abuffer's filter, unrounded.
+// by the new brush mask `aBuffer` (row length awidth), unrounded.
 // N values per cell; the first three are 8-bit codes, a fourth (the knife's amount) is in [0, 1].
 function resizeAbufferN(dst, dw, src, sw, stride, aBuffer, awidth, N) {
     var ONE = 0x10000;
@@ -406,9 +406,6 @@ Device.prototype.createBrushBuffer = function (paintSize) {
 
 Device.prototype.newProject = function (canvasWidth, canvasHeight, bgColor) {
     //--
-    app.trace('{"id":"newProject","canvasWidth":' + canvasWidth + ',"canvasHeight":' + canvasHeight + ',"bgColor":'+ bgColor + '}');
-
-    //--
     this.reset(canvasWidth, canvasHeight, bgColor);
     this.projectCreated = 0;
     this.layerPanel.addLayer(false);
@@ -419,7 +416,6 @@ Device.prototype.newProject = function (canvasWidth, canvasHeight, bgColor) {
 // Loads a stored painting into the canvas. Rejects with a user-readable error.
 Device.prototype.openProject = async function (projectID) {
     //--
-    app.trace('{"id":"openProject","projectID":' + projectID + '}');
     var blob = await app.storage.load(projectID);
     if (!blob) {
         throw new Error('This painting is no longer stored.');
@@ -574,7 +570,7 @@ function normalizeQuarter(r) {
     return (q > 2 ? q - 4 : q) * (Math.PI / 2);        // 0, ±90° or 180°
 }
 
-// Decodes a project file (v1, or v0 from older versions) and makes it the open document.
+// Decodes a painting file and makes it the open document.
 Device.prototype.loadStorageData = async function (data) {
     //--
     this.loadProjectData(await decodeProject(data));
@@ -594,7 +590,7 @@ Device.prototype.loadProjectData = function (project) {
     this.isCanvasDirty = false;
 };
 
-// Encodes the open document as a v1 project file. Returns a Promise<Blob>. The layers are copied now:
+// Encodes the open document as a painting file. Returns a Promise<Blob>. The layers are copied now:
 // the encoding takes a while, and painting may go on meanwhile; the file is this moment's document.
 Device.prototype.createStorageData = function (name) {
     //--
@@ -645,9 +641,6 @@ Device.prototype.getPaintTool = function () {
 
 Device.prototype.setPaintTool = function (paintTool) {
     //--
-    app.trace('{"id":"setPaintTool","paintTool":' + paintTool + '}');
-
-    //--
     switch (paintTool) {
     case PaintTool.BRUSH:
         this.__draw = this.__drawBrush;
@@ -673,7 +666,6 @@ Device.prototype.getBrushColor = function (color) {
 
 Device.prototype.setBrushColor = function (color) {
     //--
-    app.trace('{"id":"setBrushColor","color":' + color + '}');
 
     // Convert from BRGA to RGBA
     this.brushColor = utils.rgba2bgra(color);
@@ -708,7 +700,6 @@ Device.prototype.getBrushOpacity = function (paintTool) {
 Device.prototype.setBrushOpacity = function (opacity, paintTool) {
     //--
     var tool = (paintTool === undefined) ? this.paintTool : paintTool;
-    app.trace('{"id":"setBrushOpacity","opacity":' + opacity + ',"paintTool":' + tool + '}');
     //--
     this.toolOpacity[tool] = opacity;
     if (app.preferences) {
@@ -730,9 +721,6 @@ Device.prototype.getBrushSize = function (paintTool) {
 };
 
 Device.prototype.setBrushSize = function (paintTool, size) {
-    //--
-    app.trace('{"id":"setBrushSize","paintTool":' + paintTool + ',"size":' + size + '}');
-    
     //--
     // the brush buffers were made for the DPR at start; a later zoom must not index past them
     var scaled_size = Math.min(Math.ceil(size * window.devicePixelRatio), this.maxBrushSize);
@@ -973,8 +961,6 @@ Device.prototype.calcBrushSize = function (f) {
 };
 
 Device.prototype.cleanBrush = function () {
-    //--
-    app.trace('{"id":"cleanBrush"}');
     //--
     this.resetBrushColor = true;
 };
@@ -1603,10 +1589,6 @@ Device.prototype.present = function (x0, y0, x1, y1) {
 
 Device.prototype.beginStroke = function (pageX, pageY, pressure, pointerType) {
     //--
-    app.trace('{"id":"beginStroke","pageX":' + pageX + ',"pageY":' + pageY + ',"pressure":'+ pressure +
-              ',"pointerType":"' + pointerType + '"}');
-
-    //--
     // a stroke whose END never arrived (the long-press eyedropper takes the input) is committed
     if (this.recorder.active) {
         this.__sinkEnd(false);
@@ -1663,9 +1645,6 @@ Device.prototype.__beginAt = function (x, y, brushSize, opacity, layer) {
 };
 
 Device.prototype.moveStroke = function (pageX, pageY, pressure) {
-    //--
-    app.trace('{"id":"moveStroke","pageX":' + pageX + ',"pageY":' + pageY + ',"pressure":'+ pressure + '}');
-
     //--
     var coords = this.toCanvasCoords(pageX, pageY);
     this.__moveTo(coords.x, coords.y, pressure);
@@ -1753,15 +1732,11 @@ Device.prototype.__drawQueued = function () {
     this.sampleQueue = [];
     for (var i = 0; i < queue.length; ++i) {
         var s = queue[i];
-        app.trace('{"id":"moveStroke","pageX":' + s.pageX + ',"pageY":' + s.pageY + ',"pressure":'+ s.pressure + '}');
         this.__moveTo(s.x, s.y, s.pressure);
     }
 };
 
 Device.prototype.endStroke = function () {
-    //--
-    app.trace('{"id":"endStroke"}');
-
     //--
     if (!this.recorder.active) {
         return;
@@ -1781,8 +1756,6 @@ Device.prototype.endStroke = function () {
 };
 
 Device.prototype.drawImage = function (url, onDone) {
-    //--
-    app.trace('{"id":"drawImage","url":"' + url + '"}');
     //--
     var that = this;
 
@@ -1884,10 +1857,6 @@ Device.prototype.cancelStroke = function () {
     if (!this.recorder.active) {
         return;
     }
-    if (this.painters.sinking) {
-        this.painters.sinking = false;
-        this.painters.sink.cancel();
-    }
     if (this.frameRequest) {
         (window.cancelAnimationFrame || clearTimeout)(this.frameRequest);
         this.frameRequest = 0;
@@ -1898,6 +1867,11 @@ Device.prototype.cancelStroke = function () {
     }
     this.frameTiles = [];
     this.__cancelCore();
+    // after the restore: the sink may apply numbered strokes that waited for this one (collab/sync.js)
+    if (this.painters.sinking) {
+        this.painters.sinking = false;
+        this.painters.sink.cancel();
+    }
 };
 
 // Restores the current stroke's pixels and the brush pickup state, and presents the restored tiles.
@@ -1938,20 +1912,25 @@ Device.prototype.__cancelCore = function () {
 // The local painter's stroke settings, as a stroke begins (see StrokeEvent.STATE).
 Device.prototype.__strokeState = function () {
     //--
-    // Capture the brush footprint so remote replays start from the exact same brush state.
-    // cbrushBufferP holds the most-recently-written corner (the carry into the next stroke).
-    // A brush to be cleaned (a new colour, Clean) is cleaned whole at the first sample, before any dab,
-    // and the clean is sent (StrokeEvent.CLEAN): its footprint would be replaced unread, so none is sent.
-    var fp = null;
-    if (!(this.paintTool == PaintTool.BRUSH && this.resetBrushColor)) {
-        var n = this.cbrushSize + 1, stride = this.maxBrushSize + 1;
-        fp = new Float32Array(n * n * 3);
-        for (var r = 0; r < n; ++r)
-            fp.set(this.cbrushBufferP.subarray(r * stride * 3, (r * stride + n) * 3), r * n * 3);
-    }
+    // The brush footprint, so that a replay starts from the same brush (cbrushBufferP holds the corner
+    // written last, what the next stroke picks up from). A brush to be cleaned (a new colour, Clean) is
+    // cleaned whole at the first sample, before any dab, and the clean is sent (StrokeEvent.CLEAN): its
+    // footprint would be replaced unread, so none is sent.
+    var fp = (this.paintTool == PaintTool.BRUSH && this.resetBrushColor) ? null : this.__footprint();
     return { tool: this.paintTool, color: this.brushColor, mixing: (this.mixing == 'light') ? 1 : 0,
              loading: this.loading, knifePickup: this.knifePickup, dabSpacing: this.dabSpacing,
              brushSize: this.cbrushSize, brushFootprint: fp };
+};
+
+// A copy of the brush footprint's (cbrushSize + 1)² cells in use, rows packed.
+Device.prototype.__footprint = function () {
+    //--
+    var n = this.cbrushSize + 1, stride = this.maxBrushSize + 1;
+    var fp = new Float32Array(n * n * 3);
+    for (var r = 0; r < n; ++r) {
+        fp.set(this.cbrushBufferP.subarray(r * stride * 3, (r * stride + n) * 3), r * n * 3);
+    }
+    return fp;
 };
 
 Device.prototype.__sinkState = function () {
@@ -2071,12 +2050,7 @@ Device.prototype.withContext = function (ctx, fn) {
 Device.prototype.exportBrushState = function (ctx) {
     //--
     return this.withContext(ctx, function () {
-        var n = this.cbrushSize + 1, stride = this.maxBrushSize + 1;
-        var footprint = new Float32Array(n * n * 3);
-        for (var r = 0; r < n; ++r) {
-            footprint.set(this.cbrushBufferP.subarray(r * stride * 3, (r * stride + n) * 3), r * n * 3);
-        }
-        return { cbrushSize: this.cbrushSize, footprint: footprint };
+        return { cbrushSize: this.cbrushSize, footprint: this.__footprint() };
     });
 };
 
@@ -2103,8 +2077,7 @@ Device.prototype.remoteBegin = function (ctx, state, layer) {
         this.__applyState(state.tool, state.color, state.mixing, state.loading);
         this.knifePickup = state.knifePickup;
         this.dabSpacing = state.dabSpacing;
-        // Restore the brush footprint captured at stroke start so the remote replay starts
-        // from the same brush state as the original stroke (including cross-stroke carry).
+        // the brush as the stroke began (none: it is cleaned at the first sample)
         if (state.brushFootprint) {
             var n = state.brushSize + 1, stride = this.maxBrushSize + 1;
             for (var r = 0; r < n; ++r)
@@ -2427,10 +2400,6 @@ Device.prototype.__onGesture = function (event) {
 };
 
 Device.prototype.updateTransform = function (cvTransform) {
-    //--
-    app.trace('{"id":"updateTransform","tx":' + cvTransform.tx + ',"ty":' + cvTransform.ty + 
-                                      ',"s":' + cvTransform.s + ',"r":' + cvTransform.r + '}');
-
     //--
     var rot_deg = cvTransform.r * (180 / Math.PI);
     var transform = "translate(" + cvTransform.tx + "px," + cvTransform.ty + "px) " +

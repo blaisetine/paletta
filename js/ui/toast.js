@@ -53,7 +53,7 @@ function toast(message, options = {}) {
 /** A user-readable reason for a storage or file error. @param {any} e */
 function describeError(e) {
     if (e && e.name === 'QuotaExceededError') return 'There is not enough storage space for this painting.';
-    if (e && (e.name === 'ProjectFileError' || e.name === 'StorageUnavailableError')) return e.message;
+    if (e && (e.name === 'ProjectFileError' || e.name === 'RecordingFileError' || e.name === 'StorageUnavailableError')) return e.message;
     return 'Something went wrong' + (e && e.message ? ': ' + e.message : '.');
 }
 

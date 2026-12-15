@@ -3,8 +3,8 @@
 import * as utils from './utils.js';
 import { Globals } from './settings.js';
 import { decodeProject } from './projectFile.js';
-import { isRecordingFile, readRecordingFile, readRecordingInfo, writeRecordingBundle } from './recording/recordingFile.js';
-import { segmentsOf } from './storage.js';
+import { readRecordingInfo, joinRecording, splitRecording, writeBundle, readBundle } from './recording/recordingFile.js';
+import { MAGIC, readMagic } from './fileFormat.js';
 import { RecordingPlayer, formatTime } from './recording/player.js';
 import { finalSaving } from './collab/canvas.js';
 import { toast, describeError } from './ui/toast.js';
@@ -669,7 +669,8 @@ Gallery.prototype.__loadProject = function (callback) {
     });
 };
 
-// Stores a project file picked by the user, after checking it decodes.
+// Stores a painting or a recording file picked by the user (told apart by its start, else its name), after
+// checking it reads.
 Gallery.prototype.__importProject = function (file) {
     //--
     var that = this;
@@ -679,9 +680,9 @@ Gallery.prototype.__importProject = function (file) {
         toast("Paintings can't be saved in this browser mode.", {kind: 'error'});
         return;
     }
-    isRecordingFile(file).then(function (recording) {
-        if (recording) {
-            that.__importRecording(file);
+    readMagic(file).then(function (magic) {
+        if (magic === MAGIC.recording || magic === MAGIC.bundle || /\.paletta-rec$/i.test(file.name)) {
+            that.__importRecording(file, magic === MAGIC.bundle);
         } else {
             that.__importPainting(file);
         }
@@ -978,22 +979,22 @@ Gallery.prototype.__replaceTile = function (project, record, linked) {
     }
 };
 
-// A recording file: its segments become a recording (and a bundle's painting a painting, with it).
-Gallery.prototype.__importRecording = async function (file) {
+// A recording file: its sittings become a recording's segments (and a bundle's painting a painting, with it).
+Gallery.prototype.__importRecording = async function (file, bundle) {
     //--
     try {
-        var parts = await readRecordingFile(file);
-        await Promise.all(parts.segments.map(function (s) { return readRecordingInfo(s.blob); }));
-        var painting = null;
+        var parts = bundle ? await readBundle(file) : {painting: null, recording: file};
         if (parts.painting) {
             await decodeProject(parts.painting);
-            painting = await app.storage.save(null, parts.painting, {modified: Date.now()});
         }
+        var split = await splitRecording(parts.recording);
+        await Promise.all(split.sittings.map(function (s) { return readRecordingInfo(s.blob); }));
+        var painting = parts.painting ? await app.storage.save(null, parts.painting, {modified: Date.now()}) : null;
         var record = null;
-        for (var i = 0; i < parts.segments.length; ++i) {
-            var s = parts.segments[i];
+        for (var i = 0; i < split.sittings.length; ++i) {
+            var s = split.sittings[i];
             record = await app.storage.addSegment(record ? record.id : null, s.blob, {
-                continues: s.continues, name: parts.info.name, modified: Date.now(), painting: painting ? painting.id : null});
+                continues: s.continues, name: split.name, modified: Date.now(), painting: painting ? painting.id : null});
         }
         if (painting) {
             this.__addTile(painting, record);
@@ -1015,19 +1016,19 @@ Gallery.prototype.__loadRecording = async function (project) {
         throw new Error('This recording is no longer stored.');
     }
     var blobs = await app.storage.loadRecording(record);
-    return {record: record, blobs: blobs, continues: segmentsOf(record).map(function (s) { return s.continues; })};
+    return {record: record, blobs: blobs, continues: record.segments.map(function (s) { return s.continues; })};
 };
 
-// Downloads a recording: its file as stored, or one file for its segments.
+// The recording as one file: its segments, each a sitting.
+function recordingFile(r) {
+    return joinRecording({name: r.record.name}, r.blobs.map(function (blob, i) { return {blob: blob, continues: r.continues[i]}; }));
+}
+
+// Downloads a recording, its segments in one file.
 Gallery.prototype.__downloadRecording = function (project) {
     //--
     var that = this;
-    this.__loadRecording(project).then(function (r) {
-        if (r.blobs.length === 1) {
-            return r.blobs[0];
-        }
-        return writeRecordingBundle({name: r.record.name}, r.blobs.map(function (blob, i) { return {blob: blob, continues: r.continues[i]}; }));
-    }).then(function (blob) {
+    this.__loadRecording(project).then(recordingFile).then(function (blob) {
         utils.saveAs(blob, that.__fileName(project) + '.paletta-rec');
     }).catch(function (e) {
         toast(describeError(e), {kind: 'error'});
@@ -1042,8 +1043,7 @@ Gallery.prototype.__downloadBundle = function (painting) {
         if (!got[0]) {
             throw new Error('This painting is no longer stored.');
         }
-        var r = got[1];
-        return writeRecordingBundle({name: r.record.name}, r.blobs.map(function (blob, i) { return {blob: blob, continues: r.continues[i]}; }), got[0]);
+        return recordingFile(got[1]).then(function (recording) { return writeBundle(got[0], recording); });
     }).then(function (blob) {
         utils.saveAs(blob, that.__fileName(painting) + '.paletta');
     }).catch(function (e) {

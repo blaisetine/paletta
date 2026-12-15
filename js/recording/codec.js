@@ -216,6 +216,23 @@ export function decodeFloats(bytes, count) {
     return out;
 }
 
+// ── a brush footprint (device.js __footprint): float32 values, as their (little-endian) bytes ──
+
+/** @param {ByteWriter} w @param {Float32Array} footprint */
+export function encodeFootprint(w, footprint) {
+    w.bytes(new Uint8Array(footprint.buffer, footprint.byteOffset, footprint.byteLength));
+}
+
+/** @param {ByteReader} r @param {number} count  its values @returns {Float32Array} */
+export function decodeFootprint(r, count) {
+    const n = count * 4;
+    if (r.pos + n > r.buf.length) throw new CodecError('cut short');
+    const out = new Float32Array(count);
+    new Uint8Array(out.buffer).set(r.buf.subarray(r.pos, r.pos + n));
+    r.pos += n;
+    return out;
+}
+
 /** A growable Float64Array. */
 export class FloatColumn {
     constructor(size = 1024) {

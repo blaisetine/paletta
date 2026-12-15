@@ -22,7 +22,7 @@ import { PointerHub, PointerOverlay, PointMode } from './pointer.js';
 import { VideoOverlay } from './video.js';
 import {
     hostHandshake, guestHandshake, safetyCode, guestToken, appVersion, serverVersion, whoIsBehind,
-    inviteLink, parseCode, parseLinkName, codeType, cleanName, HandshakeError, GUEST_COLOR,
+    inviteLink, parseCode, parseLinkName, isInvitation, cleanName, HandshakeError, GUEST_COLOR,
 } from './handshake.js';
 import { AvatarPicker, renderAvatar, isAvatar } from './avatars.js';
 import { RecordingWriter } from '../recording/recordingFile.js';
@@ -243,8 +243,7 @@ export class CollabUI {
     /** Opens an invitation link (#join=…) in the address, then clears it. */
     openLink() {
         const hash = location.hash;
-        const m = /^#(join|reply)=/.exec(hash);
-        if (!m) {
+        if (!/^#join=/.test(hash)) {
             return;
         }
         if (this._rec && this._rec.solo) {
@@ -254,11 +253,7 @@ export class CollabUI {
         }
         history.replaceState(null, '', location.pathname + location.search);
         this._closePlayer();                // an invitation opened while a recording plays
-        if (m[1] === 'join') {
-            this._openInvitation(hash);
-        } else {
-            toast('This is a reply link from an older Paletta. Ask for a new invitation.', { timeout: 10000 });
-        }
+        this._openInvitation(hash);
     }
 
     // ---- panel helpers ---------------------------------------------------------------------
@@ -610,10 +605,8 @@ export class CollabUI {
         this._closePlayer();
         const text = $('collab-join-code').value;
         const code = parseCode(text);
-        const type = codeType(code);
-        if (type !== 'room') {
-            toast(type === 'old' ? 'This invitation is from an older Paletta. Ask for a new invitation.'
-                                 : 'That is not an invitation. Copy the whole link you were sent, then try again.', { kind: 'error' });
+        if (!isInvitation(code)) {
+            toast('That is not an invitation. Copy the whole link you were sent, then try again.', { kind: 'error' });
             return;
         }
         if (this.session) {
@@ -858,7 +851,7 @@ export class CollabUI {
         }
         s.video = this._guard('Camera', () => new VideoOverlay());
         if (isHost) {
-            // the painting on screen becomes the host's canvas; guests paint on it (V1)
+            // the painting on screen becomes the host's canvas; guests paint on it
             try {
                 s.mine = new CanvasSession({ owner: 'h', room, device: app.device, access: 'rw', name: this._paintingName(),
                                              router: s.router });

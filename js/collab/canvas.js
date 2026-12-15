@@ -1,4 +1,4 @@
-// One canvas of a shared painting (V2), over a Room: its owner numbers every operation on it; viewers draw
+// One canvas of a shared painting, over a Room: its owner numbers every operation on it; viewers draw
 // the snapshot plus the numbered operations and send their own to the owner. One CanvasSession per canvas
 // this device knows; a CanvasRouter (one per room) takes the Room's canvas messages and hands each to its
 // canvas's session. The canvas id is the owner's pid.
@@ -12,7 +12,8 @@
 //   op {canvas, op}              owner → viewers: a numbered operation
 //   op-send {canvas, op}         viewer → owner: to be numbered (dropped if already numbered)
 //   reject {canvas, id}          owner → author: not numbered, the canvas is read-only (or private) for others
-//   hash {canvas, seq, h}        viewer → owner: tripwire as in V1; the owner compares only while shown
+//   hash {canvas, seq, h}        viewer → owner: its document's hash after op seq; on a mismatch (compared only
+//                                while shown) the owner sends that viewer a new snapshot
 //   canvas-closed {canvas, reason}   owner → viewer: 'private' (made private, or sub refused) | 'ended'
 //   canvas-info {canvas, exists, access, name}   owner → all: on create, on access change, to a newcomer
 // Binary chunks carry no canvas: they belong to the snapshot in progress from their sender.
@@ -294,8 +295,8 @@ export class CanvasSession {
     }
 
     /**
-     * Owner, shown or away: numbers a 'mark' and hands it, then every later numbered op on this canvas (wire
-     * form, with its seq), to onOp(op, ms since the start). Away with a non-empty tail, the tail ops come first
+     * Owner, shown or away: numbers a 'mark' and hands it, then every later numbered op on this canvas (with
+     * its seq, as applied here: onOp encodes it at once), to onOp(op, ms since the start). Away with a non-empty tail, the tail ops come first
      * (at 0), so that a player applying them in order starts on the right frame. Resolves with the project at
      * the mark (shown: the canonical document, after a stroke in progress; away: blob). `hash`: keep the
      * picture's hash at the mark too (recordingStartHash), to tell whether it is where a recording ended.
@@ -312,8 +313,8 @@ export class CanvasSession {
             const project = this._shown ? encodeProject(this._capture('recording'), null, { owned: true }) : this._blob;
             const startHash = (hash && this._shown && this.sync.clean) ? pictureHash(this.device) : null;
             this._recording = { t0: now(), onOp, startHash };
-            for (const op of tail) onOp(wire(op), 0);
-            onOp(wire(mark), 0);
+            for (const op of tail) onOp(op, 0);
+            onOp(mark, 0);
             return project;
         };
         return this._idleNow() ? Promise.resolve(begin()) : this._whenIdle().then(begin);
@@ -669,16 +670,15 @@ export class CanvasSession {
         if (this._shown) this.sync.applyNumbered(op);
         else this._tail.push(op);
         if (op.kind === 'mark') this._undone = [];
-        const w = (this._viewers.size || this._recording) ? wire(op) : null;
         if (this._viewers.size) {
-            const msg = { type: 'op', canvas: this.owner, op: w };
+            const msg = { type: 'op', canvas: this.owner, op: wire(op) };
             for (const pid of this._viewers) {
                 const box = this._outbox.get(pid);
                 if (box) box.push(msg);
                 else this.room.send(pid, msg);
             }
         }
-        if (this._recording) this._recording.onOp(w, now() - this._recording.t0);
+        if (this._recording) this._recording.onOp(op, now() - this._recording.t0);
         if (this._shown) {
             // only viewers' reports are checked against these: alone (or recording alone), nothing is hashed
             if (op.seq % HASH_EVERY === 0 && this.sync.clean && this._viewers.size) this._recordHash(op.seq);
@@ -968,6 +968,7 @@ export function pictureHash(device) {
 
 export function wire(op) {
     const out = { ...op };
+    delete out.carried;                     // the receiver's own carry decides (sync.js)
     if (op.tiles) out.tiles = [...op.tiles];
     if (op.state && op.state.brushFootprint instanceof Float32Array) {
         out.state = { ...op.state, brushFootprint: toBase64(op.state.brushFootprint) };

@@ -67,7 +67,7 @@ export class ReplayEngine {
             const at = new Map(ops.map((e, i) => [e.op.id, i]));
             const reach = ops.map(e => ((e.op.kind === 'undo' || e.op.kind === 'redo') && at.has(e.op.target)) ? at.get(e.op.target) : Infinity);
             const s = { project: r.project, ops, offset, duration: Math.max(r.header.duration || 0, last), continues: k > 0 && !!continues[k],
-                        snapshots: /** @type {{index: number, t: number, blob: Blob}[]} */ ([]), reach };
+                        snapshots: /** @type {{index: number, t: number, blob: Blob, carry: any}[]} */ ([]), reach };
             offset += s.duration;
             return s;
         });
@@ -119,12 +119,13 @@ export class ReplayEngine {
 
     /**
      * Segment `k`'s next snapshot (the pre-roll's, in order: each holds what changed since the one before).
-     * @param {number} k @param {{index: number, t: number, blob: Blob}} snapshot
+     * @param {number} k @param {{index: number, t: number, blob: Blob, carry: any}} snapshot  carry: the brush the
+     *        strokes before left (sync.js), where the strokes after may start from
      */
-    addSnapshot(k, { index, t, blob }) {
+    addSnapshot(k, { index, t, blob, carry }) {
         const s = this.segments[k], list = s && s.snapshots;
         if (!list || !(index > (list.length ? list[list.length - 1].index : 0)) || index > s.ops.length) return;
-        list.push({ index, t, blob });
+        list.push({ index, t, blob, carry });
     }
 
     /**
@@ -148,6 +149,7 @@ export class ReplayEngine {
         const s = this.segments[k], kf = s.snapshots[pos];
         await restoreSnapshots(this.device, s.project, s.snapshots.slice(0, pos + 1));
         this._at(k, kf.index, s.offset + kf.t);
+        this.sync.carry = kf.carry;
     }
 
     /**

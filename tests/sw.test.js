@@ -12,6 +12,6 @@ describe('service worker precache', () => {
                      'img/start-button.png', 'manifest.webmanifest', 'icons/icon-192.png', 'icons/icon-512.png']) {
       expect(files).toContain(f);
     }
-    expect(files.some((f) => f.startsWith('tests/') || f.startsWith('e2e/') || f === 'js/logger.js')).toBe(false);
+    expect(files.some((f) => f.startsWith('tests/') || f.startsWith('e2e/'))).toBe(false);
   });
 });

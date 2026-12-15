@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
     hostHandshake, guestHandshake, safetyCode, guestToken, HandshakeError, HOST_COLOR, GUEST_COLOR,
-    parseCode, parseLinkName, inviteLink, codeType, parseSwVersion, whoIsBehind, cleanName,
+    parseCode, parseLinkName, inviteLink, isInvitation, parseSwVersion, whoIsBehind, cleanName,
 } from '../js/collab/handshake.js';
 
 // Two fake peers joined back to back: send() delivers to the other side's onmessage on a later task,
@@ -151,10 +151,11 @@ describe('links and tokens', () => {
         expect(parseCode(link)).toBe(code);
         expect(parseLinkName(link)).toBe('Ana Lee');
         expect(parseCode('  ' + code.slice(0, 10) + '\n' + code.slice(10) + ' ')).toBe(code);
-        expect(codeType(code)).toBe('room');
-        expect(codeType(code.slice(1))).toBe(null);
-        expect(codeType(btoa(JSON.stringify({ type: 'offer', sdp: 'v=0', candidates: [] })))).toBe('old');
-        expect(codeType('not a code')).toBe(null);
+        expect(isInvitation(code)).toBe(true);
+        expect(isInvitation(code.slice(1))).toBe(false);
+        expect(isInvitation(btoa(JSON.stringify({ type: 'offer', sdp: 'v=0', candidates: [] })))).toBe(false);   // another version's code
+        expect(isInvitation('not a code')).toBe(false);
+        expect(parseCode('https://x.org/paletta/#reply=' + code)).not.toBe(code);                               // only invitations
     });
 
     it('tells who has the older version', () => {

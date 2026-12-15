@@ -12,10 +12,11 @@ import { test, expect } from '@playwright/test';
 const DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), 'fixtures', 'recordings');
 const files = fs.existsSync(DIR) ? fs.readdirSync(DIR).filter(f => f.endsWith('.paletta-rec')).sort() : [];
 
-// The header, read here: the window the replay needs.
+// The sitting's header (the file's second section; a fixture is one sitting), read here: the window the replay needs.
 function headerOf(file) {
   const bytes = fs.readFileSync(file);
-  return JSON.parse(bytes.subarray(10, 10 + bytes.readUInt32LE(6)).toString('utf8'));
+  const sitting = 5 + 8 + bytes.readUInt32LE(5);
+  return JSON.parse(bytes.subarray(sitting + 4, sitting + 4 + bytes.readUInt32LE(sitting)).toString('utf8'));
 }
 
 for (const name of files) {

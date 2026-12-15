@@ -99,16 +99,5 @@ export class TileJournal {
         return out;
     }
 
-    /**
-     * Writes every journal tile into `buffer` (a copy of the layer), leaving the journal as is.
-     * @param {Uint32Array} buffer
-     */
-    restoreInto(buffer) {
-        const W = this.W;
-        for (const { px, tx, ty, tw, th } of this._before.values()) {
-            for (let r = 0; r < th; r++) buffer.set(px.subarray(r * tw, (r + 1) * tw), (ty * TS + r) * W + tx * TS);
-        }
-    }
-
     get size() { return this._before.size; }
 }

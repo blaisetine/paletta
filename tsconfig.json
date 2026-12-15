@@ -11,6 +11,5 @@
     "noImplicitAny": false,
     "skipLibCheck": true
   },
-  "include": ["js/**/*.js", "types/**/*.d.ts"],
-  "exclude": ["js/logger.js"]
+  "include": ["js/**/*.js", "types/**/*.d.ts"]
 }
