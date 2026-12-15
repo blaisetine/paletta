@@ -29,7 +29,7 @@
 import { SyncPeer, documentHash, authorOf } from './sync.js';
 import { LayerActions } from './layerActions.js';
 import { encodeProject } from '../projectFile.js';
-import { toast } from '../ui/toast.js';
+import { toast, describeError } from '../ui/toast.js';
 
 const SNAP_CHUNK = 64 * 1024;
 const HIGH_WATER = 1 << 20;     // pause sending a snapshot while this much is queued on the link
@@ -722,7 +722,7 @@ export class CanvasSession {
         const g = typeof app !== 'undefined' && app.gallery;
         if (!this.isOwner || !this._attached || !g || !g.saveSession) return Promise.resolve();
         const run = () => g.saveSession(this.device, (g.current && g.current.name) || this.name || 'Painted together')
-            .catch(e => toast('Could not save the painting: ' + e.message, { kind: 'error' }));
+            .catch(e => toast('Could not save the painting: ' + describeError(e), { kind: 'error' }));
         const p = (this._saving || Promise.resolve()).then(run);
         this._saving = p;
         p.then(() => { if (this._saving === p) this._saving = null; });

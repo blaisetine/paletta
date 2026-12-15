@@ -259,6 +259,59 @@ test.describe('presets', () => {
     await page.locator('#player-close').click();
   });
 
+  test('shaped tips (phase 3): the Flat\'s preview is a bar, its stroke has square ends and turns along a curve, and its recording replays to the same pixels', async ({ page }) => {
+    await tap(page, 'toolbar-record');
+    await page.locator('#collab-rec-start').click();
+    await expect(page.locator('#collab-canvas-status')).toHaveText('Recording your canvas');
+    await tap(page, 'toolbar-brushTool');
+    await chip(page, 'Flat').click();
+    const dab = await page.evaluate(() => {
+      const el = document.getElementById('toolPopover-dab'), r = el.getBoundingClientRect();
+      return { w: r.width, h: r.height, flat: el.classList.contains('is-flat'), tip: app.device.getTip(0) };
+    });
+    expect(dab.tip).toBe(1);
+    expect(dab.flat).toBe(true);
+    expect(dab.h).toBeLessThan(dab.w * 0.4);
+    await page.locator('#toolPopover-close').click();
+    await page.evaluate(() => app.device.setBlending(0));
+
+    // a straight stroke: its first column is as tall as the band (a round brush's is a sliver)
+    await strokeAt(page, [[100, 200], [200, 200], [300, 200]]);
+    const ends = await page.evaluate(() => {
+      const d = app.device, px = d.layers[d.activeLayerIndex].colorBuffer, W = d.canvasWidth;
+      const col = (x) => { let n = 0; for (let y = 150; y < 250; y++) if ((px[x + y * W] >>> 24) > 200) n++; return n; };
+      let first = -1;
+      for (let x = 80; x < 120 && first < 0; x++) if (col(x) > 0) first = x;
+      return { first: col(first + 1), middle: col(200) };
+    });
+    expect(ends.middle).toBeGreaterThan(20);
+    expect(ends.first).toBeGreaterThanOrEqual(ends.middle - 3);
+    // a half circle: the band stays its width all round
+    const arc = [];
+    for (let i = 0; i <= 24; i++) { const a = Math.PI * i / 24; arc.push([400 - 120 * Math.cos(a), 450 - 120 * Math.sin(a)]); }
+    await strokeAt(page, arc);
+    await tap(page, 'toolbar-record');
+    await expect.poll(() => page.evaluate(() => !!document.querySelector('.toast button')), { timeout: 15000 }).toBe(true);
+
+    // the recorded operations, replayed on a blank layer by another painter's context, paint the same pixels
+    const replay = await page.evaluate(async () => {
+      const { readRecording } = await import('/js/recording/recordingFile.js');
+      const newest = (await app.storage.list()).filter(e => e.kind === 'recording')[0];
+      const rec = await readRecording((await app.storage.loadRecording(newest))[0]);
+      const d = app.device, live = d.layers[d.activeLayerIndex], W = d.canvasWidth, H = d.canvasHeight;
+      const strokes = rec.ops.map(o => o.op).filter(op => op.kind === 'stroke');
+      const layer = { colorBuffer: new Uint32Array(W * H), opacity: 0x10000, visible: true, locked: false, blend: live.blend, tiles: new Uint8Array(live.tiles.length) };
+      const ctx = d.createStrokeContext(d.maxBrushSize);
+      for (const op of strokes) d.replayStroke(ctx, { state: op.state, layer, events: op.events, endDab: op.endDab });
+      let diff = 0, painted = 0;
+      for (let i = 0; i < W * H; i++) { if (layer.colorBuffer[i] !== live.colorBuffer[i]) diff++; if (live.colorBuffer[i]) painted++; }
+      return { tips: strokes.map(op => op.state.tip), diff, painted };
+    });
+    expect(replay.tips).toEqual([1, 1]);
+    expect(replay.painted).toBeGreaterThan(10000);
+    expect(replay.diff).toBe(0);
+  });
+
   test('a recording keeps the preset picked and edited, and its player shows them in the popover, display only', async ({ page }) => {
     await tap(page, 'toolbar-record');
     await page.locator('#collab-rec-start').click();

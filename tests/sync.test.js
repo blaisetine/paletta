@@ -18,7 +18,8 @@ function prng(seed) {
   return () => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return (seed >>> 8); };
 }
 
-function randomStrokes(rnd, n) {
+// `tips`: each brush or pencil stroke also gets a tip (presets phase 3): round, flat, filbert or side.
+function randomStrokes(rnd, n, tips = false) {
   const out = [];
   for (let k = 0; k < n; k++) {
     const pts = [];
@@ -32,6 +33,7 @@ function randomStrokes(rnd, n) {
                color: rnd() % 3 === 0 ? rnd() % 0x1000000 : -1, layer: rnd() % 3 === 0 ? 1 : 0,
                clean: rnd() % 6 === 0, cancel: rnd() % 9 === 0, light: rnd() % 5 === 0,
                pts, p0, ramp: rnd() % 2 });
+    if (tips) out[k].tip = rnd() % 4;
   }
   return out;
 }
@@ -76,6 +78,7 @@ function setup(s, p) {
   if (s.color >= 0) p.device.setBrushColor(s.color);
   if (s.clean) p.device.cleanBrush();
   p.device.setMixing(s.light ? 'light' : 'paint');
+  if (s.tip !== undefined && (s.tool === PaintTool.BRUSH || s.tool === PaintTool.PENCIL)) p.device.setTip(s.tool, s.tip);
   p.device.setPaintTool(s.tool);
   p.device.opacity = s.opacity;
   p.doc.setActiveLayer(p.layers[s.layer || 0]);
@@ -120,11 +123,11 @@ const equalDocs = (a, b) => hashOf(a) === hashOf(b);
 
 // ── convergence ──────────────────────────────────────────────────────────────
 
-function runConvergence(seed, N) {
+function runConvergence(seed, N, tips = false) {
   const rnd = prng(seed);
   const a = painter('a'), b = painter('b');
   const host = new InMemoryHost(a.sync, b.sync);
-  const as = randomStrokes(prng(rnd()), N), bs = randomStrokes(prng(rnd()), N);
+  const as = randomStrokes(prng(rnd()), N, tips), bs = randomStrokes(prng(rnd()), N, tips);
   const canon = [];
   for (let k = 0; k < N; k++) {
     const aOp = paint(a, as[k]), bOp = paint(b, bs[k]);
@@ -146,6 +149,17 @@ describe('sync convergence (200 seeded runs, two layers)', () => {
     expect(bad).toBe(null);
     expect(redraws).toBeGreaterThan(0);
   });
+
+  it('with shaped tips too (60 seeded runs): flats, filberts and the pencil\'s side turning with each stroke', () => {
+    let bad = null, redraws = 0;
+    for (let s = 0; s < 60 && !bad; s++) {
+      const r = runConvergence(3000 + s * 7, 8, true);
+      redraws += r.redraws || 0;
+      if (r.divergeAt >= 0) bad = `run ${s}, stroke ${r.divergeAt}`;
+    }
+    expect(bad).toBe(null);
+    expect(redraws).toBeGreaterThan(0);
+  });
 });
 
 // ── the carry: what a recording leaves out ───────────────────────────────────
@@ -158,12 +172,12 @@ const recorded = (op, carryAll) => (op.kind === 'stroke' && (op.carried || (carr
 // `a` records (it numbers and applies each operation first); `b` paints too, some of its strokes numbered while
 // one of a's is being drawn. The brush is rarely cleaned, so that strokes carry paint from one to the next.
 // A replay of the recorded operations alone, in order, must give the canonical document.
-function runRecorded(seed, N, { carryAll = false, alone = false } = {}) {
+function runRecorded(seed, N, { carryAll = false, alone = false, tips = false } = {}) {
   const rnd = prng(seed);
   const a = painter('a'), b = painter('b'), r = painter('r');
   r.device.strokeSink = null;
   const keep = (s, k) => ({ ...s, color: k % 7 === 0 ? s.color : -1, clean: false });
-  const as = randomStrokes(prng(rnd()), 4 * N).map(keep), bs = randomStrokes(prng(rnd()), N).map(keep);
+  const as = randomStrokes(prng(rnd()), 4 * N, tips).map(keep), bs = randomStrokes(prng(rnd()), N, tips).map(keep);
   const canon = [], kept = [];
   const number = (op) => {
     op.seq = canon.length + 1;
@@ -215,6 +229,17 @@ describe('the carry (a recording leaves out the footprints a replay gets from th
     expect(carried, 'strokes recorded without their footprint').toBeGreaterThan(300);
     expect(stored, 'strokes whose footprint is not the carry (the other painter\'s came between)').toBeGreaterThan(300);
     expect(redraws, 'strokes painted again on the recorder (its carry then comes from the repaint)').toBeGreaterThan(0);
+  });
+
+  it('with shaped tips: a replay equals the canonical document, the carried footprints at the tips\' resting angle (30 seeded runs)', () => {
+    let bad = null, carried = 0;
+    for (let s = 0; s < 30 && !bad; s++) {
+      const r = runRecorded(9000 + s * 11, 6, { tips: true });
+      carried += r.carried;
+      if (!r.equal) bad = `run ${s}`;
+    }
+    expect(bad).toBe(null);
+    expect(carried).toBeGreaterThan(150);
   });
 
   it('painting alone, every footprint but the first is the carry', () => {

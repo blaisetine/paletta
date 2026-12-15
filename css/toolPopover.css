@@ -165,6 +165,10 @@
     border-radius: 50%;
 }
 
+.value-dab.is-flat {
+    border-radius: 1px;
+}
+
 .value-dab.is-outline {
     border: 2px solid #ffffff;
     box-shadow: 0 0 0 1px #000000, inset 0 0 0 1px #000000;

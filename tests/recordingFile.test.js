@@ -215,7 +215,7 @@ describe('the operations stream', () => {
 
   it('a stroke\'s events go to their own stream and come back exactly; a stroke whose events do not fit stays JSON', async () => {
     const s = stroke('h:7', { events: [1, 9, 0, 117309415, 34996216, 9, 32768, 0, 117355558, 34922012, 9, 32768, 2, -5, 0, 7, 1 << 40, 0x4c4d52,
-                                       50, 25, 0, 117355000, 35000000, -3, 40000, 1, 0] });
+                                       50, 25, 2, 0, 117355000, 35000000, -3, 40000, 1, 0] });
     const odd = stroke('h:8', { events: [0, 1.5, 2, 3, 4] });
     const blob = await make({ ops: [OPS[0], s, odd, OPS[3]] });
     const r = await readRecording(blob);

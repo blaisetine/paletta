@@ -1,11 +1,13 @@
 // Stroke cost in the real app, in Chromium: rasterization (the dab loop) against the frame flush
 // (compositing and putImageData), per tool and brush size.
 //   node bench/stroke.mjs [WxH] [dpr] [--throttle N] [--ground layers|flat|noise] [--mixing paint|light] [--tools brush,pencil,eraser,knife]
-//                         [--texture grain,edge]
+//                         [--texture grain,edge] [--tip 0|1|2|3] [--path zigzag|circle]
 // --throttle slows the CPU N times (Chrome DevTools emulation), a rough stand-in for a tablet.
 // --ground: 'layers' paints over three translucent layers; 'flat' and 'noise' over an opaque
 // ground of one colour or of random colours (every brush pickup is then a new colour pair).
 // --texture: the brush's and pencil's grain and edge (percent); their presets' own when left out.
+// --tip: the brush's and pencil's tip (rendering/brushMask.js Tip: 1 flat, 2 filbert, 3 side; 0 round).
+// --path: a zig-zag (nearly straight runs), or circles of 400 px radius (a shaped tip turns all the time).
 /* global app */
 import { chromium } from '@playwright/test';
 import { spawn } from 'node:child_process';
@@ -17,6 +19,8 @@ const ground = opt('ground', 'layers');
 const mixing = opt('mixing', 'paint');
 const tools = opt('tools', 'brush,pencil,eraser').split(',');
 const texture = opt('texture', '');
+const tip = Number(opt('tip', 0));
+const path = opt('path', 'zigzag');
 const [W, H] = (args[0] || '2048x1536').split('x').map(Number);
 const dpr = Number(args[1] || 2);
 const server = spawn(process.execPath, ['e2e/static-server.js', '4175'], { stdio: 'ignore' });
@@ -27,7 +31,7 @@ try {
     await page.goto('http://127.0.0.1:4175/index.html');
     await page.waitForFunction(() => window.app && window.app.started);
     if (throttle > 1) await (await page.context().newCDPSession(page)).send('Emulation.setCPUThrottlingRate', { rate: throttle });
-    const rows = await page.evaluate(([W, H, ground, mixing, tools, texture]) => {
+    const rows = await page.evaluate(([W, H, ground, mixing, tools, texture, tip, path]) => {
         const d = app.device;
         app.gallery.open();
         d.newProject(W, H, 0xffffff);
@@ -36,6 +40,7 @@ try {
             const [grain, edge] = texture.split(',').map(Number);
             for (const tool of [0, 1]) { d.setGrain(tool, grain); d.setEdge(tool, edge); }
         }
+        if (tip) for (const tool of [0, 1]) d.setTip(tool, tip);
         const layers = ground === 'layers' ? 3 : 1;
         for (let i = 0; i < layers; ++i) {
             app.layerPanel.addLayer(false);
@@ -60,7 +65,8 @@ try {
             paintGround();
             d.setPaintTool(tool); d.setBrushSize(tool, size); d.cleanBrush();
             const s = d.cvTransform.s;
-            let x = 100, y = 100, dx = 6;
+            let x = 100, y = 100, dx = 6, a = 0;
+            if (path === 'circle') { x = W / 2 + 400; y = H / 2; }
             const frames = [];
             flushMs = 0;
             const toPage = (cx, cy) => [cx * s + d.cvTransform.tx, cy * s + d.cvTransform.ty];   // unrotated fit view
@@ -68,8 +74,13 @@ try {
             for (let f = 0; f < 125; ++f) {
                 const t0 = performance.now();
                 for (let k = 0; k < 4; ++k) {
-                    x += dx; y += 1.5;
-                    if (x > W - 100 || x < 100) dx = -dx;
+                    if (path === 'circle') {
+                        a += 6 / 400;
+                        x = W / 2 + 400 * Math.cos(a); y = H / 2 + 400 * Math.sin(a);
+                    } else {
+                        x += dx; y += 1.5;
+                        if (x > W - 100 || x < 100) dx = -dx;
+                    }
                     d.__moveTo(x, y, 0.5);
                 }
                 const t1 = performance.now();
@@ -91,8 +102,9 @@ try {
             }
         }
         return rows;
-    }, [W, H, ground, mixing, tools, texture]);
-    console.log(`canvas ${W}x${H}, dpr ${dpr}, ground ${ground}, mixing ${mixing}, cpu x${throttle}${texture ? ', texture ' + texture : ''}; raster ms per frame of 24 px (median of 3 runs)`);
+    }, [W, H, ground, mixing, tools, texture, tip, path]);
+    console.log(`canvas ${W}x${H}, dpr ${dpr}, ground ${ground}, mixing ${mixing}, cpu x${throttle}${texture ? ', texture ' + texture : ''}` +
+                `${tip ? ', tip ' + tip : ''}, path ${path}; raster ms per frame of 24 px (median of 3 runs)`);
     for (const r of rows) {
         console.log(`${r.tool.padEnd(7)} ${String(r.px).padStart(4)} px  mean ${String(r.mean).padStart(8)}  p95 ${String(r.p95).padStart(8)}  max ${String(r.max).padStart(8)}  first ${String(r.first).padStart(8)}  flush ${String(r.flush).padStart(7)}`);
     }

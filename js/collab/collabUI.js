@@ -133,6 +133,7 @@ export class CollabUI {
         this._avatar = '';              // an animal id, '' for initials
         this._pickers = [];
         this._rec = null;               // my recording of my canvas (see _recordStart)
+        this._storing = null;           // a recording that stopped, being stored (see recordingStoring)
         this._wake = null;              // Promise<WakeLockSentinel|null> while the screen is kept on
         this._labelTimer = 0;
         this._version = null;           // Promise<string>, fetched once
@@ -229,6 +230,14 @@ export class CollabUI {
     /** True while I record (or wait to), alone or in a session. */
     get isRecording() {
         return !!this._rec;
+    }
+
+    /**
+     * A recording that stopped is stored after its file is made and its painting saved: until then the painting
+     * shown is what it records and links to. Settles once it is stored or failed (never rejects); null when none is.
+     */
+    get recordingStoring() {
+        return this._storing;
     }
 
     /** Runs `fn` once the session, or a recording made alone, ends (now if there is none). */
@@ -1950,7 +1959,15 @@ export class CollabUI {
         this._updateBar();
     }
 
-    async _recordStop() {
+    _recordStop() {
+        const stored = this._recordStore().then(() => {}, () => {});
+        const all = this._storing ? Promise.all([this._storing, stored]).then(() => {}) : stored;
+        this._storing = all;
+        all.then(() => { if (this._storing === all) this._storing = null; });
+        return stored;
+    }
+
+    async _recordStore() {
         const s = this.session;
         const rec = this._rec;
         this._rec = null;
