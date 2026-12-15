@@ -131,7 +131,7 @@ for (const [name, viewport] of SIZES) {
       const form = page.locator('#gallery-new');
       await expect(form).toBeVisible();
       const ids = ['gallery-width', 'gallery-height', 'gallery-size-screen', 'gallery-size-portrait', 'gallery-size-landscape',
-                   'gallery-color', 'gallery-import-btn', 'gallery-create-btn', 'gallery-menu-close'];
+                   'gallery-color', 'gallery-import-btn', 'gallery-create-btn'];
       // the paintings slide down to uncover it
       await expect.poll(() => page.evaluate((ids) => {
         const reach = window.__reach;
@@ -155,6 +155,12 @@ for (const [name, viewport] of SIZES) {
       await expect(page.locator('#gallery-size-screen')).toHaveAttribute('aria-pressed', 'false');
       const [w, h] = [+(await form.getByLabel('Width').inputValue()), +(await form.getByLabel('Height').inputValue())];
       expect(h).toBeGreaterThan(w);
+      // no close button: "+" again closes it, and a third tap opens it again
+      await expect(page.locator('#gallery-new .panel-close')).toHaveCount(0);
+      await page.locator('#gallery-files-newProject .img').tap();
+      await expect(form).toBeHidden();
+      await page.locator('#gallery-files-newProject .img').tap();
+      await expect(form).toBeVisible();
       await page.locator('#gallery-create-btn').tap();
       await expect(page.locator('#mainframe')).toBeVisible();
       expect(await page.evaluate(() => [app.device.canvasWidth, app.device.canvasHeight])).toEqual([w, h]);

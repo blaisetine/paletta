@@ -57,7 +57,7 @@ describe('size drag (UI 1)', () => {
   });
 });
 
-describe('size steps, slider and opacity tool (UI 1)', () => {
+describe('size steps, slider and value tool (UI 1)', () => {
   it('a step is x1.25, at least 1 px, within 1 to 64', () => {
     const up = [1]; while (up[up.length - 1] < 64) up.push(sizeStep(up[up.length - 1], 1));
     expect(up).toEqual([1, 2, 3, 4, 5, 6, 8, 10, 13, 16, 20, 25, 31, 39, 49, 61, 64]);
@@ -69,7 +69,7 @@ describe('size steps, slider and opacity tool (UI 1)', () => {
     for (let s = 1; s <= 64; s++) expect(sliderToSize(sizeToSlider(s))).toBe(s);
   });
 
-  it('the opacity button changes the current tool, or the brush for a tool without opacity', () => {
+  it('the popover and the shortcuts change the current tool, or the brush for a tool without opacity', () => {
     expect([PaintTool.BRUSH, PaintTool.PENCIL, PaintTool.ERASER, PaintTool.KNIFE, PaintTool.EYEDROPPER, PaintTool.HANDTOOL].map(valueTool))
       .toEqual([0, 1, 2, 5, 0, 0]);
   });

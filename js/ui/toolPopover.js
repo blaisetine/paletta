@@ -31,8 +31,8 @@ function isTyping(event) {
 }
 
 // Exact values for a tool, one row each: a slider and a number field for its size (the slider
-// logarithmic) and opacity, with a preview of the dab. A tap on the selected tool's button, or on the
-// opacity button, opens it; it closes like the other panels (×, Escape, a tap outside, the button).
+// logarithmic) and opacity, with a preview of the dab. A tap on the selected tool's button opens it;
+// it closes like the other panels (×, Escape, a tap outside, the button).
 // For the brush and the pencil, a row of presets (tools/presets.js) comes first: the values below edit
 // the one picked, and its own rows (Blending, pressure, grain, edge, Reset) come last.
 //
@@ -150,24 +150,23 @@ ToolPopover.prototype.__buildKinds = function (paintTool) {
     });
 };
 
-// Opens it for `paintTool` beside `button` (the tool's own by default), or closes it when it is
-// already open for that tool.
-ToolPopover.prototype.toggle = function (paintTool, button) {
+// Opens it for `paintTool` beside the tool's button, or closes it when it is already open for that tool.
+ToolPopover.prototype.toggle = function (paintTool) {
     //--
     if (this.isOpen && this.paintTool == paintTool) {
         app.toolbar.close(this);
     } else {
-        this.open(paintTool, button);
+        this.open(paintTool);
     }
 };
 
-ToolPopover.prototype.open = function (paintTool, button) {
+ToolPopover.prototype.open = function (paintTool) {
     //--
     if (this.widget.button) {
         this.widget.button.classList.remove('is-open');
     }
     this.paintTool = valueTool(paintTool);
-    this.widget.button = button || app.toolbar.paintTools[this.paintTool].button;
+    this.widget.button = app.toolbar.paintTools[this.paintTool].button;
     this.widget.button.classList.add('is-open');
     this.el.title.textContent = TOOL_NAMES[this.paintTool];
     this.__buildKinds(this.paintTool);

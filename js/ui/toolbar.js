@@ -16,11 +16,9 @@ var Toolbar = function () {
     this.pageSlider  = new PageSlider();
     this.toolbar     = null;
     this.paintTools  = new Array(PaintTool.MAXVALUE);
-    this.opacityTool = null;
     //--
     this.selectPaintToolValue = null;
     this.selectBrushSizeValue = -1;
-    this.selectBrushOpacityValue = -1;
     this.prevPos = {x:0, y:0};
     this.__visible = false;
     this.paintTool = -1;
@@ -34,7 +32,6 @@ Toolbar.prototype.init = function () {
     //--
     this.addWidget('gallery', app.gallery);
     this.addWidget('colorPicker', app.colorPicker);
-    this.opacityTool = this.addWidget('opacityTool', app.opacityTool);
 
     this.paintTools[PaintTool.BRUSH] = this.addWidget('brushTool', app.brushTool);
     this.paintTools[PaintTool.PENCIL] = this.addWidget('pencilTool', app.pencilTool);
@@ -144,9 +141,6 @@ Toolbar.prototype.onWidgetTouch = function (event, index) {
     case 'toolbar-paletteKnifeTool':
         this.paintTools[PaintTool.KNIFE].object.onTouch(event, this.pageSlider.touchStart());
         return true;
-    case 'toolbar-opacityTool':
-        this.opacityTool.object.onTouch(event, this.pageSlider.touchStart());
-        return true;
     }
     //--
     return false;
@@ -177,9 +171,6 @@ Toolbar.prototype.onWidgetClick = function (event, index) {
         break;
     case 'toolbar-paletteKnifeTool':
         this.paintTools[PaintTool.KNIFE].object.onClick(event);
-        break;
-    case 'toolbar-opacityTool':
-        this.opacityTool.object.onClick(event);
         break;
     default:
         if (widget.opened) {

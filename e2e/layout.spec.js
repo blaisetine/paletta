@@ -178,13 +178,13 @@ test.describe('new-painting form on a phone', () => {
     const form = page.locator('#gallery-new');
     await expect(form).toBeVisible();
     for (const name of ['Width', 'Height', 'Background']) await expect(form.getByLabel(name)).toBeVisible();
-    for (const id of ['gallery-create-btn', 'gallery-import-btn', 'gallery-size-portrait', 'gallery-menu-close']) {
+    for (const id of ['gallery-create-btn', 'gallery-import-btn', 'gallery-size-portrait']) {
       expect((await page.locator('#' + id).boundingBox()).height).toBeGreaterThanOrEqual(44);
     }
     await page.locator('#gallery-size-landscape').tap();
     const [w, h] = [+(await form.getByLabel('Width').inputValue()), +(await form.getByLabel('Height').inputValue())];
     expect(w).toBeGreaterThan(h);
-    await page.locator('#gallery-menu-close').tap();
+    await page.locator('#gallery-files-newProject .img').tap();            // "+" again closes it
     await expect(form).toBeHidden();
     await page.locator('#gallery-files-newProject .img').tap();
     await page.locator('#gallery-create-btn').tap();
