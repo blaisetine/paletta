@@ -381,6 +381,12 @@ Device.prototype.initPaintTools = function () {
 
     //--
     this.setBrushColor(Globals.DEFAULT_BRUSH_COLOR);
+    this.resetTools();
+};
+
+// The tools' sizes and opacity as Paletta starts.
+Device.prototype.resetTools = function () {
+    //--
     this.setBrushSize(PaintTool.BRUSH, Globals.DEFAULT_BRUSH_SIZE);
     this.setBrushSize(PaintTool.PENCIL, Globals.DEFAULT_PENCIL_SIZE);
     this.setBrushSize(PaintTool.ERASER, Globals.DEFAULT_ERASER_SIZE);

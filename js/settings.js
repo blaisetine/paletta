@@ -1,5 +1,7 @@
 /* Copyright 2014, Blaise Tine. */
 
+import { toast } from './ui/toast.js';
+
 var Globals = {        
     MAX_CANVAS_WIDTH:       2048,
     MAX_CANVAS_HEIGHT:      2048,
@@ -23,12 +25,15 @@ var Globals = {
 // Pen pressure curves: pressure p adds p^gamma of the range above the stated size and opacity.
 var PEN_CURVES = { soft: 0.5, medium: 1, firm: 2 };
 
+// What Paletta starts with, and what Reset settings goes back to.
+var DEFAULT_SETTINGS = { 'brush.mixing': 'paint', 'brush.blending': 2.5, 'pen.curve': 'medium', 'pen.size': true, 'pen.opacity': true,
+                         'view.rotate': true };
+
 // The settings panel. Each option applies to the app at once and is remembered (app.preferences).
 var Settings = function () {
     //--
     this.panel = null;
-    this.values = { 'brush.mixing': 'paint', 'brush.blending': 2.5, 'pen.curve': 'medium', 'pen.size': true, 'pen.opacity': true,
-                    'view.rotate': true };
+    this.values = Object.assign({}, DEFAULT_SETTINGS);
 };
 
 Settings.prototype.init = function () {
@@ -48,6 +53,10 @@ Settings.prototype.init = function () {
     document.getElementById('settings-pen-size').addEventListener('change', function (e) { that.set('pen.size', e.target.checked); }, false);
     document.getElementById('settings-pen-opacity').addEventListener('change', function (e) { that.set('pen.opacity', e.target.checked); }, false);
     document.getElementById('settings-view-rotate').addEventListener('change', function (e) { that.set('view.rotate', e.target.checked); }, false);
+    document.getElementById('settings-reset').addEventListener('click', function () {
+        toast('Put every setting, and the tools\' sizes and opacity, back to how Paletta starts?', {
+            timeout: 8000, action: {label: 'Reset', run: function () { that.reset(); toast('Settings reset.'); }}});
+    }, false);
     // turning the screen is for phones and tablets
     var touch = window.matchMedia && window.matchMedia('(any-pointer: coarse)').matches;
     document.getElementById('settings-view').hidden = !touch;
@@ -72,6 +81,16 @@ Settings.prototype.set = function (key, value) {
     if (app.preferences) {
         app.preferences.save(key, value);
     }
+};
+
+// Every setting, and the tools' sizes and opacity, as Paletta starts (remembered so). Paintings, recordings,
+// the colour, the swatches and the reference stay.
+Settings.prototype.reset = function () {
+    //--
+    for (var key in DEFAULT_SETTINGS) {
+        this.set(key, DEFAULT_SETTINGS[key]);
+    }
+    app.device.resetTools();
 };
 
 Settings.prototype.__apply = function () {
@@ -104,4 +123,4 @@ Settings.prototype.close = function () {
     app.panels.close(this);
 };
 
-export { Globals, Settings, PEN_CURVES };
+export { Globals, Settings, PEN_CURVES, DEFAULT_SETTINGS };

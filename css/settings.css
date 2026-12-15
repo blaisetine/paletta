@@ -32,3 +32,18 @@
     display: block;
     cursor: pointer;
 }
+
+#settings .settings-reset {
+    display: block;
+    width: 100%;
+    margin: 2px 0 6px;
+    padding: 6px 8px;
+    border: 1px solid #8a8a8a;
+    border-radius: 4px;
+    background: transparent;
+    color: white;
+    font: inherit;
+    cursor: pointer;
+}
+
+#settings .settings-reset:hover { background: rgba(255, 255, 255, 0.1); }

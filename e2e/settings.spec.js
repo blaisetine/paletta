@@ -52,6 +52,40 @@ test.describe('settings', () => {
                         image: true, view: { tx: 5, ty: 6, s: 1.5, r: 0.25 }, size });
   });
 
+  test('Reset settings, once confirmed, puts the settings and the tools back to how Paletta starts, remembered so', async ({ page }) => {
+    await boot(page);
+    await page.evaluate(() => { app.gallery.open(); app.gallery.__newProject(); });
+    const state = () => page.evaluate(() => ({ settings: { ...app.settings.values }, brush: app.device.getBrushSize(0), knife: app.device.getBrushSize(5),
+                                               opacity: app.device.getBrushOpacity(0), knifeOpacity: app.device.getBrushOpacity(5),
+                                               color: app.device.getBrushColor() & 0xffffff }));
+    const fresh = await state();
+    await page.evaluate(() => {
+      app.device.setBrushSize(0, 50); app.device.setBrushSize(5, 9);           // the brush, the palette knife
+      app.device.setBrushOpacity(30, 0); app.device.setBrushOpacity(90, 5);
+      app.colorPicker.setColor(0x336699);
+      app.settings.open();
+    });
+    await page.locator('#settings input[name="settings-blending"][value="25"]').check();
+    await page.locator('#settings input[name="settings-pen-curve"][value="firm"]').check();
+    await page.locator('#settings-pen-size').uncheck();
+    const changed = await state();
+    expect(changed.settings).toMatchObject({ 'brush.blending': 25, 'pen.curve': 'firm', 'pen.size': false });
+    // asked first: nothing changes until Reset is pressed in the message
+    await page.locator('#settings-reset').click();
+    const ask = page.locator('.toast', { hasText: 'back to how Paletta starts?' });
+    await expect(ask).toBeVisible();
+    expect(await state()).toEqual(changed);
+    await ask.locator('button', { hasText: 'Reset' }).click();
+    await expect(page.locator('.toast', { hasText: 'Settings reset.' })).toBeVisible();
+    expect(await state()).toEqual({ ...fresh, color: 0x336699 });            // the colour is a choice, not a setting: it stays
+    await expect(page.locator('#settings input[name="settings-blending"][value="2.5"]')).toBeChecked();
+    await expect(page.locator('#settings-pen-size')).toBeChecked();
+    await page.waitForTimeout(800);                                          // writes are debounced
+    await boot(page);
+    await page.evaluate(() => { app.gallery.open(); app.gallery.__newProject(); });
+    expect(await state()).toEqual({ ...fresh, color: 0x336699 });
+  });
+
   test('malformed remembered values fall back to the defaults', async ({ page }) => {
     await boot(page);
     await page.evaluate(async () => {
