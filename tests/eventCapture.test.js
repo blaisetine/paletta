@@ -22,9 +22,21 @@ class FakeDevice {
   cleanBrush() { this.calls.push(['clean']); }
 }
 class FakeLayers {
-  constructor() { this.doc = { activeIndex: 1 }; }
+  constructor() {
+    this.doc = { activeIndex: 1 }; this.popup = null; this.blendPopup = { id: 'blend' }; this.opacityPopup = { id: 'opacity' };
+    this.pageSlider = { scrollOffset: 0, __setScroll(o) { this.scrollOffset = o; } };
+  }
   setActiveLayer(i) { this.doc.activeIndex = i; }
+  __openPopup(popup) { this.closePopup(); this.popup = popup; }
+  closePopup() { this.popup = null; }
+  __renderOpacitySlider() {}
 }
+// an open panel at (100, 50): a press inside it is a touch on it
+const fakePanel = (buttonId, isOpen = true) => {
+  const el = { contains: (t) => t === el || t === el.child, getBoundingClientRect: () => ({ left: 100, top: 50 }) };
+  el.child = {};
+  return { el, isOpen, owner: { widget: { buttonId } } };
+};
 class FakeToolbar {
   constructor() {
     this.paintTool = 0; this.__visible = true;
@@ -61,7 +73,8 @@ afterEach(() => {
 const fire = (type, e) => { for (const f of listeners.get(type) || []) f({ type, ...e }); };
 
 function fakeApp() {
-  return { device: new FakeDevice(), toolbar: new FakeToolbar() };
+  return { device: new FakeDevice(), toolbar: new FakeToolbar(),
+           panels: { panels: [fakePanel('settings', false), fakePanel('colorPicker')] } };
 }
 
 describe('EventCapture', () => {
@@ -118,7 +131,7 @@ describe('EventCapture', () => {
 
   it('stop puts the app back: no wrapper and no listener stays', () => {
     const app = fakeApp(), d = app.device, tb = app.toolbar;
-    const setScroll = tb.pageSlider.__setScroll;
+    const setScroll = tb.pageSlider.__setScroll, layerScroll = d.layerPanel.pageSlider.__setScroll;
     const cap = new EventCapture(app);
     cap.start();
     expect(Object.hasOwn(d, 'setBrushColor')).toBe(true);
@@ -126,7 +139,10 @@ describe('EventCapture', () => {
     cap.stop();
     for (const m of WRAPPED.device) expect(Object.hasOwn(d, m), m).toBe(false);
     for (const m of WRAPPED.toolbar) expect(Object.hasOwn(tb, m), m).toBe(false);
-    expect(Object.hasOwn(d.layerPanel, 'setActiveLayer')).toBe(false);
+    for (const m of ['setActiveLayer', '__openPopup', 'closePopup', '__renderOpacitySlider']) {
+      expect(Object.hasOwn(d.layerPanel, m), m).toBe(false);
+    }
+    expect(d.layerPanel.pageSlider.__setScroll).toBe(layerScroll);
     expect(tb.pageSlider.__setScroll).toBe(setScroll);                 // its own method, back
     expect([...listeners.values()].flat()).toEqual([]);
     const n = cap.events.length;
@@ -134,6 +150,33 @@ describe('EventCapture', () => {
     tb.selectPaintTool(2);
     fire('pointerdown', { timeStamp: 5, pointerId: 1, pointerType: 'pen', clientX: 0, clientY: 0, buttons: 1 });
     expect(cap.events.length).toBe(n);
+  });
+
+  it('a touch on an open panel, where on it, its moves merged; the layer popups, slider and list scroll', () => {
+    const app = fakeApp(), d = app.device, lp = d.layerPanel;
+    app.toolPopover = { isOpen: false, paintTool: 0, open(t) { this.isOpen = true; this.paintTool = t; } };
+    const cap = new EventCapture(app);
+    cap.start();
+    const target = app.panels.panels[1].el.child;
+    const pen = (type, t, x, y, buttons = 1) => { clock = t; fire(type, { timeStamp: t, pointerId: 7, pointerType: 'pen', clientX: x, clientY: y, pressure: 0.5, buttons, target }); };
+    pen('pointerdown', 1000, 130, 90);
+    pen('pointermove', 1010, 131, 91); d.setBrushColor(0x111111);    // the colour dragged with it
+    pen('pointermove', 1020, 132, 92); d.setBrushColor(0x222222);
+    pen('pointermove', 1050, 140, 95); d.setBrushColor(0x333333);    // a new interval
+    pen('pointerup', 1060, 140, 95, 0);
+    clock = 1100; fire('pointerdown', { timeStamp: 1100, pointerId: 8, pointerType: 'pen', clientX: 5, clientY: 5, buttons: 1, target: {} });
+    fire('pointerup', { timeStamp: 1101, pointerId: 8, pointerType: 'pen', clientX: 5, clientY: 5, buttons: 0, target: {} });   // not on a panel
+    clock = 1200; lp.__openPopup(lp.blendPopup, 2); lp.closePopup(); lp.closePopup();             // a second close: none open
+    clock = 1300; lp.__openPopup(lp.opacityPopup, 1); lp.__renderOpacitySlider(0x8000);
+    clock = 1310; lp.__renderOpacitySlider(0xc000);
+    clock = 1400; lp.pageSlider.__setScroll(30); lp.pageSlider.__setScroll(30);
+    clock = 1500; app.toolPopover.open(0); app.toolPopover.open(0); app.toolPopover.open(2);    // again: only for another tool
+    const ui = cap.stop(1000).filter(e => e[1] === 'u').map(e => [e[0], ...e.slice(2)]);
+    expect(ui).toEqual([
+      [0, 'touch', 'colorPicker', 30, 40, 0], [10, 'touch', 'colorPicker', 32, 42, 1], [10, 'color', 0x222222],
+      [50, 'touch', 'colorPicker', 40, 45, 1], [50, 'color', 0x333333], [60, 'touch', 'colorPicker', 40, 45, 2],
+      [200, 'popup', 'blend', 2], [200, 'popup', null], [300, 'popup', 'opacity', 1], [300, 'slide', 75],
+      [400, 'layerScroll', 30], [500, 'open', 'toolPopover', 0], [500, 'open', 'toolPopover', 2]]);
   });
 
   it('an own method already on the object is the one put back', () => {
@@ -176,6 +219,23 @@ describe('EventTrack and mapView (the player)', () => {
     tr.advance(150);                                                                     // back: from the start
     expect([tr.tool, tr.color, tr.sizes[1], tr.open.size, tr.view[0]]).toEqual([1, 0x112233, 4, 0, 0]);
     expect(tr.caption()).toEqual({ text: 'Pencil' });
+  });
+
+  it('the panels: the popover\'s tool, the layer popup, slider and scroll, the last touch; back resets them', () => {
+    const tr = new EventTrack([
+      [100, 'u', 'open', 'toolPopover', 1], [200, 'u', 'popup', 'opacity', 2], [210, 'u', 'slide', 40],
+      [220, 'u', 'layerScroll', 16], [230, 'u', 'touch', 'layers', 12, 34, 0], [240, 'u', 'touch', 'layers', 15, 34, 2],
+      [300, 'u', 'popup', null], [400, 'S', { tool: 0 }, true],
+    ], start);
+    tr.advance(235);
+    expect([tr.popover, tr.popup, tr.slide, tr.layerScroll, tr.touch]).toEqual([1, ['opacity', 2], 40, 16, { panel: 'layers', x: 12, y: 34, down: true, t: 230 }]);
+    expect(tr.caption()).toEqual({ text: 'Layer 3 opacity' });                          // touches, slides, scrolls name nothing
+    tr.advance(350);
+    expect([tr.popup, tr.touch.down, tr.caption()]).toEqual([null, false, { text: 'Layer 3 opacity' }]);
+    tr.advance(450);                                                                     // a new sitting: none open
+    expect([tr.popover, tr.popup, tr.slide, tr.layerScroll, tr.touch]).toEqual([null, null, null, null, null]);
+    tr.advance(150);
+    expect([tr.popover, tr.slide, tr.touch]).toEqual([1, null, null]);
   });
 
   it('mapView: the same window gives the recorded view; another fits the same part of the painting', () => {

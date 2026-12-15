@@ -40,12 +40,6 @@ export class EventLog {
         }
     }
 
-    /** The last event when it is not a pointer sample (a value dragged merges into it), else null. */
-    lastOther() {
-        const k = this.other.length - 1;
-        return (k >= 0 && this.otherAt[k] === this.pointers) ? this.other[k] : null;
-    }
-
     /** Pointer sample `i` as an array. @param {number} i */
     pointerAt(i) {
         const p = this.p;

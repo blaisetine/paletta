@@ -127,7 +127,30 @@ ColorPicker.prototype.setColor = function (rgb) {
 
 ColorPicker.prototype.__setColor = function (rgb, updateRGBControls) {
     //--
-    var hsv = utils.rgb2hsv(rgb);
+    this.showColor(rgb, updateRGBControls);
+
+    //--
+    // only a real color change cleans the brush's mixed paint
+    if ((rgb & 0xffffff) != (app.device.getBrushColor() & 0xffffff)) {
+        app.device.setBrushColor(rgb);
+    }
+};
+
+// Shows `rgb` on the wheel, the sample and (unless `updateRGBControls` is false) the fields, without
+// making it the brush's colour: what a recording's player shows.
+ColorPicker.prototype.showColor = function (rgb, updateRGBControls) {
+    //--
+    this.__show(utils.rgb2hsv(rgb), rgb, updateRGBControls);
+};
+
+// Shows the colour of `hsv` ({h, s, v}) as a drag on the wheel leaves it: what a recording's player shows.
+ColorPicker.prototype.showHSV = function (hsv) {
+    //--
+    this.__show({h: hsv.h, s: hsv.s, v: hsv.v}, utils.hsv2rgb(hsv), true);
+};
+
+ColorPicker.prototype.__show = function (hsv, rgb, updateRGBControls) {
+    //--
     var vx = Math.round((hsv.s) / (100/200)) - 5;
     var vy = Math.round((100 - hsv.v) / (100/200)) - 5;
     var hy = 200 - 1 - Math.round(hsv.h / (360/200));
@@ -138,19 +161,13 @@ ColorPicker.prototype.__setColor = function (rgb, updateRGBControls) {
     this.__updateHueControls(hy, hsv.h);
 
     //--
-    if (updateRGBControls) {
+    if (updateRGBControls !== false) {
         this.__updateRGBControls(rgb);
     }
 
     //--
     var hex = utils.rgb2hex(rgb);
     this.__updateSampleControl(hex);
-
-    //--
-    // only a real color change cleans the brush's mixed paint
-    if ((rgb & 0xffffff) != (app.device.getBrushColor() & 0xffffff)) {
-        app.device.setBrushColor(rgb);
-    }
 };
 
 ColorPicker.prototype.__updateValueControls = function (x, y) {

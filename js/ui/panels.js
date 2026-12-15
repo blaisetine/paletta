@@ -50,6 +50,7 @@ class PanelManager {
         this.panels = [];
         /** @type {HTMLElement | null} */
         this.scrim = null;
+        this.held = false;      // a recording's player shows the panels: nothing the user does closes them
     }
 
     init() {
@@ -119,7 +120,7 @@ class PanelManager {
 
     /** Closes the panel the way its toolbar button does, so the button shows it closed. @param {Panel} p */
     requestClose(p) {
-        if (p.isOpen) {
+        if (p.isOpen && !this.held) {
             app.toolbar.close(p.owner);
         }
     }
@@ -307,7 +308,7 @@ class PanelManager {
 
     __updateScrim() {
         if (this.scrim) {
-            this.scrim.style.display = this.panels.some((p) => this.__closesOnOutside(p)) ? 'block' : 'none';
+            this.scrim.style.display = !this.held && this.panels.some((p) => this.__closesOnOutside(p)) ? 'block' : 'none';
         }
     }
 

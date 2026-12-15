@@ -44,7 +44,7 @@ var ToolPopover = function () {
     this.paintTool = PaintTool.BRUSH;
     this.isOpen = false;
     // what app.toolbar.close() and the panel placement work with: the button it was opened from
-    this.widget = { object: this, opened: false, button: null };
+    this.widget = { object: this, opened: false, button: null, buttonId: 'toolPopover' };
     this.el = {};
 };
 
@@ -180,9 +180,24 @@ ToolPopover.prototype.render = function (fields) {
     if (!this.isOpen) {
         return;
     }
+    this.__renderValues(app.device.getBrushSize(this.paintTool), app.device.getBrushOpacity(this.paintTool), fields);
+};
+
+// Shows the panel for `paintTool` with `size` and `opacity`, without being open for the tools (the
+// brush's values are not changed, the keys do nothing more): what a recording's player shows. The
+// player closes it with app.panels.close().
+ToolPopover.prototype.show = function (paintTool, size, opacity) {
+    //--
+    this.paintTool = valueTool(paintTool);
+    this.widget.button = app.toolbar.paintTools[this.paintTool].button;
+    this.el.title.textContent = TOOL_NAMES[this.paintTool];
+    app.panels.open(this);
+    this.__renderValues(size, opacity, true);
+};
+
+ToolPopover.prototype.__renderValues = function (size, opacity, fields) {
+    //--
     var el = this.el;
-    var size = app.device.getBrushSize(this.paintTool);
-    var opacity = app.device.getBrushOpacity(this.paintTool);
     el['size-slider'].value = String(sizeToSlider(size));
     el['opacity-slider'].value = String(opacity);
     [[el['size-value'], size], [el['opacity-value'], opacity]].forEach(function (pair) {
