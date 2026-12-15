@@ -165,11 +165,7 @@ test.describe('size and opacity', () => {
     await expect(page.locator('#toolPopover-title')).toHaveText('Pencil');
     await page.locator('#toolbar-eraserTool').click();
     await expect(page.locator('#toolPopover')).toBeHidden();
-    // the opacity button opens it for the current tool
-    await page.locator('#toolbar-opacityTool').click();
-    await expect(page.locator('#toolPopover')).toBeVisible();
-    await expect(page.locator('#toolPopover-title')).toHaveText('Eraser');
-    await expect(page.locator('#toolbar-opacityTool')).toHaveClass(/is-open/);
+    await expect(page.locator('#toolbar-opacityTool')).toHaveCount(0);             // opacity is in the popover
   });
 
   test('shortcuts: [ ] size, Shift+[ ] opacity, digits opacity; none while typing in a field', async ({ page }) => {
@@ -206,8 +202,10 @@ test.describe('size and opacity', () => {
   });
 
   test('each tool keeps its own opacity, and it survives a reload', async ({ page }) => {
-    await page.evaluate(() => app.toolbar.selectPaintTool(2));
-    await page.evaluate(() => __drag('opacityTool', [-50, -100, -175]));          // 0.4 % a px
+    await page.locator('#toolbar-eraserTool').click();
+    await page.locator('#toolbar-eraserTool').click();
+    await page.locator('#toolPopover-opacity-value').fill('30');
+    await page.keyboard.press('Escape');
     expect(await page.evaluate(() => [0, 1, 2, 5].map((t) => app.device.getBrushOpacity(t)))).toEqual([100, 70, 30, 60]);   // the HB pencil: 70
     expect(await page.evaluate(() => app.device.opacity)).toBe(30);                 // what the eraser paints with
     await page.evaluate(() => app.toolbar.selectPaintTool(0));

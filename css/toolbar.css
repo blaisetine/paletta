@@ -96,11 +96,6 @@
     background-image: url('../img/eyeDropper-button.png');
 }
 
-#toolbar-opacityTool {
-	position: absolute;
-	background-image: url('../img/opacity-button.png');
-}
-
 #toolbar-cleanBrush {
 	position: absolute;
 	background-image: url('../img/clean-button.png');

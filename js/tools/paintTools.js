@@ -20,8 +20,8 @@ var PaintTool = {
 var VALUE_TOOLS = [PaintTool.BRUSH, PaintTool.PENCIL, PaintTool.ERASER, PaintTool.KNIFE];
 var TOOL_NAMES = ['Brush', 'Pencil', 'Eraser', '', '', 'Palette knife'];
 
-// The tool whose opacity the opacity button and the shortcuts change: the current one, or the brush
-// while a tool without one (the eyedropper, the hand) is selected.
+// The tool whose values the popover and the shortcuts change: the current one, or the brush while a
+// tool without them (the eyedropper, the hand) is selected.
 function valueTool(paintTool) {
     //--
     return (VALUE_TOOLS.indexOf(paintTool) >= 0) ? paintTool : PaintTool.BRUSH;
@@ -163,48 +163,6 @@ EyeDropperTool.prototype.close = function () {
 
 ///////////////////////////////////////////////////////////////////////////////
 
-// The opacity button: a sideways drag changes the opacity of the current tool (valueTool), 0.4 % a
-// px; a tap opens the popover.
-var OpacityTool = function () {
-    //--
-    this.bubbleCtrl = new BubbleCtrl(0.4, 0, 100);
-};
-
-OpacityTool.prototype.init = function () {
-    //--
-    var that = this;
-
-    //--
-    this.bubbleCtrl.init(
-        function (handler) {
-            that.widget.toolbar.pageSlider.setTouchHandler(handler);
-        },
-        function () {
-            return app.device.getBrushOpacity(valueTool(app.device.paintTool));
-        },
-        function (value) {
-            app.device.setBrushOpacity(value, valueTool(app.device.paintTool));
-            app.toolPopover.render();
-        },
-        function (value) {
-            app.valuePreview.show(valueTool(app.device.paintTool), 'opacity', value);
-        }
-    );
-    this.bubbleCtrl.onEnd = function () { app.valuePreview.hide(); };
-};
-
-OpacityTool.prototype.onTouch = function (event, start) {
-    //--
-    this.bubbleCtrl.onTouch(event, start);
-};
-
-OpacityTool.prototype.onClick = function (event) {
-    //--
-    app.toolPopover.toggle(valueTool(app.device.paintTool), this.widget.button);
-};
-
-///////////////////////////////////////////////////////////////////////////////
-
 var CleanBrushTool = function () {
     //--
 };
@@ -226,4 +184,4 @@ CleanBrushTool.prototype.isDirty = function (isDirty) {
     app.toolbar.disable(this.widget, !isDirty);
 };
 
-export { PaintTool, VALUE_TOOLS, TOOL_NAMES, valueTool, sizeMap, sizeStep, PaintToolBase, BrushTool, PencilTool, EraserTool, PaletteKnifeTool, EyeDropperTool, OpacityTool, CleanBrushTool };
+export { PaintTool, VALUE_TOOLS, TOOL_NAMES, valueTool, sizeMap, sizeStep, PaintToolBase, BrushTool, PencilTool, EraserTool, PaletteKnifeTool, EyeDropperTool, CleanBrushTool };

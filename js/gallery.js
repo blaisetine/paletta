@@ -44,6 +44,7 @@ var Gallery = function () {
     this.busy = false;
     this.touchHoldTimeoutID = null;
     this.menuVisible = false;
+    this.closeOnRelease = false;    // the touch on "+" started with its bar open
     this.userOpen = false;          // the user asked for the painting being opened (Help may open once)
 };
 
@@ -87,7 +88,6 @@ Gallery.prototype.init = function () {
     //--
     var createButton = document.getElementById('gallery-create-btn');
     createButton.addEventListener('click', function (event) { that.userOpen = true; that.__newProject(); }, false);
-    document.getElementById('gallery-menu-close').addEventListener('click', function () { that.__onSelectProject(null); }, false);
     ['screen', 'portrait', 'landscape'].forEach(function (preset) {
         document.getElementById('gallery-size-' + preset).addEventListener('click', function () { that.__presetSize(preset); }, false);
     });
@@ -422,6 +422,11 @@ Gallery.prototype.__onThumbNailTouch = function (event) {
     switch (event.etype) {
     case TouchEvent.START:
         //--
+        // a second tap on "+" closes the new-painting bar, when the finger lifts
+        this.closeOnRelease = !project.id && this.menuVisible && this.active_menu === this.menuNew;
+        if (this.closeOnRelease) {
+            break;
+        }
         this.__onSelectProject(project);
         
         //--
@@ -434,7 +439,10 @@ Gallery.prototype.__onThumbNailTouch = function (event) {
         if (event.endTarget && event.endTarget.__project !== project) {
             break;                      // released over something else: no click
         }
-        if (!this.menuVisible) {
+        if (this.closeOnRelease) {
+            this.closeOnRelease = false;
+            this.__onSelectProject(null);
+        } else if (!this.menuVisible) {
             if (event.target.__play && project.recording) {
                 this.__openRecording(this.__recordingOf(project));
             } else if (project.id) {

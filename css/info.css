@@ -88,7 +88,6 @@
 .help-icon[data-icon="startButton"] { background-image: url('../img/start-button.png'); background-color: #3366cc; }
 .help-icon[data-icon="gallery"] { background-image: url('../img/gallery-button.png'); }
 .help-icon[data-icon="colorPicker"] { background-image: url('../img/colorPicker-button.png'); }
-.help-icon[data-icon="opacityTool"] { background-image: url('../img/opacity-button.png'); }
 .help-icon[data-icon="brushTool"] { background-image: url('../img/brush-button.png'); }
 .help-icon[data-icon="pencilTool"] { background-image: url('../img/pencil-button.png'); }
 .help-icon[data-icon="eraserTool"] { background-image: url('../img/eraser-button.png'); }

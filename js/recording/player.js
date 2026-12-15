@@ -33,7 +33,7 @@ const TAP_MS = 450;                 // a tapped button glows this long, a touch 
 const VIDEO_MAX_SIDE = 1920;
 const TOOL_NAMES = ['Brush', 'Pencil', 'Eraser', 'Eyedropper', 'Hand', 'Palette knife'];
 const BUTTON_NAMES = {
-    gallery: 'Gallery', colorPicker: 'Colours', opacityTool: 'Opacity', brushTool: 'Brush', pencilTool: 'Pencil',
+    gallery: 'Gallery', colorPicker: 'Colours', brushTool: 'Brush', pencilTool: 'Pencil',
     eraserTool: 'Eraser', paletteKnifeTool: 'Palette knife', eyeDropperTool: 'Eyedropper', handTool: 'Hand',
     cleanBrush: 'Clean the brush', layers: 'Layers', reference: 'Reference', imageTool: 'Image', historyPrev: 'Undo',
     historyNext: 'Redo', settings: 'Settings', collab: 'Paint together', record: 'Record', info: 'Info',

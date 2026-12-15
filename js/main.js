@@ -12,7 +12,7 @@ import { ImageTool } from './tools/imageTool.js';
 import { Info } from './ui/info.js';
 import { PanelManager } from './ui/panels.js';
 import { LayerPanel } from './ui/layers.js';
-import { BrushTool, CleanBrushTool, EraserTool, EyeDropperTool, OpacityTool, PaletteKnifeTool, PencilTool } from './tools/paintTools.js';
+import { BrushTool, CleanBrushTool, EraserTool, EyeDropperTool, PaletteKnifeTool, PencilTool } from './tools/paintTools.js';
 import { Reference } from './reference.js';
 import { Settings } from './settings.js';
 import { CollabUI, RecordButton } from './collab/collabUI.js';
@@ -54,7 +54,6 @@ var Application = function () {
     this.eraserTool   = new EraserTool();
     this.paletteKnifeTool = new PaletteKnifeTool();
     this.eyeDropperTool = new EyeDropperTool();
-    this.opacityTool  = new OpacityTool();
     this.cleanBrushTool = new CleanBrushTool();
     this.imageTool    = new ImageTool();
     this.historyPrev  = new HistoryPrev();

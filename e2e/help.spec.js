@@ -155,7 +155,7 @@ test.describe('help', () => {
         return { id, help: icons.get(id) || null, toolbar: getComputedStyle(w).backgroundImage };
       });
     });
-    expect(r.length).toBe(19);
+    expect(r.length).toBe(18);
     for (const { id, help, toolbar } of r) {
       expect(help, id).not.toBeNull();
       expect(help, id).toBe(toolbar);
