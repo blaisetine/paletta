@@ -15,7 +15,7 @@
 import { newRoom, parseRoomCode, hostRendezvous, guestRendezvous } from './rendezvous.js';
 import { Peer } from './peer.js';
 import { Room } from './room.js';
-import { CanvasSession, CanvasRouter } from './canvas.js';
+import { CanvasSession, CanvasRouter, finalSaving } from './canvas.js';
 import { RoomMedia, captureMicrophone } from './roomMedia.js';
 import { Negotiator } from './negotiate.js';
 import { PointerHub, PointerOverlay, PointMode } from './pointer.js';
@@ -28,6 +28,7 @@ import { AvatarPicker, renderAvatar, isAvatar } from './avatars.js';
 import { RecordingWriter } from '../recording/recordingFile.js';
 import { EventCapture } from '../recording/eventCapture.js';
 import { AudioCapture } from '../recording/audioCapture.js';
+import { formatTime } from '../recording/player.js';
 import { encodeProject } from '../projectFile.js';
 import { BlendMode } from '../rendering/blendOps.js';
 import { saveAs } from '../utils.js';
@@ -1797,8 +1798,28 @@ export class CollabUI {
             ? 'Paletta records your canvas as it happens, everyone’s strokes on it included, so it can be played back later. Everyone in the session is told.'
             : 'Paletta records your canvas as it happens, so it can be played back later.';
         $('collab-rec-audio-text').textContent = s ? 'Include audio (the group conversation)' : 'Include audio (your microphone)';
+        // a painting with a recording: this one goes on with it (a new sitting), unless unchecked
+        const before = this._recordingBefore();
+        $('collab-rec-continue-row').hidden = !before;
+        $('collab-rec-continue').checked = true;
+        if (before) {
+            $('collab-rec-continue-text').textContent = 'Go on with this painting’s recording (' + formatTime(before.duration || 0) + ')';
+        }
         this._show('collab-record');
         this._openPanel();
+    }
+
+    /** The recording of the stored painting on the canvas, or null. */
+    _recordingBefore() {
+        const g = app.gallery;
+        return (g && g.current && g.recordingFor) ? g.recordingFor(g.current.id) : null;
+    }
+
+    /** What a recording starting now goes on with: {id, finalHash, painting}, or null for a new recording. */
+    _resumeChoice() {
+        const before = this._recordingBefore();
+        return (before && $('collab-rec-continue').checked)
+            ? { id: before.id, finalHash: before.finalHash ?? null, painting: before.painting } : null;
     }
 
     _recordCancelDialog() {
@@ -1822,7 +1843,7 @@ export class CollabUI {
         if (!s.mine) {
             return;
         }
-        this._rec = { audio: $('collab-rec-audio').checked, waiting: true, streams: new Map(),
+        this._rec = { audio: $('collab-rec-audio').checked, resume: this._resumeChoice(), waiting: true, streams: new Map(),
                       ops: null, project: null, capture: null, local: null, started: 0, name: this._pictureName(true), size: { ...s.size } };
         this._show('collab-session');
         this._closePanel();
@@ -1831,7 +1852,8 @@ export class CollabUI {
 
     /** Recording alone: the microphone first (when asked for), then a canvas session with no network. */
     async _soloStart() {
-        const rec = this._rec = { solo: { cs: null, mic: null, muted: false }, audio: $('collab-rec-audio').checked, waiting: true,
+        const rec = this._rec = { solo: { cs: null, mic: null, muted: false }, audio: $('collab-rec-audio').checked,
+                                  resume: this._resumeChoice(), waiting: true,
                                   ops: null, project: null, capture: null, local: null, started: 0, name: this._pictureName(true), size: null };
         this._show('collab-idle');
         this._closePanel();
@@ -1894,10 +1916,20 @@ export class CollabUI {
         const s = this.session, rec = this._rec;
         const mine = rec.solo ? rec.solo.cs : s.mine;
         rec.waiting = false;
-        rec.ops = [];
         rec.started = Date.now();
+        // encoded and compressed as it goes
+        const writer = rec.writer = new RecordingWriter({ name: rec.name, width: rec.size.w, height: rec.size.h, audio: !!rec.audio });
+        // called as each operation is numbered: painting goes on whatever happens here
+        const onOp = (op, t) => {
+            if (rec.failed) return;
+            try {
+                writer.addOp(op, t);
+            } catch (e) {
+                rec.failed = e;                 // told when it stops
+            }
+        };
         try {
-            rec.project = mine.startRecording((op, t) => rec.ops.push({ op, t }));
+            rec.project = mine.startRecording(onOp, { hash: !!rec.resume });
             rec.events = new EventCapture(app);
             rec.events.start();
         } catch (e) {
@@ -1944,18 +1976,19 @@ export class CollabUI {
         const mine = rec.solo ? rec.solo.cs : s && s.mine;
         const t0 = mine ? mine.recordingT0 : null;
         const finalHash = mine ? this._call(mine, 'recordingHash') : null;
+        const startHash = mine ? mine.recordingStartHash : null;
         if (mine) {
             this._call(mine, 'stopRecording');
         }
-        const events = rec.events ? rec.events.stop(t0 === null ? undefined : t0) : [];
+        const events = rec.events ? rec.events.stopLog(t0 === null ? undefined : t0) : [];
         try {
             const captured = rec.capture ? await rec.capture.stop() : null;
             this._soloDone(rec);
             const audio = captured && captured.blob ? captured : null;
             const project = await rec.project;
-            const w = new RecordingWriter({ name: rec.name, width: rec.size.w, height: rec.size.h, audio: !!audio });
+            if (rec.failed) throw rec.failed;
+            const w = rec.writer;
             w.start(project);
-            for (const { op, t } of rec.ops) w.addOp(op, t);
             w.setEvents(events);
             if (rec.events) {
                 w.setMeta({ viewport: rec.events.viewport, start: rec.events.state, solo: !!rec.solo,
@@ -1963,9 +1996,17 @@ export class CollabUI {
             }
             const blob = await w.finish({ audioBlob: audio ? audio.blob : null, audioType: audio ? audio.type : '',
                                           duration: Date.now() - rec.started });
-            const record = await app.gallery.saveRecording(blob, rec.name);
-            toast('The recording is saved in your gallery.', { timeout: 8000, action: {
-                label: 'Open', run: () => { if (!this.session && !this._rec) app.gallery.openRecording(record.id); } } });
+            // the painting recorded, as stored: in a session going on, a save now; else its canvas's last save
+            if (!rec.solo && mine) await this._call(mine, 'saveNow');
+            await finalSaving();
+            const g = app.gallery, painting = (g.current && g.current.id) || null;
+            const resume = (rec.resume && rec.resume.painting === painting) ? rec.resume : null;
+            const continues = !!(resume && startHash !== null && startHash === resume.finalHash);
+            const record = await g.saveRecording(blob, rec.name, { painting, resume: resume ? resume.id : null, continues });
+            const more = (record.segments || []).length > 1;
+            toast(more ? 'The recording goes on: ' + formatTime(record.duration || 0) + ' in all.' : 'The recording is saved in your gallery.',
+                  { timeout: 8000, action: {
+                      label: 'Open', run: () => { if (!this.session && !this._rec) app.gallery.openRecording(record.id); } } });
         } catch (e) {
             this._soloDone(rec);
             toast('The recording could not be saved (' + describeError(e) + ').', { kind: 'error' });

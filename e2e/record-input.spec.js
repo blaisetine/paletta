@@ -137,7 +137,7 @@ test('a recording keeps the view, the toolbar and the pen; the player follows th
       ops: rec.ops.map(e => e.op.kind),
     };
   }, file);
-  expect(info.header.version).toBe(2);
+  expect(info.header.version).toBe(3);
   expect(info.header.viewport).toEqual({ w: 1100, h: 760, dpr: await page.evaluate(() => devicePixelRatio) });
   expect(info.header.finalHash).toBe(paintedPicture);
   expect(info.header.solo).toBe(true);

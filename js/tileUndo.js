@@ -39,6 +39,8 @@ class StrokeRecorder {
         this.marks = new Uint8Array(0);
         /** @type {number[]} */
         this.marked = [];
+        /** @type {number[]} the tiles the last stroke marked (clearLast) */
+        this.lastMarked = [];
         /** @type {any} */
         this.layer = null;
     }
@@ -58,7 +60,23 @@ class StrokeRecorder {
         this.staging = staging;
         this.marks = new Uint8Array(this.tilesX * ((height + TILE_SIZE - 1) >> TILE_SHIFT));
         this.marked = [];
+        this.lastMarked = [];
         this.layer = null;
+    }
+
+    /**
+     * Zeroes `buffer` (a value per pixel) over the tiles the last stroke marked: every pixel a stroke
+     * writes lies in them (Device.drawLine, drawPoint), so a per-stroke buffer is clear again.
+     * @param {Uint16Array} buffer
+     */
+    clearLast(buffer) {
+        const width = this.width;
+        for (const t of this.lastMarked) {
+            const x = (t % this.tilesX) << TILE_SHIFT, y = ((t / this.tilesX) | 0) << TILE_SHIFT;
+            const w = Math.min(TILE_SIZE, width - x), h = Math.min(TILE_SIZE, this.height - y);
+            for (let r = 0, i = x + y * width; r < h; ++r, i += width) buffer.fill(0, i, i + w);
+        }
+        this.lastMarked = [];
     }
 
     get active() {
@@ -111,6 +129,7 @@ class StrokeRecorder {
                 for (let r = 0, i = w0; r < h; ++r, i += stencilPitch) stencil[i] = 0;
             }
         }
+        this.lastMarked = this.marked;
         this.marked = [];
         this.layer = null;
     }

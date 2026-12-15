@@ -219,7 +219,7 @@ test('recording starts at once, the guest is only told, and it is saved in the h
   await paint(B.page, [[0.2, 0.2], [0.7, 0.3]], 0x40c040);
   await paint(A.page, [[0.3, 0.7], [0.6, 0.2]], 0xc04040);
   await converged(A.page, B.page);
-  expect(await A.page.evaluate(() => app.collabUI._rec.ops.length)).toBeGreaterThanOrEqual(3);    // the mark and two strokes
+  expect(await A.page.evaluate(() => app.collabUI._rec.writer.opCount)).toBeGreaterThanOrEqual(3);    // the mark and two strokes
   await controls(A.page);
   await A.page.locator('#collab-rec-btn').click();      // Stop recording
   await expect(B.page.locator('#collab-rec-dot')).toBeHidden({ timeout: 10000 });

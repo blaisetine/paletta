@@ -297,9 +297,10 @@ export class CanvasSession {
      * Owner, shown or away: numbers a 'mark' and hands it, then every later numbered op on this canvas (wire
      * form, with its seq), to onOp(op, ms since the start). Away with a non-empty tail, the tail ops come first
      * (at 0), so that a player applying them in order starts on the right frame. Resolves with the project at
-     * the mark (shown: the canonical document, after a stroke in progress; away: blob).
+     * the mark (shown: the canonical document, after a stroke in progress; away: blob). `hash`: keep the
+     * picture's hash at the mark too (recordingStartHash), to tell whether it is where a recording ended.
      */
-    startRecording(onOp) {
+    startRecording(onOp, { hash = false } = {}) {
         if (!this.isOwner) throw new Error('Only the canvas owner records');
         const token = this._recToken = {};
         this._recording = null;
@@ -309,7 +310,8 @@ export class CanvasSession {
             const mark = { kind: 'mark', id: this._nextId() };
             this._number(mark);
             const project = this._shown ? encodeProject(this._capture('recording'), null, { owned: true }) : this._blob;
-            this._recording = { t0: now(), onOp };
+            const startHash = (hash && this._shown && this.sync.clean) ? pictureHash(this.device) : null;
+            this._recording = { t0: now(), onOp, startHash };
             for (const op of tail) onOp(wire(op), 0);
             onOp(wire(mark), 0);
             return project;
@@ -320,6 +322,11 @@ export class CanvasSession {
     /** When the recording started (performance.now()), null before its mark is numbered. */
     get recordingT0() {
         return this._recording ? this._recording.t0 : null;
+    }
+
+    /** The picture's hash at the recording's start (pictureHash), when startRecording was asked for it; else null. */
+    get recordingStartHash() {
+        return this._recording ? this._recording.startHash : null;
     }
 
     /** The picture's hash now (pictureHash), as a replay of the recording ends on it; null when it would not. */
@@ -703,6 +710,11 @@ export class CanvasSession {
         this._sinceSave = 0;
         this._savedAt = Date.now();
         this._save();
+    }
+
+    /** Saves the painting to the gallery now (after any save under way). Never rejects. */
+    saveNow() {
+        return this._save();
     }
 
     /** Saves to the gallery after any save under way: two saves never overlap, so an older one never lands last. */
