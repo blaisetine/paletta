@@ -7,15 +7,17 @@
 //        window (CSS px), the transform's own translation and whether it is the automatic fit (1) or the painter's (0)
 //   [t, 'u', action, …values]        the toolbar and the brush:
 //        'tool' paintTool · 'color' rgb · 'size' paintTool size · 'opacity' paintTool opacity · 'mixing' mode ·
-//        'blending' percent · 'pressureSize' paintTool percent · 'clean' · 'preset' paintTool id: a brush or pencil
+//        'blending' percent · 'pressureSize' paintTool percent · 'grain' paintTool percent · 'edge' paintTool percent ·
+//        'clean' · 'preset' paintTool id: a brush or pencil
 //        preset picked · 'presetReset' paintTool id: a preset back to its defaults · 'presetsReset': every preset
 //        (Reset settings). The values a preset sets (size, opacity…) follow its event, at the same time. · 'layer' index · 'tap' buttonId · 'open' buttonId · 'close' buttonId ·
 //        'toolbar' visible · 'scroll' the toolbar's scroll offset (px) · 'touch' panel x y phase: a finger (or the
 //        pen, the mouse) on an open panel, panel its toolbar buttonId, x, y from its top left (CSS px), phase 0 down,
 //        1 move, 2 up · 'popup' kind index: the layer panel's 'blend' or 'opacity' popup for a layer, or none (null)
 //        · 'pick' h s v: the colour panel showing a colour (a drag on the wheel previews it, 'color' comes when
-//        the finger lifts) · 'slide' percent: its opacity slider · 'layerScroll' the layer list's scroll offset (px).
-//        'open' 'toolPopover' comes with the tool it shows.
+//        the finger lifts) · 'slide' percent: its opacity slider · 'layerScroll' the layer list's scroll offset (px)
+//        · 'popoverScroll' the size panel's own scroll offset (px): a short window scrolls its presets and details.
+//        'open' 'toolPopover' comes with the tool it shows, and its scroll then.
 //   [t, 'p', type, id, pointerType, x, y, pressure, tiltX, tiltY, buttons]
 //        a pointer sample (each coalesced one): type 0 down, 1 move, 2 up, 3 cancel; pointerType 0 mouse, 1 pen,
 //        2 touch; x, y on the window (CSS px). Moves with no button down (hovering) are left out. The values
@@ -34,8 +36,9 @@ const VIEW_EVERY_MS = 33;           // a view gesture is kept at about 30 per se
 const MERGE_MS = 33;                // a value dragged (a colour, a size) keeps its last value per interval
 const POINTER_TYPES = { mouse: 0, pen: 1, touch: 2 };
 const POINTER_KINDS = { pointerdown: 0, pointermove: 1, pointerup: 2, pointercancel: 3 };
-const MERGED = new Set(['color', 'pick', 'size', 'opacity', 'blending', 'pressureSize', 'scroll', 'slide', 'layerScroll', 'touch']);
-const PER_TOOL = new Set(['size', 'opacity', 'pressureSize']);     // merged only with a value for the same tool
+const MERGED = new Set(['color', 'pick', 'size', 'opacity', 'blending', 'pressureSize', 'grain', 'edge', 'scroll', 'slide', 'layerScroll',
+                        'popoverScroll', 'touch']);
+const PER_TOOL = new Set(['size', 'opacity', 'pressureSize', 'grain', 'edge']);     // merged only with a value for the same tool
 
 const now = () => performance.now();
 const mods = (e) => (e.shiftKey ? 1 : 0) | (e.ctrlKey ? 2 : 0) | (e.altKey ? 4 : 0) | (e.metaKey ? 8 : 0);
@@ -158,6 +161,14 @@ export class EventCapture {
             self.ui('pressureSize', tool, percent);
             return orig.apply(this, arguments);
         });
+        this._wrap(d, 'setGrain', (orig) => function (tool, percent) {
+            self.ui('grain', tool, percent);
+            return orig.apply(this, arguments);
+        });
+        this._wrap(d, 'setEdge', (orig) => function (tool, percent) {
+            self.ui('edge', tool, percent);
+            return orig.apply(this, arguments);
+        });
         this._wrap(d, 'cleanBrush', (orig) => function () {
             self.ui('clean');
             return orig.apply(this, arguments);
@@ -219,13 +230,18 @@ export class EventCapture {
             });
         }
         if (app.toolPopover) {
-            const pop = app.toolPopover;
+            const pop = app.toolPopover, body = pop.body;
+            const scrolled = () => self.ui('popoverScroll', Math.round(body.scrollTop));
             this._wrap(pop, 'open', (orig) => function (tool) {
                 const was = this.isOpen, before = this.paintTool;
                 const r = orig.apply(this, arguments);
-                if (this.isOpen && (!was || this.paintTool !== before)) self.ui('open', 'toolPopover', this.paintTool);
+                if (this.isOpen && (!was || this.paintTool !== before)) {
+                    self.ui('open', 'toolPopover', this.paintTool);
+                    if (body) scrolled();
+                }
                 return r;
             });
+            if (body) this._listen('scroll', (e) => { if (e.target === body) scrolled(); });
         }
 
         this._listen('pointerdown', (e) => this._pointer(e));

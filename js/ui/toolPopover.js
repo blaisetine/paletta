@@ -3,7 +3,8 @@
 import { PaintTool, TOOL_NAMES, valueTool, sizeStep } from '../tools/paintTools.js';
 import { renderDab } from './valuePreview.js';
 import { Globals } from '../settings.js';
-import { hasPresets, presetsOf, KIND_NAMES, BLENDING_LEVELS, BLENDING_NAMES, PRESSURE_SIZE_LEVELS } from '../tools/presets.js';
+import { hasPresets, presetsOf, KIND_NAMES, BLENDING_LEVELS, BLENDING_NAMES, PRESSURE_SIZE_LEVELS, GRAIN_LEVELS, GRAIN_NAMES,
+         EDGE_LEVELS, EDGE_NAMES } from '../tools/presets.js';
 
 var SLIDER_MAX = 1000;                  // the size slider's steps (logarithmic, 1 to MAX_BRUSH_SIZE px)
 var SIZE_PRESETS = [1, 2, 4, 8, 16, 32, 64];
@@ -37,13 +38,14 @@ function isTyping(event) {
 // number field, - / +, presets), with a preview of the dab. A tap on the selected tool's button, or on
 // the opacity button, opens it; it closes like the other panels (×, Escape, a tap outside, the button).
 // For the brush and the pencil, a row of presets (tools/presets.js) comes first: the values below edit
-// the one picked, and its details (Blending, pressure, Reset) come last.
+// the one picked, and its details (Blending, pressure, grain, edge, Reset) come last.
 //
 // Shortcuts, for the current tool (the brush while the eyedropper or the hand is selected):
 // [ and ] a size step, Shift+[ and Shift+] opacity -10 / +10 %, 1 to 9 opacity 10 to 90 %, 0 100 %.
 var ToolPopover = function () {
     //--
     this.panel = null;
+    this.body = null;       // its presets and details, under the header: scrolled in a short window
     this.paintTool = PaintTool.BRUSH;
     this.isOpen = false;
     // what app.toolbar.close() and the panel placement work with: the button it was opened from
@@ -57,8 +59,10 @@ ToolPopover.prototype.init = function () {
     var that = this;
     var el = this.el;
     this.panel = document.getElementById('toolPopover');
+    this.body = this.panel.querySelector('.panel-body');
     ['title', 'dab', 'size-slider', 'size-value', 'size-presets', 'opacity-slider', 'opacity-value', 'opacity-presets',
-     'kinds', 'kinds-legend', 'kind-chips', 'details', 'details-legend', 'blending-row', 'blending', 'pressure', 'reset']
+     'kinds', 'kinds-legend', 'kind-chips', 'details', 'details-legend', 'blending-row', 'blending', 'pressure', 'grain', 'edge',
+     'reset']
         .forEach(function (id) { el[id] = document.getElementById('toolPopover-' + id); });
 
     //--
@@ -77,6 +81,14 @@ ToolPopover.prototype.init = function () {
     this.__addChoices(el.pressure, PRESSURE_SIZE_LEVELS, PRESSURE_SIZE_LEVELS.map(function (v) { return '×' + (1 + v / 100); }),
                       'Pressure size ', function (v) {
         app.device.setPressureSize(that.paintTool, v);
+        that.render();
+    });
+    this.__addChoices(el.grain, GRAIN_LEVELS, GRAIN_NAMES, 'Grain ', function (v) {
+        app.device.setGrain(that.paintTool, v);
+        that.render();
+    });
+    this.__addChoices(el.edge, EDGE_LEVELS, EDGE_NAMES, 'Edge ', function (v) {
+        app.device.setEdge(that.paintTool, v);
         that.render();
     });
     el.reset.addEventListener('click', function () {
@@ -274,7 +286,7 @@ ToolPopover.prototype.__renderValues = function (size, opacity, fields, presets)
             chip.dataset.modified = String(presets.isModified(tool, chip.dataset.value));
         });
         el['details-legend'].textContent = preset.name;
-        [[el.blending, values.blending], [el.pressure, values.pressureSize]].forEach(function (pair) {
+        [[el.blending, values.blending], [el.pressure, values.pressureSize], [el.grain, values.grain], [el.edge, values.edge]].forEach(function (pair) {
             pair[0].querySelectorAll('button').forEach(function (chip) {
                 chip.setAttribute('aria-pressed', String(Number(chip.dataset.value) === pair[1]));
             });

@@ -18,6 +18,7 @@ import { Settings } from './settings.js';
 import { CollabUI, RecordButton } from './collab/collabUI.js';
 import { Preferences } from './preferences.js';
 import { Presets, hasPresets } from './tools/presets.js';
+import { grainTile, grainRows } from './rendering/grain.js';
 import { ProjectStore } from './storage.js';
 import { toast, describeError } from './ui/toast.js';
 import { Toolbar } from './ui/toolbar.js';
@@ -187,7 +188,20 @@ Application.prototype.start = async function () {
     //--
     this.registerServiceWorker();
     this.noteStandaloneStorage();
+    this.warmGrain();
     this.started = true;
+};
+
+// The paper grain's tile and its tables for the presets' amounts take some tens of ms to make: made while
+// the app is idle, not at a grainy tool's first dab.
+Application.prototype.warmGrain = function () {
+    //--
+    var later = window.requestIdleCallback || function (fn) { return setTimeout(fn, 500); };
+    later(function () {
+        grainTile();
+        [25, 50, 75, 100].forEach(function (amount) { grainRows(amount, false); });     // the pencils'
+        grainRows(100, true);                                                            // the dry brush's
+    });
 };
 
 // Applies the remembered presets, tool sizes, opacity, colour, swatches and reference panel. The brush's

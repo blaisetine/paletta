@@ -21,6 +21,8 @@ class FakeDevice {
   setMixing(m) { this.calls.push(['mixing', m]); }
   setBlending(p) { this.calls.push(['blending', p]); }
   setPressureSize(tool, p) { this.calls.push(['pressureSize', tool, p]); }
+  setGrain(tool, p) { this.calls.push(['grain', tool, p]); }
+  setEdge(tool, p) { this.calls.push(['edge', tool, p]); }
   setPencilColor(c) { this.calls.push(['pencil', c]); }
   cleanBrush() { this.calls.push(['clean']); }
 }
@@ -182,6 +184,21 @@ describe('EventCapture', () => {
       [400, 'layerScroll', 30], [500, 'open', 'toolPopover', 0], [500, 'open', 'toolPopover', 2]]);
   });
 
+  it('the size panel\'s own scroll: its offset when it opens and as it scrolls, merged; other scrolls left out', () => {
+    const app = fakeApp(), body = { scrollTop: 12.4 };
+    app.toolPopover = { isOpen: false, paintTool: 0, body, open(t) { this.isOpen = true; this.paintTool = t; } };
+    const cap = new EventCapture(app);
+    cap.start();
+    clock = 1100; app.toolPopover.open(1);
+    clock = 1200; body.scrollTop = 40; fire('scroll', { target: body });
+    clock = 1210; body.scrollTop = 96; fire('scroll', { target: body });               // a swipe: the last of the interval
+    clock = 1300; fire('scroll', { target: {} });                                       // another element's
+    clock = 1400; body.scrollTop = 0; fire('scroll', { target: body });
+    const ui = cap.stop(1000).filter(e => e[1] === 'u').map(e => [e[0], ...e.slice(2)]);
+    expect(ui).toEqual([[100, 'open', 'toolPopover', 1], [100, 'popoverScroll', 12], [200, 'popoverScroll', 96], [400, 'popoverScroll', 0]]);
+    expect([...listeners.values()].flat()).toEqual([]);
+  });
+
   it('records preset choices, edits and resets; a preset\'s values come at its time, apart from values dragged around it', () => {
     const app = fakeApp(), d = app.device;
     app.presets = new Presets({ device: d });
@@ -195,6 +212,10 @@ describe('EventCapture', () => {
     clock = 1120; d.setBrushSize(0, 20);                    // and an edit right after
     clock = 1200; d.setPressureSize(0, 75);
     clock = 1210; d.setPressureSize(0, 25);                 // the details chips: merged like a drag
+    clock = 1220; d.setGrain(0, 50);
+    clock = 1230; d.setGrain(0, 75);                        // merged per tool
+    clock = 1240; d.setEdge(1, 25);
+    clock = 1245; d.setEdge(0, 50);                         // another tool's: apart
     clock = 1300; app.presets.reset(0);
     clock = 1400; app.presets.select(1, '6b');
     clock = 1500; app.presets.resetAll();
@@ -202,13 +223,18 @@ describe('EventCapture', () => {
     const ui = cap.stop(1000).filter(e => e[1] === 'u').map(e => [e[0], ...e.slice(2)]);
     expect(ui).toEqual([
       [100, 'size', 0, 30],
-      [110, 'preset', 0, 'flat'], [110, 'size', 0, 32], [110, 'opacity', 0, 100], [110, 'pressureSize', 0, 50], [110, 'blending', 2.5], [110, 'clean'],
+      [110, 'preset', 0, 'flat'], [110, 'size', 0, 32], [110, 'opacity', 0, 100], [110, 'pressureSize', 0, 50], [110, 'grain', 0, 0],
+      [110, 'edge', 0, 0], [110, 'blending', 2.5], [110, 'clean'],
       [120, 'size', 0, 20],
       [200, 'pressureSize', 0, 25],
-      [300, 'presetReset', 0, 'flat'], [300, 'size', 0, 32], [300, 'opacity', 0, 100], [300, 'pressureSize', 0, 50], [300, 'blending', 2.5],
-      [400, 'preset', 1, '6b'], [400, 'size', 1, 6], [400, 'opacity', 1, 85], [400, 'pressureSize', 1, 100],
-      [500, 'presetsReset'], [500, 'size', 0, 24], [500, 'opacity', 0, 100], [500, 'pressureSize', 0, 100], [500, 'blending', 2.5],
-      [500, 'size', 1, 3], [500, 'opacity', 1, 70], [500, 'pressureSize', 1, 50], [500, 'clean']]);
+      [220, 'grain', 0, 75], [240, 'edge', 1, 25], [245, 'edge', 0, 50],
+      [300, 'presetReset', 0, 'flat'], [300, 'size', 0, 32], [300, 'opacity', 0, 100], [300, 'pressureSize', 0, 50], [300, 'grain', 0, 0],
+      [300, 'edge', 0, 0], [300, 'blending', 2.5],
+      [400, 'preset', 1, '6b'], [400, 'size', 1, 6], [400, 'opacity', 1, 85], [400, 'pressureSize', 1, 100], [400, 'grain', 1, 100],
+      [400, 'edge', 1, 0],
+      [500, 'presetsReset'], [500, 'size', 0, 24], [500, 'opacity', 0, 100], [500, 'pressureSize', 0, 100], [500, 'grain', 0, 0],
+      [500, 'edge', 0, 0], [500, 'blending', 2.5],
+      [500, 'size', 1, 3], [500, 'opacity', 1, 70], [500, 'pressureSize', 1, 50], [500, 'grain', 1, 50], [500, 'edge', 1, 0], [500, 'clean']]);
     expect(d.calls.filter(c => c[0] === 'pencil')).toEqual([['pencil', 0x1e1e22], ['pencil', 0x4c4d52]]);   // not an event: the preset sets it
     for (const m of ['select', 'reset', 'resetAll']) expect(Object.hasOwn(app.presets, m), m).toBe(false);
   });
@@ -292,6 +318,31 @@ describe('EventTrack and mapView (the player)', () => {
     expect(tr.presets.edits[0]).toEqual({ flat: { size: 20 } });
   });
 
+  it('grain and edge edits (presets phase 2): the presets as shown, a caption for each, quiet when a preset sets them', () => {
+    const tr = new EventTrack([
+      [100, 'u', 'preset', 1, 'side'], [100, 'u', 'size', 1, 24], [100, 'u', 'grain', 1, 100], [100, 'u', 'edge', 1, 50],
+      [200, 'u', 'grain', 1, 75],
+      [300, 'u', 'edge', 0, 25],
+      [400, 'u', 'grain', 0, 0],
+      [500, 'u', 'edge', 1, 0],
+      [600, 'u', 'presetReset', 1, 'side'], [600, 'u', 'grain', 1, 100], [600, 'u', 'edge', 1, 50],
+    ], start);
+    tr.advance(150);
+    expect([tr.presets.selected[1], tr.presets.isModified(1), tr.caption()]).toEqual(['side', false, { text: 'Pencil: Side' }]);
+    tr.advance(250);
+    expect([tr.presets.values(1).grain, tr.presets.isModified(1), tr.caption()]).toEqual([75, true, { text: 'Pencil grain 75%' }]);
+    tr.advance(350);
+    expect([tr.presets.values(0).edge, tr.presets.edits[0], tr.caption()]).toEqual([25, { round: { edge: 25 } }, { text: 'Brush edge 25% soft' }]);
+    tr.advance(450);
+    expect(tr.caption()).toEqual({ text: 'Brush grain off' });
+    tr.advance(550);
+    expect([tr.presets.edits[1], tr.caption()]).toEqual([{ side: { grain: 75, edge: 0 } }, { text: 'Pencil edge hard' }]);
+    tr.advance(650);
+    expect([tr.presets.isModified(1), tr.presets.values(1).grain, tr.caption()]).toEqual([false, 100, { text: 'Pencil: Side, reset' }]);
+    tr.advance(220);                                                                     // back: from the recorded start
+    expect([tr.presets.values(1).grain, tr.presets.isModified(1)]).toEqual([75, true]);
+  });
+
   it('the panels: the popover\'s tool, the layer popup, slider and scroll, the last touch; back resets them', () => {
     const tr = new EventTrack([
       [100, 'u', 'open', 'toolPopover', 1], [200, 'u', 'popup', 'opacity', 2], [210, 'u', 'slide', 40],
@@ -307,6 +358,21 @@ describe('EventTrack and mapView (the player)', () => {
     expect([tr.popover, tr.popup, tr.slide, tr.layerScroll, tr.touch]).toEqual([null, null, null, null, null]);
     tr.advance(150);
     expect([tr.popover, tr.slide, tr.touch]).toEqual([1, null, null]);
+  });
+
+  it('the size panel\'s scroll, unknown until recorded; a new sitting forgets it', () => {
+    const tr = new EventTrack([
+      [100, 'u', 'open', 'toolPopover', 0], [100, 'u', 'popoverScroll', 0], [200, 'u', 'popoverScroll', 96],
+      [300, 'u', 'touch', 'toolPopover', 50, 400, 0], [400, 'S', { tool: 0 }, true],
+    ], start);
+    expect(tr.popoverScroll).toBe(null);
+    tr.advance(150);
+    expect(tr.popoverScroll).toBe(0);
+    const opened = tr.caption();
+    tr.advance(350);
+    expect([tr.popoverScroll, tr.caption()]).toEqual([96, opened]);                   // a scroll names nothing
+    tr.advance(450);
+    expect(tr.popoverScroll).toBe(null);
   });
 
   it('mapView: the same window gives the recorded view; another fits the same part of the painting', () => {

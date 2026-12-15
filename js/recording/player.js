@@ -268,6 +268,7 @@ export class EventTrack {
         this.popup = null;          // the layer panel's popup: ['blend' | 'opacity', layer index]
         this.slide = null;          // its opacity slider (percent)
         this.layerScroll = null;    // the layer list's scroll offset
+        this.popoverScroll = null;  // the size panel's scroll offset
         this.touch = null;          // the last touch on a panel: {panel, x, y, down, t}
     }
 
@@ -307,6 +308,8 @@ export class EventTrack {
         case 'mixing':   return { text: a === 'light' ? 'Mixing like light' : 'Mixing like paint' };
         case 'blending': return { text: 'Blending ' + a + '%' };
         case 'pressureSize': return { text: tool(a) + ' pressure size ×' + (1 + b / 100) };
+        case 'grain':    return { text: tool(a) + ' grain ' + (b ? b + '%' : 'off') };
+        case 'edge':     return { text: tool(a) + ' edge ' + (b ? b + '% soft' : 'hard') };
         case 'preset':   return { text: preset(a, b) };
         case 'presetReset': return { text: preset(a, b) + ', reset' };
         case 'presetsReset': return { text: KIND_NAMES[0] + ' and ' + KIND_NAMES[1].toLowerCase() + ' reset' };
@@ -361,7 +364,9 @@ export class EventTrack {
             if (quiet) return;
             break;
         case 'pressureSize':
-            this.presets.setValue(a, 'pressureSize', b);
+        case 'grain':
+        case 'edge':
+            this.presets.setValue(a, action, b);
             if (quiet) return;
             break;
         case 'clean':    if (quiet) return; break;
@@ -380,6 +385,7 @@ export class EventTrack {
             break;
         case 'slide':       this.slide = a; return;
         case 'layerScroll': this.layerScroll = a; return;
+        case 'popoverScroll': this.popoverScroll = a; return;
         case 'touch':       this.touch = { panel: a, x: b, y: e[5], down: e[6] < 2, t }; return;
         case 'scroll':   this.scroll = a; return;
         case 'toolbar':  this.toolbar = !!a; break;
@@ -925,6 +931,10 @@ export class RecordingPlayer {
                 if (!isOpen(pop) || pop.paintTool !== ptool) pop.show(ptool, size, opacity, track.presets);
                 else if (shown.get(pop) !== key) pop.__renderValues(size, opacity, true, track.presets);
                 shown.set(pop, key);
+                const body = pop.body;
+                if (body && track.popoverScroll !== null && Math.round(body.scrollTop) !== track.popoverScroll) {
+                    body.scrollTop = track.popoverScroll;
+                }
             } else {
                 hide(pop);
             }

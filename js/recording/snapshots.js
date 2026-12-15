@@ -51,7 +51,7 @@ export function strokeWork(op) {
             samples++;
             i += 5;
         } else {
-            i += tag === 1 ? 2 : 6;        // CLEAN v, STATE a b c d e
+            i += tag === 1 ? 2 : 8;        // CLEAN v, STATE a b c d e f g
         }
     }
     return 0.3 + 0.0012 * dist * size;

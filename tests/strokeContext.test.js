@@ -119,10 +119,55 @@ describe('stroke capture and replay', () => {
     expect(a.layer.colorBuffer[110 + 80 * W]).toBe(0xff7e7876);
     const got = replay();
     const tags = [];
-    for (let i = 0; i < got.events.length;) { tags.push(got.events[i]); i += got.events[i] === StrokeEvent.CLEAN ? 2 : got.events[i] === StrokeEvent.STATE ? 6 : 5; }
+    for (let i = 0; i < got.events.length;) { tags.push(got.events[i]); i += got.events[i] === StrokeEvent.CLEAN ? 2 : got.events[i] === StrokeEvent.STATE ? 8 : 5; }
     expect(tags).toEqual([StrokeEvent.SAMPLE, StrokeEvent.SAMPLE, StrokeEvent.STATE, StrokeEvent.SAMPLE]);
-    expect(got.events.slice(-11, -5)).toEqual([StrokeEvent.STATE, PaintTool.PENCIL, a.device.brushColor, 0, a.device.loading, 0x7e7876]);
+    expect(got.events.slice(-13, -5)).toEqual([StrokeEvent.STATE, PaintTool.PENCIL, a.device.brushColor, 0, a.device.loading, 0x7e7876,
+                                               50, 0]);     // the HB pencil's grain and edge
     expect(same(a.layer.colorBuffer, b.layer.colorBuffer)).toBe(true);
+  });
+
+  it('grain and soft edges (presets phase 2) replay exactly: the stroke state and STATE events carry them, changes mid-stroke included', () => {
+    for (const dpr of [1, 2]) {
+      const a = makeDevice(dpr, W, H), b = makeDevice(1, W, H);
+      GROUND(a.layer.colorBuffer); GROUND(b.layer.colorBuffer);
+      const sink = captureSink();
+      a.device.strokeSink = sink;
+      const ctx = b.device.createStrokeContext(a.device.maxBrushSize);
+      let seed = 4049 + dpr;
+      const rnd = (k) => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return (seed >>> 8) % k; };
+      const LEVELS = [0, 25, 50, 75, 100];
+      let bad = -1, textured = 0, midway = 0;
+      for (let k = 0; k < 90; k++) {
+        const d = a.device, tool = [PaintTool.BRUSH, PaintTool.PENCIL, PaintTool.KNIFE][rnd(3)];
+        for (const t of [PaintTool.BRUSH, PaintTool.PENCIL]) { d.setGrain(t, LEVELS[rnd(5)]); d.setEdge(t, rnd(2) ? 0 : LEVELS[rnd(5)]); }
+        if (rnd(3) === 0) d.setBrushColor(rnd(0x1000000));
+        d.setPaintTool(tool); d.setBrushSize(tool, 2 + rnd(40)); d.opacity = 20 + rnd(81);
+        const p0 = rnd(60) / 100, pts = [];
+        let x = rnd(W), y = rnd(H);
+        for (let i = 0, m = 3 + rnd(6); i < m; i++) { pts.push([x, y]); x += rnd(41) - 20; y += rnd(41) - 20; }
+        const atBegin = tool === PaintTool.KNIFE ? [0, 0] : [d.getGrain(tool), d.getEdge(tool)];
+        d.beginStroke(pts[0][0], pts[0][1], p0, 'pen');
+        pts.slice(1).forEach(([px, py], i) => {
+          if (i === 1 && rnd(2)) {                                            // a change mid-stroke: grain, edge or tool
+            const what = rnd(3), other = tool === PaintTool.BRUSH ? PaintTool.PENCIL : PaintTool.BRUSH;
+            if (what === 0) d.setGrain(d.paintTool, LEVELS[rnd(5)]);
+            else if (what === 1) d.setEdge(d.paintTool, LEVELS[rnd(5)]);
+            else d.setPaintTool(other);
+            midway++;
+          }
+          d.moveStroke(px, py, Math.min(1, p0 + i * 0.05));
+        });
+        d.endStroke();
+        const got = sink.strokes.shift();
+        expect([got.state.grain, got.state.edge]).toEqual(atBegin);
+        if (got.state.grain || got.state.edge) textured++;
+        b.device.replayStroke(ctx, { state: got.state, layer: b.layer, events: got.events, endDab: got.endDab });
+        if (bad < 0 && !same(a.layer.colorBuffer, b.layer.colorBuffer)) bad = k;
+      }
+      expect(bad, `dpr ${dpr}: first stroke that differs`).toBe(-1);
+      expect(textured).toBeGreaterThan(30);
+      expect(midway).toBeGreaterThan(20);
+    }
   });
 
   it('a stroke writes its per-stroke record (aaBuffer) only in the tiles it marks: clearing those clears it all', () => {
@@ -159,7 +204,7 @@ describe('stroke capture and replay', () => {
     a.device.endStroke();
     const ev = sink.strokes[0].events;
     const ops = [];
-    for (let i = 0; i < ev.length;) { ops.push(ev[i]); i += ev[i] === StrokeEvent.CLEAN ? 2 : ev[i] === StrokeEvent.STATE ? 6 : 5; }
+    for (let i = 0; i < ev.length;) { ops.push(ev[i]); i += ev[i] === StrokeEvent.CLEAN ? 2 : ev[i] === StrokeEvent.STATE ? 8 : 5; }
     // a colour change cleans the brush to the new colour at the next sample
     expect(ops).toEqual([StrokeEvent.CLEAN, StrokeEvent.SAMPLE, StrokeEvent.SAMPLE, StrokeEvent.STATE, StrokeEvent.CLEAN, StrokeEvent.SAMPLE]);
     expect(sink.strokes[0].endDab).toBe(true);

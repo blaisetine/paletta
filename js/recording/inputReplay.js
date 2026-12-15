@@ -11,15 +11,15 @@
 // on their own clocks (a stored-paintings warning, a saved notice), not with the input, and one lying
 // over the canvas at another moment than in the recording would take a stroke. With `ui` (default), the brush and toolbar values recorded are
 // also set at their times: the input sets most of them, but not a value a script set, nor the toolbar's
-// scroll by a wheel; without them the replayed taps can land on other buttons. Gaps between events shorter than `minGap` ms are not waited for; longer ones
+// or the size panel's scroll by a wheel; without them the replayed taps can land on other buttons. Gaps between events shorter than `minGap` ms are not waited for; longer ones
 // are, up to `maxGap`.
 
 import { PaintTool } from '../tools/paintTools.js';
 
 const POINTER_TYPES = ['mouse', 'pen', 'touch'];
 const POINTER_EVENTS = ['pointerdown', 'pointermove', 'pointerup', 'pointercancel'];
-const UI_SETTERS = new Set(['tool', 'color', 'size', 'opacity', 'mixing', 'blending', 'pressureSize', 'clean', 'preset',
-                            'presetReset', 'presetsReset', 'layer', 'scroll']);
+const UI_SETTERS = new Set(['tool', 'color', 'size', 'opacity', 'mixing', 'blending', 'pressureSize', 'grain', 'edge', 'clean',
+                            'preset', 'presetReset', 'presetsReset', 'layer', 'scroll', 'popoverScroll']);
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -56,12 +56,15 @@ export function applyUI(app, e) {
     case 'mixing':   d.setMixing(a); break;
     case 'blending': d.setBlending(a); break;
     case 'pressureSize': d.setPressureSize(a, b); break;
+    case 'grain':    d.setGrain(a, b); break;
+    case 'edge':     d.setEdge(a, b); break;
     case 'clean':    d.cleanBrush(); break;
     case 'preset':   app.presets.select(a, b); break;
     case 'presetReset': app.presets.reset(a, b); break;
     case 'presetsReset': app.presets.resetAll(); break;
     case 'layer':    if (a >= 0 && a < d.layers.length) d.layerPanel.setActiveLayer(a); break;
     case 'scroll':   if (app.toolbar.pageSlider) app.toolbar.pageSlider.scrollTo(a); break;
+    case 'popoverScroll': if (app.toolPopover && app.toolPopover.body) app.toolPopover.body.scrollTop = a; break;
     }
 }
 

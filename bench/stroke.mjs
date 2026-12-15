@@ -1,9 +1,11 @@
 // Stroke cost in the real app, in Chromium: rasterization (the dab loop) against the frame flush
 // (compositing and putImageData), per tool and brush size.
 //   node bench/stroke.mjs [WxH] [dpr] [--throttle N] [--ground layers|flat|noise] [--mixing paint|light] [--tools brush,pencil,eraser,knife]
+//                         [--texture grain,edge]
 // --throttle slows the CPU N times (Chrome DevTools emulation), a rough stand-in for a tablet.
 // --ground: 'layers' paints over three translucent layers; 'flat' and 'noise' over an opaque
 // ground of one colour or of random colours (every brush pickup is then a new colour pair).
+// --texture: the brush's and pencil's grain and edge (percent); their presets' own when left out.
 /* global app */
 import { chromium } from '@playwright/test';
 import { spawn } from 'node:child_process';
@@ -14,6 +16,7 @@ const throttle = Number(opt('throttle', 1));
 const ground = opt('ground', 'layers');
 const mixing = opt('mixing', 'paint');
 const tools = opt('tools', 'brush,pencil,eraser').split(',');
+const texture = opt('texture', '');
 const [W, H] = (args[0] || '2048x1536').split('x').map(Number);
 const dpr = Number(args[1] || 2);
 const server = spawn(process.execPath, ['e2e/static-server.js', '4175'], { stdio: 'ignore' });
@@ -24,11 +27,15 @@ try {
     await page.goto('http://127.0.0.1:4175/index.html');
     await page.waitForFunction(() => window.app && window.app.started);
     if (throttle > 1) await (await page.context().newCDPSession(page)).send('Emulation.setCPUThrottlingRate', { rate: throttle });
-    const rows = await page.evaluate(([W, H, ground, mixing, tools]) => {
+    const rows = await page.evaluate(([W, H, ground, mixing, tools, texture]) => {
         const d = app.device;
         app.gallery.open();
         d.newProject(W, H, 0xffffff);
         if (d.setMixing) d.setMixing(mixing);
+        if (texture && d.setGrain) {
+            const [grain, edge] = texture.split(',').map(Number);
+            for (const tool of [0, 1]) { d.setGrain(tool, grain); d.setEdge(tool, edge); }
+        }
         const layers = ground === 'layers' ? 3 : 1;
         for (let i = 0; i < layers; ++i) {
             app.layerPanel.addLayer(false);
@@ -84,8 +91,8 @@ try {
             }
         }
         return rows;
-    }, [W, H, ground, mixing, tools]);
-    console.log(`canvas ${W}x${H}, dpr ${dpr}, ground ${ground}, mixing ${mixing}, cpu x${throttle}; raster ms per frame of 24 px (median of 3 runs)`);
+    }, [W, H, ground, mixing, tools, texture]);
+    console.log(`canvas ${W}x${H}, dpr ${dpr}, ground ${ground}, mixing ${mixing}, cpu x${throttle}${texture ? ', texture ' + texture : ''}; raster ms per frame of 24 px (median of 3 runs)`);
     for (const r of rows) {
         console.log(`${r.tool.padEnd(7)} ${String(r.px).padStart(4)} px  mean ${String(r.mean).padStart(8)}  p95 ${String(r.p95).padStart(8)}  max ${String(r.max).padStart(8)}  first ${String(r.first).padStart(8)}  flush ${String(r.flush).padStart(7)}`);
     }

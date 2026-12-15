@@ -9,6 +9,7 @@ import { Globals } from './settings.js';
 import { encodeProject, decodeProject } from './projectFile.js';
 import { mixPaintF, mixLightF } from './rendering/pigment.js';
 import { discMask } from './rendering/brushMask.js';
+import { grainTile, grainFill, grainRows, GRAIN_STAGGER } from './rendering/grain.js';
 import { defaultValues, findPreset, DEFAULT_PRESET } from './tools/presets.js';
 
 //--
@@ -157,7 +158,7 @@ function dabSpacing(brushSize) {
 // fields are swapped in as a block (see withContext), so the rasterizers read them as plain fields.
 // The local painter's state lives in the device; another painter's (collaborative painting) in a
 // context made by createStrokeContext.
-var CONTEXT_FIELDS = ['paintTool', '__draw', 'brushColor', 'pencilColor', 'mixing', '__mix', 'loading', 'knifePickup', 'dabSpacing',
+var CONTEXT_FIELDS = ['paintTool', '__draw', 'brushColor', 'pencilColor', 'texture', 'mixing', '__mix', 'loading', 'knifePickup', 'dabSpacing',
                       'maxBrushSize', 'brushBuffers', 'brushSpans', 'cbrushBuffer', 'cbrushBufferP', 'knifeBuffer',
                       'knifeBufferP', 'cbrushSize', 'knifeSize', 'last_x', 'last_y', 'last_frac', 'last_brushSize',
                       'resetBrushColor', 'pickup', 'prevCoords', 'prevBrushSize', 'prevOpacity', 'dabCarry',
@@ -168,9 +169,10 @@ var CONTEXT_FIELDS = ['paintTool', '__draw', 'brushColor', 'pencilColor', 'mixin
 //   SAMPLE x y size opacity   a pointer sample in canvas Q16, dab size in px, opacity in Q15; the first
 //                             of a stroke places the brush, later ones draw a segment to it
 //   CLEAN size                the brush was cleaned (to the brush colour) for a dab of this size
-//   STATE tool color mixing loading pencilColor   the painter changed tool, colour, mixing, blending or
-//                             pencil during the stroke (mixing: 0 paint, 1 light; colours in the device's
-//                             internal byte order)
+//   STATE tool color mixing loading pencilColor grain edge   the painter changed tool, colour, mixing,
+//                             blending, pencil, grain or edge during the stroke (mixing: 0 paint, 1 light;
+//                             colours in the device's internal byte order; grain and edge in percent, the
+//                             tool's)
 var StrokeEvent = Object.freeze({ SAMPLE: 0, CLEAN: 1, STATE: 2 });
 
 var Device = function () {
@@ -220,8 +222,10 @@ var Device = function () {
     this.toolSizes = [];    // CSS px per paint tool, as given to setBrushSize
     this.toolOpacity = [];  // percent per paint tool (`opacity` is the current tool's)
     this.toolPressureSize = []; // percent of the stated size full pen pressure adds, per paint tool (100 if unset)
+    this.toolTexture = [];      // the brush's and the pencil's grain and soft edge: {grain, edge} in percent, per paint tool
     this.brushColor = 0x0;
     this.pencilColor = 0x0; // the pencil's graphite, apart from the brush colour (internal byte order)
+    this.texture = null;    // the current tool's {grain, edge} (percent) when either is not 0, else null
     this.loading = Globals.DEFAULT_BRUSH_LOAD;
     this.maxBrushSize = utils.ceilE(Globals.MAX_BRUSH_SIZE * window.devicePixelRatio);
     //--
@@ -397,6 +401,8 @@ Device.prototype.resetTools = function () {
         this.setBrushSize(tool, v.size);
         this.setBrushOpacity(v.opacity, tool);
         this.setPressureSize(tool, v.pressureSize);
+        this.setGrain(tool, v.grain);
+        this.setEdge(tool, v.edge);
     }, this);
     this.setBlending(defaultValues(PaintTool.BRUSH).blending);
     this.setPencilColor(findPreset(PaintTool.PENCIL, DEFAULT_PRESET[PaintTool.PENCIL]).grey);
@@ -652,20 +658,66 @@ Device.prototype.setPaintTool = function (paintTool) {
     //--
     switch (paintTool) {
     case PaintTool.BRUSH:
-        this.__draw = this.__drawBrush;
-        break;
     case PaintTool.PENCIL:
-        this.__draw = this.__drawPencil;
-        break;
     case PaintTool.ERASER:
-        this.__draw = this.__erase;
-        break;
     case PaintTool.KNIFE:
-        this.__draw = this.__drawKnife;
+        this.__useTool(paintTool, this.toolTexture[paintTool]);
         break;
     }
     this.paintTool = paintTool;
     this.__sinkState();
+};
+
+// The rasterizer for `tool` with `texture` ({grain, edge}): a brush or pencil with grain or a soft edge
+// has its own (__drawBrushTextured, __drawGraphite), so that the plain ones stay exactly as they were.
+// The eraser and the knife have neither.
+Device.prototype.__useTool = function (tool, texture) {
+    //--
+    var t = ((tool == PaintTool.BRUSH || tool == PaintTool.PENCIL) && texture && (texture.grain || texture.edge)) ? texture : null;
+    this.texture = t;
+    this.__draw = (tool == PaintTool.PENCIL) ? (t ? this.__drawGraphite : this.__drawPencil) :
+                  (tool == PaintTool.ERASER) ? this.__erase :
+                  (tool == PaintTool.KNIFE) ? this.__drawKnife :
+                  (t ? this.__drawBrushTextured : this.__drawBrush);
+};
+
+// How much of the paper's tooth `paintTool` catches (rendering/grain.js) and how soft its edge is,
+// in percent (0: none, the plain dab).
+Device.prototype.getGrain = function (paintTool) {
+    //--
+    var t = this.toolTexture[paintTool];
+    return t ? t.grain : 0;
+};
+
+Device.prototype.getEdge = function (paintTool) {
+    //--
+    var t = this.toolTexture[paintTool];
+    return t ? t.edge : 0;
+};
+
+Device.prototype.setGrain = function (paintTool, percent) {
+    //--
+    this.__setTexture(paintTool, percent, this.getEdge(paintTool));
+    if (app.presets) {
+        app.presets.edited(paintTool, 'grain', percent);
+    }
+};
+
+Device.prototype.setEdge = function (paintTool, percent) {
+    //--
+    this.__setTexture(paintTool, this.getGrain(paintTool), percent);
+    if (app.presets) {
+        app.presets.edited(paintTool, 'edge', percent);
+    }
+};
+
+Device.prototype.__setTexture = function (paintTool, grain, edge) {
+    //--
+    this.toolTexture[paintTool] = { grain: grain, edge: edge };
+    if (paintTool == this.paintTool) {
+        this.__useTool(paintTool, this.toolTexture[paintTool]);
+        this.__sinkState();
+    }
 };
 
 Device.prototype.getBrushColor = function (color) {
@@ -1056,6 +1108,299 @@ Device.prototype.__drawBrush = function (cx, cy, brushSize, opacity) {
 
 Device.prototype.__drawKnife = function (cx, cy, brushSize, opacity) {
     this.__dab(cx, cy, brushSize, opacity, true);
+};
+
+Device.prototype.__drawBrushTextured = function (cx, cy, brushSize, opacity) {
+    this.__dabTextured(cx, cy, brushSize, opacity);
+};
+
+// A dab's grain and soft edge (this.texture), as __dabTextured (paint) and __drawGraphite use them: per
+// pixel, the opacity is `base + rows[row + tile[…]]` where the dab catches the paper's tooth
+// (rendering/grain.js; rows null: no grain), then faded by the soft edge (soft: from core2, the
+// squared fraction of the radius kept at full strength, smoothly to nothing at the rim).
+var DAB_TEXTURE = { rows: null, tile: null, row: 0, base: 0, soft: false, core2: 1, invFade: 1 };
+
+function dabTexture(texture, opacity, paint) {
+    //--
+    var t = DAB_TEXTURE;
+    if (texture.grain) {
+        t.tile = grainTile();
+        t.rows = grainRows(texture.grain, paint);
+        t.row = grainFill(opacity, paint) * 256;
+        t.base = opacity - Math.round(opacity * texture.grain / 100);
+    } else {
+        t.rows = null;
+        t.base = opacity;
+    }
+    t.soft = texture.edge > 0;
+    var core = 1 - texture.edge / 100;
+    t.core2 = core * core;
+    t.invFade = 1 / (1 - t.core2);
+    return t;
+}
+
+// The brush's dab with grain or a soft edge (see dabTexture): __dab's brush, with the opacity varying per
+// pixel as the knife's does. The highest opacity per pixel within a stroke still wins, so a stroke never
+// builds up on itself, grain and soft edge included.
+Device.prototype.__dabTextured = function (cx, cy, brushSize, opacity) {
+    //--
+    var colorBuffer   = this.colorBuffer;
+    var stencilBuffer = this.stencilBuffer;
+    var stagingBuffer = this.stagingBuffer;
+    var brushBuffer   = this.brushBuffers[brushSize-1];
+    var aaBuffer      = this.aaBuffer;
+    var loading       = this.loading;
+    var mix           = this.__mix;
+    var S             = 3;   // values per footprint cell
+
+    //--
+    var cbrushBuffer  = this.cbrushBuffer;
+    var cbrushBufferP = this.cbrushBufferP;
+    this.cbrushBufferP= cbrushBuffer;
+    this.cbrushBuffer = cbrushBufferP;
+    var psw = this.cbrushSize + 1;
+    this.cbrushSize = brushSize;
+
+    //--
+    var canvasWidth = this.canvasWidth;
+    var canvasHeight= this.canvasHeight;
+    var brushWidth  = brushSize+1;
+    var maxBrushSize= this.maxBrushSize+1;
+    var srcWidth    = brushWidth;
+    var srcHeight   = brushWidth;
+
+    //--
+    var brushWidthH = brushWidth << (16-1);
+    var dstX  = cx - brushWidthH;
+    var dstY  = cy - brushWidthH;
+    var xfrac = dstX & 0xffff;
+    var yfrac = dstY & 0xffff;
+    dstX >>= 16;
+    dstY >>= 16;
+
+    //--
+    var deltaX = dstX - this.last_x;
+    var deltaY = dstY - this.last_y;
+    this.last_x = dstX;
+    this.last_y = dstY;
+    var last_frac = this.last_frac;
+    this.last_frac = (yfrac << 16) | xfrac;
+    var pbrushWidth = this.last_brushSize+1;
+    this.last_brushSize = brushSize;
+    var pbrushBuffer = this.brushBuffers[pbrushWidth-2];
+
+    //--
+    if (brushWidth != psw) {
+        if (brushWidth > psw) {
+            resizeNearestN(cbrushBuffer, brushWidth, cbrushBufferP, psw, maxBrushSize, S);
+        } else {
+            resizeAbufferN(cbrushBuffer, brushWidth, cbrushBufferP, psw, maxBrushSize, brushBuffer, brushWidth+1, S);
+        }
+    } else if (brushWidth * 2 > maxBrushSize) {
+        cbrushBuffer.set(cbrushBufferP);
+    } else {
+        // only the brushWidth² corner is read before it is written again
+        for (var r = 0, rowStart = 0; r < brushWidth; ++r, rowStart += maxBrushSize * S) {
+            cbrushBuffer.set(cbrushBufferP.subarray(rowStart, rowStart + brushWidth * S), rowStart);
+        }
+    }
+
+    //--
+    if (this.isStrokeStart) {
+        this.__onBrushStrokeStart(cbrushBuffer, brushWidth, maxBrushSize);
+        deltaX = -2147483647;  //-MAX_INT32
+    }
+
+    // clamp x coordinate
+    var srcX = 0;
+    if (dstX < 0) {
+        srcX = -dstX;
+        srcWidth += dstX;
+        dstX = 0;
+    }
+    var overflowX = (dstX + srcWidth) - canvasWidth;
+    if (overflowX > 0) {
+        srcWidth -= overflowX;
+    }
+
+    // clamp y coordinate
+    var srcY = 0;
+    if (dstY < 0) {
+        srcY = -dstY;
+        srcHeight += dstY;
+        dstY = 0;
+    }
+    var overflowY = (dstY + srcHeight) - canvasHeight;
+    if (overflowY > 0) {
+        srcHeight -= overflowY;
+    }
+
+    //--
+    var offsetX = dstX - srcX;
+    var offsetY = dstY - srcY;
+
+    //--
+    var xmax = srcX + srcWidth;
+    var ymax = srcY + srcHeight;
+
+    //--
+    var spans  = this.brushSpans[brushSize];
+    var pspans = this.brushSpans[pbrushWidth - 1];      // undefined before the first dab ever
+    var tex = dabTexture(this.texture, opacity, true);
+    var rows = tex.rows, tile = tex.tile, row = tex.row, base = tex.base;
+    var soft = tex.soft, core2 = tex.core2, invFade = tex.invFade;
+    // the disc's centre in footprint pixels (where its coverage mask is centred), and 1 / its radius squared
+    var cxF = brushSize / 2 + xfrac / 65536, cyF = brushSize / 2 + yfrac / 65536;
+    var invR2 = 4 / (brushSize * brushSize);
+
+    //--
+    for (var y = srcY; y < ymax; ++y) {
+        //--
+        var srcRow = y * maxBrushSize;
+        var dstRow = offsetX + (y + offsetY) * canvasWidth;
+        var stcRow = offsetX + (y + offsetY) * ((canvasWidth + 31) & ~31);
+        // the grain tile's row under this one, and the shift of its band (see rendering/grain.js)
+        var gy = y + offsetY, gRow = (gy & 255) << 8, gShift = offsetX + (gy >> 8) * GRAIN_STAGGER;
+        var fdy = y + 0.5 - cyF, fdy2 = fdy * fdy;
+        //--
+        var xs = Math.max(srcX, spans[y * 4]);
+        var xe = Math.min(xmax, spans[y * 4 + 1]);
+        // Interior: this dab's mask is full here and so was the previous dab's at the same canvas
+        // pixel, so both blended coverages are 255 whatever the fractions.
+        var is = xe, ie = xe, pRow = 0;
+        var py = (y + deltaY) >>> 0; // Unsigned conversion!
+        if (pspans && py < pbrushWidth) {
+            is = Math.max(xs, spans[y * 4 + 2], pspans[py * 4 + 2] - deltaX);
+            ie = Math.min(xe, spans[y * 4 + 3], pspans[py * 4 + 3] - deltaX);
+            pRow = py * maxBrushSize + deltaX;
+        }
+        //--
+        for (var x = xs; x < xe; ++x) {
+            //--
+            var srcIndex = x + srcRow;
+            var dstIndex = x + dstRow;
+            var stcIndex = x + stcRow;
+            var oo = aaBuffer[dstIndex];
+            var aa, bb;
+            var eff = (rows !== null) ? base + rows[row + tile[gRow | ((x + gShift) & 255)]] : base;
+            if (soft) {
+                var fdx = x + 0.5 - cxF, q = (fdx * fdx + fdy2) * invR2;
+                if (q > core2) {
+                    var u = (q - core2) * invFade;
+                    eff = (u < 1) ? Math.round(eff * (1 - u * u * (3 - 2 * u))) : 0;
+                }
+            }
+
+            var ci = srcIndex * S;
+            if (x >= is && x < ie) {
+                var pi = (x + pRow) * S;
+                cbrushBuffer[ci] = cbrushBufferP[pi];
+                cbrushBuffer[ci + 1] = cbrushBufferP[pi + 1];
+                cbrushBuffer[ci + 2] = cbrushBufferP[pi + 2];
+                if (eff <= oo) {
+                    continue;
+                }
+                aa = AA_FULL;
+                bb = 255;
+            } else {
+                // Brush shape test
+                aa = coverageMask(brushBuffer, x, y, brushWidth);
+                if (aa == 0) {
+                    continue;
+                }
+                aa = coverageBlend(aa, xfrac, yfrac);
+                bb = 0;
+
+                // Brush overdraw test
+                var px = (x + deltaX) >>> 0; // Unsigned conversion!
+                if ((px < pbrushWidth) && (py < pbrushWidth)) {
+                    bb = coverageMask(pbrushBuffer, px, py, pbrushWidth);
+                    if (bb != 0) {
+                        var pIndex = (px + py * maxBrushSize) * S;
+                        cbrushBuffer[ci] = cbrushBufferP[pIndex];
+                        cbrushBuffer[ci + 1] = cbrushBufferP[pIndex + 1];
+                        cbrushBuffer[ci + 2] = cbrushBufferP[pIndex + 2];
+                        bb = coverageBlend(bb, (last_frac & 0xffff), (last_frac >>> 16));
+                        if (aa <= bb) {
+                            if (aa == 0 || eff <= oo) {
+                                continue;
+                            }
+                            aa = (bb * 0x1010000 + 257) >>> 16;
+                        } else {
+                            if (bb != 0) {
+                                aa = Math.round(((aa - bb) << 16) / (255 - bb));
+                            }
+                        }
+                    }
+                }
+            }
+
+            oo = Math.max(oo, eff);
+
+            if (bb == 0) {
+                // Stencil test
+                var stencilIndex = stcIndex >> 5;
+                var stencilBit  = 1 << (stcIndex & 0x1f);
+                var stencilMask = stencilBuffer[stencilIndex];
+                if ((stencilMask & stencilBit) == 0) {
+                    stencilBuffer[stencilIndex] = stencilMask | stencilBit;
+                    var dstColor = colorBuffer[dstIndex];
+                    stagingBuffer[dstIndex] = dstColor; // stroke starting destination color
+                    oo = eff;
+
+                    // Pick up the colour under the brush, weighted by its alpha (the canvas is
+                    // premultiplied); a pixel already painted by this stroke is not picked up again
+                    var dstColorA = dstColor >>> 24; // Unsigned shift!
+                    if (dstColorA != 0) {
+                        var under = (dstColorA == 255) ? (dstColor & 0xffffff) : unpremultiply(dstColor, dstColorA);
+                        pickUp(cbrushBuffer, ci, under, dstColorA * loading / 16711680, mix);
+                    }
+                }
+
+                // To fixed16
+                aa = (aa * 0x1010000 + 257) >>> 16;
+            }
+
+            aaBuffer[dstIndex] = oo;
+
+            // The brush color, rounded for the deposit
+            var brushColorR = (cbrushBuffer[ci] + 0.5) | 0;
+            var brushColorG = (cbrushBuffer[ci + 1] + 0.5) | 0;
+            var brushColorB = (cbrushBuffer[ci + 2] + 0.5) | 0;
+
+            // Get stroke starting destination color
+            var _dstColor  = stagingBuffer[dstIndex];
+            var _dstColorA = _dstColor >>> 24; // Unsigned shift!
+            var _dstColorB = (_dstColor >> 16) & 0xff;
+            var _dstColorG = (_dstColor >> 8) & 0xff;
+            var _dstColorR = _dstColor & 0xff;
+
+            // Apply brush opacity
+            var _invAlpha  = 0x8000 - oo;
+            var _outColorA = (        255 * oo + _dstColorA * _invAlpha + 0x4000) >> 15;
+            var _outColorB = (brushColorB * oo + _dstColorB * _invAlpha + 0x4000) >> 15;
+            var _outColorG = (brushColorG * oo + _dstColorG * _invAlpha + 0x4000) >> 15;
+            var _outColorR = (brushColorR * oo + _dstColorR * _invAlpha + 0x4000) >> 15;
+
+            // Get destination color
+            var dstColor  = colorBuffer[dstIndex];
+            var dstColorA = dstColor >>> 24; // Unsigned shift!
+            var dstColorB = (dstColor >> 16) & 0xff;
+            var dstColorG = (dstColor >> 8) & 0xff;
+            var dstColorR = dstColor & 0xff;
+
+            // Apply coverage alpha
+            var invAlpha  = 0x10000 - aa;
+            var outColorA = (_outColorA * aa + dstColorA * invAlpha + 0x8000) >> 16;
+            var outColorB = (_outColorB * aa + dstColorB * invAlpha + 0x8000) >> 16;
+            var outColorG = (_outColorG * aa + dstColorG * invAlpha + 0x8000) >> 16;
+            var outColorR = (_outColorR * aa + dstColorR * invAlpha + 0x8000) >> 16;
+
+            // Write output
+            var outColor = (outColorA << 24) | (outColorB << 16) | (outColorG << 8) | outColorR;
+            colorBuffer[dstIndex] = outColor;
+        }
+    }
 };
 
 // One dab of the brush or of the palette knife. Both carry colour in the footprint, take up the paint
@@ -1449,6 +1794,143 @@ Device.prototype.__drawPencil = function (cx, cy, brushSize, opacity) {
                 aa = coverageBlend(aa, xfrac, yfrac);
                 alpha = (opacity * aa * 257 + 257) >>> 16;
             }
+
+            // Stencil test
+            var dstIndex = x + dstRow;
+            var stcIndex = x + stcRow;
+            var stencilIndex = stcIndex >> 5;
+            var stencilBit  = 1 << (stcIndex & 0x1f);
+            var stencilMask = stencilBuffer[stencilIndex];
+            if (stencilMask & stencilBit) {
+                if (alpha <= aaBuffer[dstIndex]) {
+                    continue;
+                }
+            } else {
+                stencilBuffer[stencilIndex] = stencilMask | stencilBit;
+                stagingBuffer[dstIndex] = colorBuffer[dstIndex];
+            }
+            aaBuffer[dstIndex] = alpha;
+
+            // Get destination color
+            var dstColor  = stagingBuffer[dstIndex];
+            var dstColorA = dstColor >>> 24;    // Unsigned shift!
+            var dstColorB = (dstColor >> 16) & 0xff;
+            var dstColorG = (dstColor >> 8) & 0xff;
+            var dstColorR = dstColor & 0xff;
+
+            // Calculate output color
+            var invAlpha  = 0x8000 - alpha;
+            var outColorA = (        255 * alpha + dstColorA * invAlpha + 0x4000) >> 15;
+            var outColorB = (brushColorB * alpha + dstColorB * invAlpha + 0x4000) >> 15;
+            var outColorG = (brushColorG * alpha + dstColorG * invAlpha + 0x4000) >> 15;
+            var outColorR = (brushColorR * alpha + dstColorR * invAlpha + 0x4000) >> 15;
+
+            // Write output
+            var outColor = (outColorA << 24) | (outColorB << 16) | (outColorG << 8) | outColorR;
+            colorBuffer[dstIndex] = outColor;
+        }
+    }
+};
+
+// The pencil's dab with grain or a soft edge (see dabTexture): __drawPencil, with the opacity varying per
+// pixel. The grain is fixed to the canvas, so spaced dabs keep their exactness: at a given opacity the
+// highest alpha over the dabs is the grain's factor times the highest coverage.
+Device.prototype.__drawGraphite = function (cx, cy, brushSize, opacity) {
+    //--
+    var colorBuffer   = this.colorBuffer;
+    var stencilBuffer = this.stencilBuffer;
+    var stagingBuffer = this.stagingBuffer;
+    var brushBuffer   = this.brushBuffers[brushSize-1];
+    var aaBuffer      = this.aaBuffer;
+
+    //--
+    var brushColor  = this.pencilColor;
+    var brushColorB = (brushColor >> 16) & 0xff;
+    var brushColorG = (brushColor >> 8) & 0xff;
+    var brushColorR = brushColor & 0xff;
+
+    //--
+    var canvasWidth  = this.canvasWidth;
+    var canvasHeight = this.canvasHeight;
+    var brushWidth   = brushSize+1;
+    var srcWidth     = brushWidth;
+    var srcHeight    = brushWidth;
+
+    //--
+    var brushWidthH = brushWidth << (16 - 1);
+    var dstX = cx - brushWidthH;
+    var dstY = cy - brushWidthH;
+    var xfrac = dstX & 0xffff;
+    var yfrac = dstY & 0xffff;
+    dstX >>= 16;
+    dstY >>= 16;
+
+    // clamp x coordinate
+    var srcX = 0;
+    if (dstX < 0) {
+        srcX = -dstX;
+        srcWidth += dstX;
+        dstX = 0;
+    }
+    var overflowX = (dstX + srcWidth) - canvasWidth;
+    if (overflowX > 0) {
+        srcWidth -= overflowX;
+    }
+
+    // clamp y coordinate
+    var srcY = 0;
+    if (dstY < 0) {
+        srcY = -dstY;
+        srcHeight += dstY;
+        dstY = 0;
+    }
+    var overflowY = (dstY + srcHeight) - canvasHeight;
+    if (overflowY > 0) {
+        srcHeight -= overflowY;
+    }
+
+    //--
+    var offsetX = dstX - srcX;
+    var offsetY = dstY - srcY;
+
+    //--
+    var xmax = srcX + srcWidth;
+    var ymax = srcY + srcHeight;
+
+    //--
+    var spans = this.brushSpans[brushSize];
+    var tex = dabTexture(this.texture, opacity, false);
+    var rows = tex.rows, tile = tex.tile, row = tex.row, base = tex.base;
+    var soft = tex.soft, core2 = tex.core2, invFade = tex.invFade;
+    var cxF = brushSize / 2 + xfrac / 65536, cyF = brushSize / 2 + yfrac / 65536;
+    var invR2 = 4 / (brushSize * brushSize);
+    for (var y = srcY; y < ymax; ++y) {
+        //--
+        var dstRow = offsetX + (y + offsetY) * canvasWidth;
+        var stcRow = offsetX + (y + offsetY) * ((canvasWidth + 31) & ~31);
+        var f0 = spans[y * 4 + 2], f1 = spans[y * 4 + 3];
+        var gy = y + offsetY, gRow = (gy & 255) << 8, gShift = offsetX + (gy >> 8) * GRAIN_STAGGER;
+        var fdy = y + 0.5 - cyF, fdy2 = fdy * fdy;
+        //--
+        for (var x = Math.max(srcX, spans[y * 4]), xe = Math.min(xmax, spans[y * 4 + 1]); x < xe; ++x) {
+            // Brush shape test
+            var aa = 255;                                   // where the mask is full, coverage is 255
+            if (x < f0 || x >= f1) {
+                aa = coverageMask(brushBuffer, x, y, brushWidth);
+                if (aa == 0) {
+                    continue;
+                }
+                aa = coverageBlend(aa, xfrac, yfrac);
+            }
+            var eff = (rows !== null) ? base + rows[row + tile[gRow | ((x + gShift) & 255)]] : base;
+            if (soft) {
+                var fdx = x + 0.5 - cxF, q = (fdx * fdx + fdy2) * invR2;
+                if (q > core2) {
+                    var u = (q - core2) * invFade;
+                    eff = (u < 1) ? Math.round(eff * (1 - u * u * (3 - 2 * u))) : 0;
+                }
+            }
+            var alpha = (eff * aa * 257 + 257) >>> 16;
 
             // Stencil test
             var dstIndex = x + dstRow;
@@ -1965,9 +2447,10 @@ Device.prototype.__strokeState = function () {
     // cleaned whole at the first sample, before any dab, and the clean is sent (StrokeEvent.CLEAN): its
     // footprint would be replaced unread, so none is sent.
     var fp = (this.paintTool == PaintTool.BRUSH && this.resetBrushColor) ? null : this.__footprint();
+    var t = this.texture;
     return { tool: this.paintTool, color: this.brushColor, pencilColor: this.pencilColor, mixing: (this.mixing == 'light') ? 1 : 0,
-             loading: this.loading, knifePickup: this.knifePickup, dabSpacing: this.dabSpacing,
-             brushSize: this.cbrushSize, brushFootprint: fp };
+             loading: this.loading, grain: t ? t.grain : 0, edge: t ? t.edge : 0, knifePickup: this.knifePickup,
+             dabSpacing: this.dabSpacing, brushSize: this.cbrushSize, brushFootprint: fp };
 };
 
 // A copy of the brush footprint's (cbrushSize + 1)² cells in use, rows packed.
@@ -1984,8 +2467,9 @@ Device.prototype.__footprint = function () {
 Device.prototype.__sinkState = function () {
     //--
     if (this.painters.sinking && this.painters.current === this.painters.local) {
+        var t = this.texture;
         this.painters.sink.events([StrokeEvent.STATE, this.paintTool, this.brushColor, (this.mixing == 'light') ? 1 : 0, this.loading,
-                                   this.pencilColor]);
+                                   this.pencilColor, t ? t.grain : 0, t ? t.edge : 0]);
     }
 };
 
@@ -2038,6 +2522,7 @@ Device.prototype.createStrokeContext = function (maxBrushSize) {
     ctx.__draw = this.__drawBrush;
     ctx.brushColor = 0;
     ctx.pencilColor = 0;
+    ctx.texture = null;
     ctx.mixing = 'paint';
     ctx.__mix = mixPaintF;
     ctx.loading = Globals.DEFAULT_BRUSH_LOAD;
@@ -2124,7 +2609,7 @@ Device.prototype.remoteBegin = function (ctx, state, layer) {
         if (this.recorder.active) {
             this.__commitStroke();
         }
-        this.__applyState(state.tool, state.color, state.mixing, state.loading, state.pencilColor);
+        this.__applyState(state.tool, state.color, state.mixing, state.loading, state.pencilColor, state.grain, state.edge);
         this.knifePickup = state.knifePickup;
         this.dabSpacing = state.dabSpacing;
         // the brush as the stroke began (none: it is cleaned at the first sample)
@@ -2138,11 +2623,10 @@ Device.prototype.remoteBegin = function (ctx, state, layer) {
     ctx.remoteLayer = layer;                            // its layer until its first sample places the brush
 };
 
-Device.prototype.__applyState = function (tool, color, mixing, loading, pencilColor) {
+Device.prototype.__applyState = function (tool, color, mixing, loading, pencilColor, grain, edge) {
     //--
     this.paintTool = tool;
-    this.__draw = (tool == PaintTool.PENCIL) ? this.__drawPencil : (tool == PaintTool.ERASER) ? this.__erase :
-                  (tool == PaintTool.KNIFE) ? this.__drawKnife : this.__drawBrush;
+    this.__useTool(tool, { grain: grain, edge: edge });
     this.brushColor = color;
     this.pencilColor = pencilColor;
     this.mixing = mixing ? 'light' : 'paint';
@@ -2169,8 +2653,8 @@ Device.prototype.remoteEvents = function (ctx, events) {
                 i += 2;
                 break;
             case StrokeEvent.STATE:
-                this.__applyState(events[i+1], events[i+2], events[i+3], events[i+4], events[i+5]);
-                i += 6;
+                this.__applyState(events[i+1], events[i+2], events[i+3], events[i+4], events[i+5], events[i+6], events[i+7]);
+                i += 8;
                 break;
             default:
                 throw new Error('remoteEvents: unknown stroke event ' + events[i]);

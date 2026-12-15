@@ -10,7 +10,8 @@ import { EventLog } from '../js/recording/eventLog.js';
 const PROJECT = new Blob([new Uint8Array([0x50, 0x4c, 0x54, 0x50, 1, 0, 0, 0, 9, 8, 7, 6, 5])]);
 const AUDIO = new Blob([new Uint8Array(Array.from({ length: 777 }, (_, i) => (i * 31) & 0xff))], { type: 'audio/webm;codecs=opus' });
 const FOOTPRINT = new Float32Array([0, 1.5, -0, 255, 3.25, 7, 1e-7, 128, 64, 32, 16, 8]);      // brushSize 1: 2² cells × 3
-const STATE = { tool: 0, color: 0x203040, mixing: 0, loading: 1638, knifePickup: 0.05, dabSpacing: true, brushSize: 1 };
+const STATE = { tool: 0, color: 0x203040, pencilColor: 0x524d4c, mixing: 0, loading: 1638, grain: 0, edge: 0, knifePickup: 0.05,
+                dabSpacing: true, brushSize: 1 };
 const OPS = [
   { kind: 'mark', id: 'h:0', seq: 1 },
   { kind: 'stroke', id: 'h:1', seq: 2, layerId: 7, tiles: [0, 1], state: { ...STATE, brushFootprint: FOOTPRINT },
@@ -192,6 +193,16 @@ describe('the operations stream', () => {
     expect(stored[4].state).toEqual({ mixing: 1 });
   });
 
+  it('a preset\'s grain and edge (phase 2) are kept as the state\'s changes like the rest, and read back whole', async () => {
+    const ops = [stroke('h:1'), stroke('h:2', {}, { tool: 1, grain: 100, edge: 50 }), stroke('h:3', {}, { tool: 1, grain: 75, edge: 50 }),
+                 stroke('h:4', {}, { grain: 0 })];
+    const blob = await make({ ops });
+    const r = await readRecording(blob);
+    expect(r.ops.map(e => [e.op.state.tool, e.op.state.grain, e.op.state.edge])).toEqual([[0, 0, 0], [1, 100, 50], [1, 75, 50], [0, 0, 0]]);
+    expect(json((await parts(blob)).raw[0]).map(e => e.op.state).slice(1)).toEqual([{ tool: 1, grain: 100, edge: 50 }, { grain: 75 },
+                                                                                    { tool: 0, grain: 0, edge: 0 }]);
+  });
+
   it('many strokes alike take little room, and read back exactly', async () => {
     const ops = Array.from({ length: 300 }, (_, i) => stroke('h:' + i, { seq: i + 1, carried: i > 0, tiles: [i % 50, 60, 61, 62] },
       { brushFootprint: new Float32Array(48 * 48 * 3).fill(i), brushSize: 47 }));
@@ -204,7 +215,7 @@ describe('the operations stream', () => {
 
   it('a stroke\'s events go to their own stream and come back exactly; a stroke whose events do not fit stays JSON', async () => {
     const s = stroke('h:7', { events: [1, 9, 0, 117309415, 34996216, 9, 32768, 0, 117355558, 34922012, 9, 32768, 2, -5, 0, 7, 1 << 40, 0x4c4d52,
-                                       0, 117355000, 35000000, -3, 40000, 1, 0] });
+                                       50, 25, 0, 117355000, 35000000, -3, 40000, 1, 0] });
     const odd = stroke('h:8', { events: [0, 1.5, 2, 3, 4] });
     const blob = await make({ ops: [OPS[0], s, odd, OPS[3]] });
     const r = await readRecording(blob);

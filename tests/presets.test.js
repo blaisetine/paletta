@@ -27,8 +27,8 @@ describe('the presets', () => {
     expect(PRESETS[PENCIL].map((p) => p.name)).toEqual(['2H', 'HB', '2B', '6B', 'Side']);
     const p = new Presets();
     expect([p.selected[BRUSH], p.selected[PENCIL]]).toEqual(['round', 'hb']);
-    // Round is the brush as it always was: 24 px, 100 %, Blending Low, full pressure doubles the size
-    expect(p.values(BRUSH)).toEqual({ size: 24, opacity: 100, blending: 2.5, pressureSize: 100 });
+    // Round is the brush as it always was: 24 px, 100 %, Blending Low, full pressure doubles the size, no grain, a hard edge
+    expect(p.values(BRUSH)).toEqual({ size: 24, opacity: 100, blending: 2.5, pressureSize: 100, grain: 0, edge: 0 });
     expect(defaultValues(PENCIL)).toEqual(p.values(PENCIL));
   });
 
@@ -48,7 +48,7 @@ describe('the presets', () => {
     p.select(BRUSH, 'flat');
     expect(p.setValue(BRUSH, 'size', 20)).toBe(true);
     expect(p.setValue(BRUSH, 'blending', 25)).toBe(true);
-    expect(p.values(BRUSH)).toEqual({ size: 20, opacity: 100, blending: 25, pressureSize: 50 });
+    expect(p.values(BRUSH)).toEqual({ size: 20, opacity: 100, blending: 25, pressureSize: 50, grain: 0, edge: 0 });
     expect([p.isModified(BRUSH, 'flat'), p.isModified(BRUSH, 'round')]).toEqual([true, false]);
     p.select(BRUSH, 'round');
     expect(p.values(BRUSH).size).toBe(24);
@@ -96,7 +96,7 @@ describe('the remembered presets (tool.presets)', () => {
     const p = new Presets();
     p.load(good());
     expect(p.toJSON()).toEqual(good());
-    expect(p.values(BRUSH)).toEqual({ size: 20, opacity: 100, blending: 25, pressureSize: 50 });
+    expect(p.values(BRUSH)).toEqual({ size: 20, opacity: 100, blending: 25, pressureSize: 50, grain: 0, edge: 0 });
     const saved = [];
     const q = new Presets({ save: (j) => saved.push(j) });
     q.load(good());
@@ -113,7 +113,10 @@ describe('the remembered presets (tool.presets)', () => {
       { ...good(), [BRUSH]: { selected: 'round' } },                                           // no edits
       { ...good(), [BRUSH]: { selected: 'round', edits: {}, extra: 1 } },
       { ...good(), [BRUSH]: { selected: 'round', edits: { glaze: { size: 3 } } } },
-      { ...good(), [BRUSH]: { selected: 'round', edits: { round: { grain: 3 } } } },           // no such value
+      { ...good(), [BRUSH]: { selected: 'round', edits: { round: { bristles: 3 } } } },        // no such value
+      { ...good(), [BRUSH]: { selected: 'round', edits: { round: { grain: 2.5 } } } },         // grain and edge are whole percents
+      { ...good(), [PENCIL]: { selected: 'hb', edits: { hb: { edge: 101 } } } },
+      { ...good(), [PENCIL]: { selected: 'hb', edits: { hb: { grain: -25 } } } },
       { ...good(), [PENCIL]: { selected: 'hb', edits: { hb: { blending: 10 } } } },            // not a pencil's
       { ...good(), [BRUSH]: { selected: 'round', edits: { round: { size: 0 } } } },
       { ...good(), [BRUSH]: { selected: 'round', edits: { round: { size: '20' } } } },
@@ -220,5 +223,69 @@ describe('replaying a recording\'s input (inputReplay.js)', () => {
     applyUI(app, [0, 'u', 'preset', PENCIL, 'side']);
     applyUI(app, [0, 'u', 'presetsReset']);
     expect([presets.selected[BRUSH], presets.selected[PENCIL], device.getBrushSize(PENCIL)]).toEqual(['round', 'hb', 3]);
+  });
+});
+
+describe('grain and soft edge (phase 2)', () => {
+  it('are the agreed values: the Dry brush and every pencil catch the grain, Filbert, Blender and Side have soft edges, the rest none', () => {
+    const tex = (tool) => Object.fromEntries(PRESETS[tool].map((p) => [p.id, [p.values.grain, p.values.edge]]));
+    expect(tex(BRUSH)).toEqual({ round: [0, 0], flat: [0, 0], filbert: [0, 25], blender: [0, 25], detail: [0, 0], dry: [100, 0] });
+    expect(tex(PENCIL)).toEqual({ '2h': [25, 0], hb: [50, 0], '2b': [75, 0], '6b': [100, 0], side: [100, 50] });
+    // a light touch leaves the Dry brush's tooth half empty (its opacity is how much a light touch fills)
+    expect(PRESETS[BRUSH].find((p) => p.id === 'dry').values.opacity).toBe(50);
+  });
+
+  it('picking a preset sets the device\'s grain and edge; editing them is an edit, kept, remembered and reset like the others', () => {
+    const { device, presets, saved } = driven();
+    expect([device.getGrain(PENCIL), device.getEdge(PENCIL), device.getGrain(BRUSH), device.getEdge(BRUSH)]).toEqual([50, 0, 0, 0]);  // HB, Round
+    presets.select(BRUSH, 'dry');
+    presets.select(PENCIL, 'side');
+    expect([device.getGrain(BRUSH), device.getEdge(BRUSH), device.getGrain(PENCIL), device.getEdge(PENCIL)]).toEqual([100, 0, 100, 50]);
+    expect([presets.isModified(BRUSH), presets.isModified(PENCIL)]).toEqual([false, false]);
+    device.setEdge(BRUSH, 25);
+    device.setGrain(PENCIL, 75);
+    expect(presets.edits).toEqual({ [BRUSH]: { dry: { edge: 25 } }, [PENCIL]: { side: { grain: 75 } } });
+    expect(saved.at(-1)).toEqual({ [BRUSH]: { selected: 'dry', edits: { dry: { edge: 25 } } }, [PENCIL]: { selected: 'side', edits: { side: { grain: 75 } } } });
+    presets.select(PENCIL, 'hb');
+    expect(device.getGrain(PENCIL)).toBe(50);
+    presets.select(PENCIL, 'side');
+    expect([device.getGrain(PENCIL), device.getEdge(PENCIL)]).toEqual([75, 50]);         // remembered
+    const q = new Presets();
+    q.load(saved.at(-1));
+    expect(q.values(PENCIL)).toMatchObject({ grain: 75, edge: 50 });
+    presets.reset(PENCIL);
+    expect([device.getGrain(PENCIL), device.getEdge(PENCIL), presets.isModified(PENCIL)]).toEqual([100, 50, false]);
+    presets.resetAll();
+    expect([device.getGrain(BRUSH), device.getEdge(BRUSH), device.getGrain(PENCIL), device.getEdge(PENCIL)]).toEqual([0, 0, 50, 0]);
+    expect(presets.toJSON()).toEqual(new Presets().toJSON());
+  });
+
+  it('a tool with neither paints with its plain rasterizer; either one switches to the textured one, and back at 0', () => {
+    const { device } = driven();
+    device.setPaintTool(BRUSH);
+    expect([device.__draw, device.texture]).toEqual([device.__drawBrush, null]);
+    device.setGrain(BRUSH, 25);
+    expect(device.__draw).toBe(device.__drawBrushTextured);
+    device.setGrain(BRUSH, 0);
+    device.setEdge(BRUSH, 50);
+    expect(device.__draw).toBe(device.__drawBrushTextured);
+    device.setEdge(BRUSH, 0);
+    expect([device.__draw, device.texture]).toEqual([device.__drawBrush, null]);
+    device.setPaintTool(PENCIL);                                         // HB: grain
+    expect(device.__draw).toBe(device.__drawGraphite);
+    device.setGrain(PENCIL, 0);
+    expect([device.__draw, device.texture]).toEqual([device.__drawPencil, null]);
+    device.setGrain(BRUSH, 100);                                         // another tool's: the pencil stays plain
+    expect(device.__draw).toBe(device.__drawPencil);
+    device.setPaintTool(PaintTool.ERASER);
+    expect([device.__draw, device.texture]).toEqual([device.__erase, null]);
+  });
+
+  it('input replay sets the recorded grain and edge edits again', () => {
+    const { device, presets } = driven();
+    applyUI(globalThis.app, [0, 'u', 'preset', PENCIL, '2b']);
+    applyUI(globalThis.app, [0, 'u', 'grain', PENCIL, 25]);
+    applyUI(globalThis.app, [0, 'u', 'edge', PENCIL, 75]);
+    expect([device.getGrain(PENCIL), device.getEdge(PENCIL), presets.edits[PENCIL]]).toEqual([25, 75, { '2b': { grain: 25, edge: 75 } }]);
   });
 });

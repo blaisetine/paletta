@@ -197,6 +197,69 @@ test.describe('presets', () => {
     }
   });
 
+  test('grain and edge (phase 2): each preset\'s own and editable; the Dry brush paints the paper\'s grain; an edit is recorded and the player shows it', async ({ page }) => {
+    await tap(page, 'toolbar-record');
+    await page.locator('#collab-rec-start').click();
+    await expect(page.locator('#collab-canvas-status')).toHaveText('Recording your canvas');
+    await tap(page, 'toolbar-brushTool');
+    await expect(page.locator('#toolPopover-grain button[aria-pressed="true"]')).toHaveText('Off');     // Round
+    await expect(page.locator('#toolPopover-edge button[aria-pressed="true"]')).toHaveText('Hard');
+    await chip(page, 'Dry').click();
+    await expect(page.locator('#toolPopover-grain button[aria-pressed="true"]')).toHaveText('100');
+    await expect(page.locator('#toolPopover-edge button[aria-pressed="true"]')).toHaveText('Hard');
+    await page.waitForTimeout(100);
+    await page.locator('#toolPopover-edge button', { hasText: '50' }).click();
+    await expect(chip(page, 'Dry')).toHaveAttribute('data-modified', 'true');
+    expect(await page.evaluate(() => [app.device.getGrain(0), app.device.getEdge(0), app.presets.edits[0]])).toEqual([100, 50, { dry: { edge: 50 } }]);
+    await page.locator('#toolPopover-close').click();
+
+    // a light (mouse) stroke catches the tooth: bare paper between painted grains along its middle
+    await strokeAt(page, [[100, 300], [200, 300], [300, 300]]);
+    const cover = await page.evaluate(() => {
+      const d = app.device, px = d.layers[d.activeLayerIndex].colorBuffer, W = d.canvasWidth;
+      let bare = 0, n = 0;
+      for (let y = 297; y < 304; y++) for (let x = 150; x < 250; x++, n++) if ((px[x + y * W] >>> 24) === 0) bare++;
+      return bare / n;
+    });
+    expect(cover, 'bare share').toBeGreaterThan(0.15);
+    expect(cover, 'bare share').toBeLessThan(0.7);
+
+    // Reset: Dry's own grain and edge again
+    await tap(page, 'toolbar-brushTool');
+    await expect(page.locator('#toolPopover')).toBeVisible();
+    await page.locator('#toolPopover-reset').click();
+    await expect(page.locator('#toolPopover-edge button[aria-pressed="true"]')).toHaveText('Hard');
+    expect(await page.evaluate(() => [app.device.getGrain(0), app.device.getEdge(0), app.presets.isModified(0)])).toEqual([100, 0, false]);
+    await page.locator('#toolPopover-close').click();
+
+    await tap(page, 'toolbar-record');
+    await expect.poll(() => page.evaluate(() => !!document.querySelector('.toast button')), { timeout: 15000 }).toBe(true);
+    const ui = await page.evaluate(async () => {
+      const { readRecording } = await import('/js/recording/recordingFile.js');
+      const newest = (await app.storage.list()).filter(e => e.kind === 'recording')[0];
+      const rec = await readRecording((await app.storage.loadRecording(newest))[0]);
+      return { ui: rec.events.filter(e => e[1] === 'u').map(e => [e[0], ...e.slice(2)]),
+               strokes: rec.ops.filter(o => o.op.kind === 'stroke').map(o => [o.op.state.grain, o.op.state.edge]) };
+    });
+    const picked = ui.ui.find(e => e[1] === 'preset' && e[3] === 'dry');
+    expect(ui.ui.filter(e => e[0] === picked[0] && (e[1] === 'grain' || e[1] === 'edge')).map(e => e.slice(1)))
+      .toEqual([['grain', 0, 100], ['edge', 0, 0]]);
+    const edited = ui.ui.find(e => e[1] === 'edge' && e[3] === 50);
+    expect(edited[0]).toBeGreaterThan(picked[0]);
+    expect(ui.strokes).toEqual([[100, 50]]);                                     // the stroke carries them
+
+    await page.locator('.toast button', { hasText: 'Open' }).click();
+    await expect.poll(() => page.evaluate(() => !!(app.gallery.player && app.gallery.player.isOpen)), { timeout: 15000 }).toBe(true);
+    await page.evaluate((t) => app.gallery.player.seek(t), picked[0] + 1);
+    await expect(page.locator('#toolPopover')).toBeVisible();
+    await expect(page.locator('#toolPopover-edge button[aria-pressed="true"]')).toHaveText('Hard');
+    await page.evaluate((t) => app.gallery.player.seek(t), edited[0] + 1);
+    await expect(page.locator('#toolPopover-edge button[aria-pressed="true"]')).toHaveText('50');
+    await expect(chip(page, 'Dry')).toHaveAttribute('data-modified', 'true');
+    await expect(page.locator('#player-caption')).toHaveText('Brush edge 50% soft');
+    await page.locator('#player-close').click();
+  });
+
   test('a recording keeps the preset picked and edited, and its player shows them in the popover, display only', async ({ page }) => {
     await tap(page, 'toolbar-record');
     await page.locator('#collab-rec-start').click();
@@ -222,7 +285,8 @@ test.describe('presets', () => {
     const picked = ui.ui.find(e => e[1] === 'preset');
     expect(picked).toEqual([expect.any(Number), 'preset', 0, 'detail']);
     const atPick = ui.ui.filter(e => e[0] === picked[0] && e[1] !== 'touch').map(e => e.slice(1));
-    expect(atPick).toEqual([['preset', 0, 'detail'], ['size', 0, 3], ['opacity', 0, 100], ['pressureSize', 0, 50], ['blending', 0], ['clean']]);
+    expect(atPick).toEqual([['preset', 0, 'detail'], ['size', 0, 3], ['opacity', 0, 100], ['pressureSize', 0, 50], ['grain', 0, 0], ['edge', 0, 0],
+                            ['blending', 0], ['clean']]);
     const edited = ui.ui.find(e => e[1] === 'blending' && e[2] === 10);
     expect(edited[0]).toBeGreaterThan(picked[0]);
     const opened = ui.ui.find(e => e[1] === 'open' && e[2] === 'toolPopover');

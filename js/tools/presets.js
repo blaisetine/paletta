@@ -1,8 +1,9 @@
 // @ts-check
 /* Copyright 2014, Blaise Tine. */
 
-// Brush and pencil presets: each is a set of values for what the brush engine already has (size,
-// opacity, blending, how much pen pressure widens the line) and, for a pencil, its graphite grey.
+// Brush and pencil presets: each is a set of values for the brush engine (size, opacity, blending, how
+// much pen pressure widens the line, how much of the paper's tooth it catches, how soft its edge is) and,
+// for a pencil, its graphite grey.
 // The painter picks one per tool; editing a value edits the preset picked, which remembers it until
 // its Reset. Only the edits are kept, so a preset never edited follows its defaults.
 //
@@ -14,7 +15,7 @@
 import { PaintTool } from './paintTools.js';
 import { Globals } from '../settings.js';
 
-/** @typedef {{size: number, opacity: number, blending?: number, pressureSize: number}} PresetValues */
+/** @typedef {{size: number, opacity: number, blending?: number, pressureSize: number, grain: number, edge: number}} PresetValues */
 /** @typedef {{id: string, name: string, label: string, grey?: number, values: PresetValues}} Preset */
 /** @typedef {Record<string, {selected: string, edits: Record<string, Partial<PresetValues>>}>} PresetsJSON */
 
@@ -23,24 +24,32 @@ import { Globals } from '../settings.js';
 const BLENDING_LEVELS = [0, 2.5, 10, 25];
 const BLENDING_NAMES = ['Off', 'Low', 'Medium', 'High'];
 const PRESSURE_SIZE_LEVELS = [0, 25, 50, 75, 100];
+// Grain: how much of the tone goes onto the paper's tooth (rendering/grain.js), percent. Edge: how much of
+// the radius fades out, percent (0: the hard disc).
+const GRAIN_LEVELS = [0, 25, 50, 75, 100];
+const GRAIN_NAMES = ['Off', '25', '50', '75', '100'];
+const EDGE_LEVELS = [0, 25, 50, 75, 100];
+const EDGE_NAMES = ['Hard', '25', '50', '75', '100'];
 
 /** @type {Record<number, Preset[]>} */
 const PRESETS = {
     [PaintTool.BRUSH]: [
-        { id: 'round',   name: 'Round',     label: 'Round',   values: { size: Globals.DEFAULT_BRUSH_SIZE, opacity: 100, blending: 2.5, pressureSize: 100 } },
-        { id: 'flat',    name: 'Flat',      label: 'Flat',    values: { size: 32, opacity: 100, blending: 2.5, pressureSize: 50 } },
-        { id: 'filbert', name: 'Filbert',   label: 'Filbert', values: { size: 28, opacity: 100, blending: 2.5, pressureSize: 50 } },
-        { id: 'blender', name: 'Blender',   label: 'Blender', values: { size: 40, opacity: 35,  blending: 25,  pressureSize: 0 } },
-        { id: 'detail',  name: 'Detail',    label: 'Detail',  values: { size: 3,  opacity: 100, blending: 0,   pressureSize: 50 } },
-        { id: 'dry',     name: 'Dry brush', label: 'Dry',     values: { size: 32, opacity: 60,  blending: 2.5, pressureSize: 50 } },
+        { id: 'round',   name: 'Round',     label: 'Round',   values: { size: Globals.DEFAULT_BRUSH_SIZE, opacity: 100, blending: 2.5, pressureSize: 100, grain: 0, edge: 0 } },
+        { id: 'flat',    name: 'Flat',      label: 'Flat',    values: { size: 32, opacity: 100, blending: 2.5, pressureSize: 50, grain: 0, edge: 0 } },
+        { id: 'filbert', name: 'Filbert',   label: 'Filbert', values: { size: 28, opacity: 100, blending: 2.5, pressureSize: 50, grain: 0, edge: 25 } },
+        { id: 'blender', name: 'Blender',   label: 'Blender', values: { size: 40, opacity: 35,  blending: 25,  pressureSize: 0,  grain: 0, edge: 25 } },
+        { id: 'detail',  name: 'Detail',    label: 'Detail',  values: { size: 3,  opacity: 100, blending: 0,   pressureSize: 50, grain: 0, edge: 0 } },
+        // dry: the paint catches only the tooth; opacity is how much of it a light touch fills, pressure fills more
+        { id: 'dry',     name: 'Dry brush', label: 'Dry',     values: { size: 32, opacity: 50,  blending: 2.5, pressureSize: 50, grain: 100, edge: 0 } },
     ],
-    // graphite: the harder the lead, the lighter its grey, so overlapping strokes never get darker than it
+    // graphite: the harder the lead, the lighter its grey, so overlapping strokes never get darker than it;
+    // softer leads lie more on the paper's tooth, and fill more of it at the same pressure (higher opacity)
     [PaintTool.PENCIL]: [
-        { id: '2h',   name: '2H',   label: '2H',   grey: 0x76787e, values: { size: 2,  opacity: 60, pressureSize: 25 } },
-        { id: 'hb',   name: 'HB',   label: 'HB',   grey: Globals.DEFAULT_PENCIL_COLOR, values: { size: Globals.DEFAULT_PENCIL_SIZE, opacity: 70, pressureSize: 50 } },
-        { id: '2b',   name: '2B',   label: '2B',   grey: 0x36373b, values: { size: 4,  opacity: 80, pressureSize: 75 } },
-        { id: '6b',   name: '6B',   label: '6B',   grey: 0x1e1e22, values: { size: 6,  opacity: 85, pressureSize: 100 } },
-        { id: 'side', name: 'Side', label: 'Side', grey: 0x46474c, values: { size: 24, opacity: 25, pressureSize: 50 } },
+        { id: '2h',   name: '2H',   label: '2H',   grey: 0x76787e, values: { size: 2,  opacity: 60, pressureSize: 25,  grain: 25,  edge: 0 } },
+        { id: 'hb',   name: 'HB',   label: 'HB',   grey: Globals.DEFAULT_PENCIL_COLOR, values: { size: Globals.DEFAULT_PENCIL_SIZE, opacity: 70, pressureSize: 50, grain: 50, edge: 0 } },
+        { id: '2b',   name: '2B',   label: '2B',   grey: 0x36373b, values: { size: 4,  opacity: 80, pressureSize: 75,  grain: 75,  edge: 0 } },
+        { id: '6b',   name: '6B',   label: '6B',   grey: 0x1e1e22, values: { size: 6,  opacity: 85, pressureSize: 100, grain: 100, edge: 0 } },
+        { id: 'side', name: 'Side', label: 'Side', grey: 0x46474c, values: { size: 24, opacity: 25, pressureSize: 50,  grain: 100, edge: 50 } },
     ],
 };
 
@@ -51,6 +60,7 @@ const KIND_NAMES = { [PaintTool.BRUSH]: 'Brushes', [PaintTool.PENCIL]: 'Pencils'
 
 const inRange = (/** @type {any} */ v, /** @type {number} */ lo, /** @type {number} */ hi) =>
     typeof v === 'number' && Number.isFinite(v) && v >= lo && v <= hi;
+const percent = (/** @type {any} */ v) => Number.isInteger(v) && v >= 0 && v <= 100;    // whole: they travel in stroke events
 
 /** @type {Record<string, (v: any) => boolean>} */
 const VALID_VALUE = {
@@ -58,6 +68,8 @@ const VALID_VALUE = {
     opacity: (v) => inRange(v, 0, 100),
     blending: (v) => inRange(v, 0, 100),
     pressureSize: (v) => inRange(v, 0, 100),
+    grain: percent,
+    edge: percent,
 };
 
 const isObject = (/** @type {any} */ v) => v !== null && typeof v === 'object' && !Array.isArray(v);
@@ -253,6 +265,8 @@ class Presets {
             d.setBrushSize(tool, v.size);
             d.setBrushOpacity(v.opacity, tool);
             d.setPressureSize(tool, v.pressureSize);
+            d.setGrain(tool, v.grain);
+            d.setEdge(tool, v.edge);
             if (v.blending !== undefined) d.setBlending(v.blending);
             if (p.grey !== undefined) d.setPencilColor(p.grey);
         } finally {
@@ -268,4 +282,5 @@ class Presets {
 }
 
 export { Presets, PRESETS, PRESET_TOOLS, DEFAULT_PRESET, KIND_NAMES, BLENDING_LEVELS, BLENDING_NAMES, PRESSURE_SIZE_LEVELS,
+         GRAIN_LEVELS, GRAIN_NAMES, EDGE_LEVELS, EDGE_NAMES,
          hasPresets, presetsOf, findPreset, defaultValues, presetKeys, validPresets };

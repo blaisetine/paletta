@@ -315,6 +315,14 @@
                             <span id="toolPopover-pressure-label" class="toolPopover-label" title="How much pen pressure widens the line">Pressure</span>
                             <div id="toolPopover-pressure" class="toolPopover-choices" role="group" aria-labelledby="toolPopover-pressure-label"></div>
                         </div>
+                        <div class="toolPopover-row">
+                            <span id="toolPopover-grain-label" class="toolPopover-label" title="How much of the paper's grain it catches">Grain</span>
+                            <div id="toolPopover-grain" class="toolPopover-choices" role="group" aria-labelledby="toolPopover-grain-label"></div>
+                        </div>
+                        <div class="toolPopover-row">
+                            <span id="toolPopover-edge-label" class="toolPopover-label" title="How soft its edge is">Edge</span>
+                            <div id="toolPopover-edge" class="toolPopover-choices" role="group" aria-labelledby="toolPopover-edge-label"></div>
+                        </div>
                         <button id="toolPopover-reset" type="button" class="toolPopover-reset" disabled>Reset</button>
                     </fieldset>
                 </div>
@@ -350,8 +358,8 @@
                     </section>
                     <section id="help-painting" class="help-page" role="tabpanel" aria-labelledby="help-tab-painting" hidden>
 <ul>
-<li><span class="help-icon" data-icon="brushTool" role="img" aria-label="Brush"></span> <b>Brush:</b> paints, and picks up the wet paint it crosses, mixing it like real paint. Tap it again to pick a brush (Round, Flat, Filbert, Blender, Detail, Dry brush); each has its own <b>Blending</b>, how much paint it picks up.</li>
-<li><span class="help-icon" data-icon="pencilTool" role="img" aria-label="Pencil"></span> <b>Pencil:</b> graphite, in grey whatever the colour. Tap it again to pick a pencil: 2H is light and fine, 6B dark and broad, Side shades.</li>
+<li><span class="help-icon" data-icon="brushTool" role="img" aria-label="Brush"></span> <b>Brush:</b> paints, and picks up the wet paint it crosses, mixing it like real paint. Tap it again to pick a brush (Round, Flat, Filbert, Blender, Detail, Dry brush); each has its own <b>Blending</b>, how much paint it picks up, <b>Grain</b>, how much it catches the paper's grain (the Dry brush only where you press), and <b>Edge</b>, how soft its edge is.</li>
+<li><span class="help-icon" data-icon="pencilTool" role="img" aria-label="Pencil"></span> <b>Pencil:</b> graphite, in grey whatever the colour. Tap it again to pick a pencil: 2H is light and fine, 6B dark and broad, Side shades with a soft edge. Softer pencils catch more of the paper's grain; press harder to fill it.</li>
 <li><span class="help-icon" data-icon="eraserTool" role="img" aria-label="Eraser"></span> <b>Eraser.</b></li>
 <li><span class="help-icon" data-icon="paletteKnifeTool" role="img" aria-label="Palette knife"></span> <b>Palette knife:</b> blends and smears the paint that is already there, without adding any. Press harder with a pen to pull the paint further.</li>
 <li><b>Size:</b> slide sideways on the tool: right for bigger, left for smaller. Tap the selected tool again for exact numbers.</li>
