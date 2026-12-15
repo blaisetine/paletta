@@ -492,14 +492,26 @@ Gallery.prototype.showCanvas = function () {
 
 // Runs `action` now, or after the save dialog when the canvas has unsaved work it would replace.
 // `action` now, or after offering to save an unsaved painting (`afterSave` follows that save; `action` by
-// default). A session or a recording that just ended is still saving its painting: it is waited for, or
-// the painting would look unsaved while it saves.
+// default). A session or a recording that just ended is still saving its painting, and a recording that
+// stopped is still being stored (linked to the painting shown, its picture from the canvas): both are waited
+// for, the last action asked meanwhile running then.
 Gallery.prototype.__unlessUnsaved = function (action, afterSave) {
     //--
     var that = this;
     var saving = finalSaving();
-    if (saving) {
-        saving.then(function () { that.__unlessUnsaved(action, afterSave); });
+    var storing = app.collabUI ? app.collabUI.recordingStoring : null;
+    if (saving || storing) {
+        var waiting = !!this.__afterSaving;
+        this.__afterSaving = [action, afterSave];
+        if (!waiting) {
+            var note = toast('Saving…', {timeout: 0});
+            Promise.all([saving, storing]).then(function () {
+                var next = that.__afterSaving;
+                note.close();
+                that.__afterSaving = null;
+                that.__unlessUnsaved(next[0], next[1]);
+            });
+        }
         return;
     }
     if (app.device.isCanvasDirty) {
@@ -1088,6 +1100,9 @@ Gallery.prototype.__openRecording = function (project, then) {
         return;
     }
     this.__unlessUnsaved(function () {
+        if (project.painting) {
+            project = that.__recordingOf(project.painting) || project;     // a recording stored meanwhile
+        }
         that.__setBusy(true);
         var progress = toast('Opening…', {timeout: 0});
         that.__loadRecording(project).then(function (r) {

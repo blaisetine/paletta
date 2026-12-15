@@ -323,3 +323,53 @@ test('a painting recorded in sittings: one recording on its tile, going on seaml
   await expect(page.locator('#gallery-files .fileItem.has-recording')).toHaveCount(1);
   expect(errors).toEqual([]);
 });
+
+// A sitting is stored a while after Stop (its file made, the painting saved): its painting's tile, playing the
+// recording, waits for it. Opened at once, the player put another picture on the canvas and nulled the
+// painting shown: the sitting was stored on its own, its picture the player's, while playback ran beside the save.
+test('the painting\'s tile played while its new sitting is still being stored: it waits, then plays both sittings', async ({ page }) => {
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  await openPainting(page);
+  await sittingOn(page, { pts: [[0.1, 0.2], [0.8, 0.3]], color: 0xc02020 });
+  await expect.poll(async () => (await recordingOf(page)).length, { timeout: 15000 }).toBe(1);
+  const [first] = await recordingOf(page);
+
+  // the second sitting, stored slowly; the gallery opens and the tile is tapped (twice) while it is stored
+  await page.evaluate(() => {
+    const add = app.storage.addSegment.bind(app.storage);
+    window.__stored = 0;
+    app.storage.addSegment = async (...args) => {
+      await new Promise(r => setTimeout(r, 1500));
+      const r = await add(...args);
+      window.__stored++;
+      return r;
+    };
+    const open = app.gallery.__player().open.bind(app.gallery.__player());
+    window.__opens = [];
+    app.gallery.__player().open = (...args) => { window.__opens.push(window.__stored); return open(...args); };
+  });
+  await tapRecord(page);
+  await page.locator('#collab-rec-start').click();
+  await expect(page.locator('#collab-canvas-status')).toHaveText('Recording your canvas');
+  await paint(page, [[0.2, 0.5], [0.7, 0.6]], 0x2040c0);
+  const painted = await hash(page);
+  await tapRecord(page);
+  await expect.poll(() => page.evaluate(() => app.collabUI.isRecording)).toBe(false);
+  await page.evaluate(() => app.gallery.open());
+  await expect(page.locator('#gallery-files')).toBeVisible();
+  await page.locator('#gallery-files .fileItem-process').click();
+  await expect(page.locator('.toast', { hasText: 'Saving…' })).toBeVisible();
+  expect(await page.evaluate(() => window.__opens)).toEqual([]);
+  await page.locator('#gallery-files .fileItem-process').click();
+
+  // opened once, after the sitting was stored: one recording, the painting's, going on seamlessly
+  await expect.poll(() => page.evaluate(() => !!(app.gallery.player && app.gallery.player.isOpen)), { timeout: 15000 }).toBe(true);
+  expect(await page.evaluate(() => window.__opens)).toEqual([1]);
+  expect(await recordingOf(page)).toEqual([expect.objectContaining({ id: first.id, painting: first.painting, continues: [false, true] })]);
+  expect(await page.evaluate(() => app.gallery.player.engine.segments.length)).toBe(2);
+  await page.evaluate(() => app.gallery.player.seek(app.gallery.player.duration));
+  await expect.poll(() => hash(page), { timeout: 10000 }).toBe(painted);
+  await expect(page.locator('.toast', { hasText: 'Saving…' })).toBeHidden();
+  expect(errors).toEqual([]);
+});
