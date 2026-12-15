@@ -23,6 +23,12 @@
 // so that every device's undo reach stays the same.
 // reject(id): the owner did not number one of our tentative strokes; restore the journals and replay the
 // others (after the stroke being drawn, in order with the numbered operations waiting for it).
+//
+// The carry: the brush (footprint and size) the last numbered stroke left, as a replay of the numbered
+// operations in order paints it (a mark, or reset, forgets it). A stroke starting with the carry is marked
+// `carried`: a recording leaves its footprint out (recordingFile.js), and a replay starts it from the carry.
+// The painter's own strokes leave the brush its device painted (the same as a replay paints: device.js
+// remoteBegin), or the one their last repaint here left.
 
 import { TileJournal } from './journal.js';
 
@@ -51,6 +57,7 @@ export class SyncPeer {
         this.redraws = 0;
         this.onDropped = null;      // fn(op): one of our strokes no longer applies
         this._applying = null;      // the operation whose writes are being journaled
+        this._ends = new WeakMap(); // our tentative strokes → the brush each left
         this.reset();
 
         const peer = this;
@@ -67,6 +74,7 @@ export class SyncPeer {
         this.journals = new Map();
         this.log = [];
         this.deferred = [];
+        this.carry = null;          // {cbrushSize, footprint} or null
         this._ctx = this.device.createStrokeContext(this.device.maxBrushSize);
     }
 
@@ -93,6 +101,7 @@ export class SyncPeer {
     endLocal(captured) {
         const op = { kind: 'stroke', id: this.local.id, layerId: this.local.layerId, tiles: this.local.tiles,
                      state: captured.state, events: captured.events, endDab: captured.endDab, cancelled: captured.cancelled };
+        if (!op.cancelled) this._ends.set(op, this.device.exportBrushState(this.device.localContext));
         this.local = null;
         this.pending.push(op);
         this._flushDeferred();
@@ -151,15 +160,15 @@ export class SyncPeer {
     }
 
     _applyNumbered(op) {
-        if (op.kind === 'mark') { this.log = []; return; }
+        if (op.kind === 'mark') { this.log = []; this.carry = null; return; }
         if (op.kind === 'access') { this._record(op, null); return; }
         if (this._fast(op)) {
             const pidx = this.pending.findIndex(p => p.id === op.id);
             if (pidx >= 0) {
-                this.pending.splice(pidx, 1);
-                this._record(op, this._take(op.id));
+                const [mine] = this.pending.splice(pidx, 1);
+                this._numberedStroke(op, mine);
             } else if (op.kind === 'stroke') {
-                this._record(op, this._applyStroke(op));
+                this._numberedStroke(op, null);
             } else {
                 this._record(op, this.layerOps.apply(op, true));
             }
@@ -171,7 +180,7 @@ export class SyncPeer {
         const remaining = this.pending.filter(p => p.id !== op.id);
         this.pending = [];
         if (op.kind === 'undo' || op.kind === 'redo') this._undoRedo(op);
-        else if (op.kind === 'stroke') this._record(op, this._applyStroke(op));
+        else if (op.kind === 'stroke') this._numberedStroke(op, null);
         else this._record(op, this.layerOps.apply(op, true));
         for (const p of remaining) this._replay(p);
     }
@@ -225,14 +234,15 @@ export class SyncPeer {
         for (let k = i; k < this.log.length; k++) {
             const e = this.log[k];
             if (e.undone || e.op.kind === 'access') continue;
-            e.effect = (e.op.kind === 'stroke') ? (this._applies(e.op) ? this._applyStroke(e.op) : null)
+            e.effect = (e.op.kind === 'stroke') ? (this._applies(e.op) ? this._applyStroke(e.op, e.start) : null)
                                                 : this.layerOps.apply(e.op);
         }
     }
 
-    _record(op, effect) {
+    /** @param {any} [start]  a stroke's starting footprint (see _startOf), for painting it again */
+    _record(op, effect, start = null) {
         if (op.kind === 'stroke' && effect === null && authorOf(op.id) === this.authorId) this.onDropped?.(op);
-        this.log.push({ op, effect, undone: false });
+        this.log.push({ op, effect, undone: false, start });
         if (this.log.length > LOG_SIZE) this.log.shift();
     }
 
@@ -276,12 +286,38 @@ export class SyncPeer {
         return out;
     }
 
+    /**
+     * A stroke numbered: applied now, or `mine` (our tentative stroke, painted here already) promoted. Logs
+     * it with its starting brush and moves the carry on to the brush it leaves.
+     */
+    _numberedStroke(op, mine) {
+        const start = this._startOf(op);
+        const effect = mine ? this._take(op.id) : this._applyStroke(op, start);
+        this._record(op, effect, start);
+        if (effect === null) return;                    // not painted: the brush stays
+        if (op.cancelled) this.carry = start && { cbrushSize: op.state.brushSize, footprint: start };
+        else this.carry = mine ? this._ends.get(mine) : this.device.exportBrushState(this._ctx);
+    }
+
+    /**
+     * The footprint a stroke starts with: its own (marking it `carried` when that is the carry), else the
+     * carry for a stroke so marked (a recorded one), else none (the brush is cleaned at its first sample).
+     */
+    _startOf(op) {
+        const s = op.state, fp = s.brushFootprint;
+        if (fp) {
+            op.carried = sameBrush(this.carry, s.brushSize, fp);
+            return fp;
+        }
+        return (op.carried && this.carry) ? this.carry.footprint : null;
+    }
+
     /** Applies a stroke canonically; returns its before-images, or null when it no longer applies. */
-    _applyStroke(op) {
+    _applyStroke(op, start) {
         const layer = this._layer(op.layerId);
         if (!layer || layer.locked) return null;
         this._applying = { id: op.id, tiles: null };
-        this._paint(op, layer);
+        this._paint(op, layer, start);
         this._applying = null;
         return this._take(op.id);
     }
@@ -291,31 +327,30 @@ export class SyncPeer {
         if (!layer || layer.locked) return;
         op.tiles = new Set();
         this._applying = op;
-        this._paint(op, layer);
+        this._paint(op, layer, op.state.brushFootprint);
         this._applying = null;
+        if (!op.cancelled) this._ends.set(op, this.device.exportBrushState(this._ctx));
         this.pending.push(op);
     }
 
-    _paint(op, layer) {
+    _paint(op, layer, start) {
         const ctx = this._ctx;
         ctx.recorder.clearLast(ctx.aaBuffer);   // the per-stroke max-opacity record, left set by the last stroke
-        this.device.remoteBegin(ctx, op.state, layer);
+        const state = (start === op.state.brushFootprint) ? op.state : { ...op.state, brushFootprint: start };
+        this.device.remoteBegin(ctx, state, layer);
         this.device.remoteEvents(ctx, op.events);
         if (op.cancelled) this.device.remoteCancel(ctx);
         else this.device.remoteEnd(ctx, op.endDab);
     }
+}
 
-    // ── checks ───────────────────────────────────────────────────────────────
-
-    /** The canonical document's layers: copies with every journal tile put back. */
-    canonicalBuffers() {
-        return this.device.layers.map(layer => {
-            const copy = layer.colorBuffer.slice();
-            const j = this.journals.get(layer);
-            if (j) j.restoreInto(copy);
-            return copy;
-        });
-    }
+/** Whether `carry` is the brush of this size and footprint, bit for bit. */
+function sameBrush(carry, size, footprint) {
+    if (!carry || carry.cbrushSize !== size || carry.footprint.length !== footprint.length) return false;
+    const a = new Uint32Array(carry.footprint.buffer, carry.footprint.byteOffset, footprint.length);
+    const b = new Uint32Array(footprint.buffer, footprint.byteOffset, footprint.length);
+    for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+    return true;
 }
 
 export function commutes(a, b) {

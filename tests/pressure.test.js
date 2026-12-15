@@ -7,6 +7,7 @@ describe('pressure: the stated size and opacity are the least, pressure adds', (
   const setup = (size = 24, opacity = 40) => {
     const { device } = makeDevice(1, 128, 128);
     device.setPaintTool(PaintTool.PENCIL); device.setBrushSize(PaintTool.PENCIL, size); device.opacity = opacity;
+    device.setPressureSize(PaintTool.PENCIL, 100);      // full pressure doubles the size (a preset may set less)
     return device;
   };
   const q15 = (pct) => Math.round(pct * 0x8000 / 100);
@@ -89,5 +90,34 @@ describe('pressure: the stated size and opacity are the least, pressure adds', (
     expect(device.brushWidth).toBe(device.maxBrushSize);
     expect(() => stroke(device, PaintTool.BRUSH, 64, [[40, 40], [90, 80]])).not.toThrow();
     globalThis.devicePixelRatio = 1;
+  });
+});
+
+describe('pressure size: how much full pressure widens the line, per tool (a preset value)', () => {
+  const setup = (tool, size, percent) => {
+    const { device } = makeDevice(1, 128, 128);
+    device.setPaintTool(tool); device.setBrushSize(tool, size); device.strokePen = true; device.penCurve = 1;
+    if (percent !== undefined) device.setPressureSize(tool, percent);
+    return device;
+  };
+
+  it('at 100 % every curve output gives what doubling the size gave', () => {
+    for (const size of [1, 3, 7, 24, 40, 64]) {
+      const device = setup(PaintTool.BRUSH, size, 100);
+      for (let k = 0; k <= 64; k++) {
+        const f = k / 64, b = device.brushWidth;
+        expect(device.calcBrushSize(f)).toBe(Math.max(1, Math.min(Math.round(b + (Math.min(2 * b, device.maxBrushSize) - b) * f), device.maxBrushSize)));
+      }
+    }
+  });
+
+  it('0 % keeps the stated size; 50 % reaches one and a half times it; tools keep their own', () => {
+    const device = setup(PaintTool.PENCIL, 24, 0);
+    expect([0, 0.5, 1].map((f) => device.calcBrushSize(f))).toEqual([24, 24, 24]);
+    device.setPressureSize(PaintTool.PENCIL, 50);
+    expect([0, 0.5, 1].map((f) => device.calcBrushSize(f))).toEqual([24, 30, 36]);
+    device.setPaintTool(PaintTool.ERASER); device.setBrushSize(PaintTool.ERASER, 24);
+    expect(device.getPressureSize(PaintTool.ERASER)).toBe(100);
+    expect(device.calcBrushSize(1)).toBe(48);
   });
 });

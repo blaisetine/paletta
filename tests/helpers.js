@@ -22,7 +22,7 @@ export function setupPanel(nLayers, W = 8, H = 8) {
   lp.pageSlider = { addItem: noop, removeItem: noop, moveItem: noop, reset: noop };
   lp.__renderLayerPreview = noop;
   const history = new History();
-  globalThis.app = { trace: noop, historyPrev: { enable: noop }, historyNext: { enable: noop }, layerPanel: lp, document: doc };
+  globalThis.app = { historyPrev: { enable: noop }, historyNext: { enable: noop }, layerPanel: lp, document: doc };
   history.layerPanel = lp;
   const device = new Device();
   Object.assign(device, { history, layerPanel: lp, canvas: fakeElement('canvas'), backBufferBuilds: 0 });

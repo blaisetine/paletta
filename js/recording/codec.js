@@ -91,9 +91,9 @@ export class ByteReader {
 
 const isSmallInt = (/** @type {any} */ v) => Number.isInteger(v) && v > -LIMIT && v < LIMIT;
 
-// ── a stroke's events (device.js StrokeEvent): [0 SAMPLE x y pressure t] [1 CLEAN v] [2 STATE a b c d] … ──
+// ── a stroke's events (device.js StrokeEvent): [0 SAMPLE x y size opacity] [1 CLEAN v] [2 STATE a b c d e f g] … ──
 
-const FIELDS = [4, 1, 4];               // the numbers after each tag
+const FIELDS = [4, 1, 7];               // the numbers after each tag
 
 /** Whether `events` is records of known tags holding integers (else it stays JSON). @param {any} events */
 export function strokeEventsEncodable(events) {
@@ -213,6 +213,23 @@ export function decodeFloats(bytes, count) {
         at += n * w;
     }
     if (at !== bytes.length) throw new CodecError('float column length');
+    return out;
+}
+
+// ── a brush footprint (device.js __footprint): float32 values, as their (little-endian) bytes ──
+
+/** @param {ByteWriter} w @param {Float32Array} footprint */
+export function encodeFootprint(w, footprint) {
+    w.bytes(new Uint8Array(footprint.buffer, footprint.byteOffset, footprint.byteLength));
+}
+
+/** @param {ByteReader} r @param {number} count  its values @returns {Float32Array} */
+export function decodeFootprint(r, count) {
+    const n = count * 4;
+    if (r.pos + n > r.buf.length) throw new CodecError('cut short');
+    const out = new Float32Array(count);
+    new Uint8Array(out.buffer).set(r.buf.subarray(r.pos, r.pos + n));
+    r.pos += n;
     return out;
 }
 

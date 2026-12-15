@@ -24,7 +24,7 @@
 //
 // A dropped guest↔guest link is re-linked by the higher pid: it asks the host after 2 s, doubling the
 // wait up to 30 s, while both people are in the roster. A guest that loses the host link loses the
-// session (as in V1) and rejoins with join(); meanwhile the host keeps it in the roster as not connected.
+// session and rejoins with join(); meanwhile the host keeps it in the roster as not connected.
 
 import { Peer, sendBinary as peerSendBinary } from './peer.js';
 import { offerSession, answerSession, completeSession } from './signal.js';

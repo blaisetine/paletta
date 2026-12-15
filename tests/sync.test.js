@@ -148,9 +148,94 @@ describe('sync convergence (200 seeded runs, two layers)', () => {
   });
 });
 
+// ── the carry: what a recording leaves out ───────────────────────────────────
+
+// A numbered stroke as a recording keeps it, read right after its recorder applied it: no footprint where it
+// is the carry (recordingFile.js). `carryAll`: the known-bad control, every footprint left out as if carried.
+const recorded = (op, carryAll) => (op.kind === 'stroke' && (op.carried || (carryAll && op.state.brushFootprint)))
+  ? { ...op, carried: true, state: { ...op.state, brushFootprint: null } } : { ...op, carried: false };
+
+// `a` records (it numbers and applies each operation first); `b` paints too, some of its strokes numbered while
+// one of a's is being drawn. The brush is rarely cleaned, so that strokes carry paint from one to the next.
+// A replay of the recorded operations alone, in order, must give the canonical document.
+function runRecorded(seed, N, { carryAll = false, alone = false } = {}) {
+  const rnd = prng(seed);
+  const a = painter('a'), b = painter('b'), r = painter('r');
+  r.device.strokeSink = null;
+  const keep = (s, k) => ({ ...s, color: k % 7 === 0 ? s.color : -1, clean: false });
+  const as = randomStrokes(prng(rnd()), 4 * N).map(keep), bs = randomStrokes(prng(rnd()), N).map(keep);
+  const canon = [], kept = [];
+  const number = (op) => {
+    op.seq = canon.length + 1;
+    a.sync.applyNumbered(op);
+    kept.push(recorded(op, carryAll));
+    b.sync.applyNumbered(op);
+    canon.push(op);
+  };
+  let ai = 0;
+  for (let k = 0; k < N; k++) {
+    for (let n = 1 + rnd() % 3; n > 0; n--) number(paint(a, as[ai++]));
+    if (alone) continue;
+    const bOp = paint(b, bs[k]);
+    if (rnd() % 2) {
+      number(bOp);
+      continue;
+    }
+    const s = as[ai++];                       // b's stroke numbered while a draws
+    setup(s, a);
+    const pressure = pressureOf(s);
+    a.device.setBrushSize(s.tool, s.size);
+    a.device.beginStroke(s.pts[0][0], s.pts[0][1], pressure(0), 'pen');
+    const half = Math.ceil(s.pts.length / 2);
+    s.pts.slice(1, half).forEach(([x, y], i) => a.device.moveStroke(x, y, pressure(i + 1)));
+    number(bOp);
+    s.pts.slice(half).forEach(([x, y], i) => a.device.moveStroke(x, y, pressure(half + i)));
+    if (s.cancel) a.device.cancelStroke(); else a.device.endStroke();
+    number(a.done.shift());
+  }
+  for (const op of kept) r.sync.applyNumbered(op);
+  const strokes = kept.filter(op => op.kind === 'stroke');
+  // stored though alone: the first, and one after a cancelled stroke begun with a brush to clean (the carry
+  // is then unknown: sync.js)
+  const unknown = strokes.filter((op, i) => i === 0 || (strokes[i - 1].cancelled && !strokes[i - 1].state.brushFootprint && !strokes[i - 1].carried));
+  return { equal: equalDocs(r, a) && equalDocs(r, reference(canon)) && equalDocs(a, b),
+           carried: strokes.filter(op => op.carried).length, stored: strokes.filter(op => op.state.brushFootprint).length,
+           storedUnknown: unknown.filter(op => op.state.brushFootprint).length, redraws: a.sync.redraws };
+}
+
+describe('the carry (a recording leaves out the footprints a replay gets from the stroke before)', () => {
+  it('a replay of the recorded operations equals the canonical document (60 seeded runs)', () => {
+    let bad = null, carried = 0, stored = 0, redraws = 0;
+    for (let s = 0; s < 60 && !bad; s++) {
+      const r = runRecorded(5000 + s * 11, 6);
+      carried += r.carried; stored += r.stored; redraws += r.redraws;
+      if (!r.equal) bad = `run ${s}`;
+    }
+    expect(bad).toBe(null);
+    expect(carried, 'strokes recorded without their footprint').toBeGreaterThan(300);
+    expect(stored, 'strokes whose footprint is not the carry (the other painter\'s came between)').toBeGreaterThan(300);
+    expect(redraws, 'strokes painted again on the recorder (its carry then comes from the repaint)').toBeGreaterThan(0);
+  });
+
+  it('painting alone, every footprint but the first is the carry', () => {
+    let bad = null;
+    for (let s = 0; s < 20 && !bad; s++) {
+      const r = runRecorded(7000 + s * 13, 8, { alone: true });
+      if (!r.equal || r.stored !== r.storedUnknown || r.carried === 0) bad = `run ${s}: ${JSON.stringify(r)}`;
+    }
+    expect(bad).toBe(null);
+  });
+
+  it('control: a recording leaving out every footprint (the other painter\'s strokes too) diverges', () => {
+    let diverged = 0;
+    for (let s = 0; s < 10; s++) if (!runRecorded(5000 + s * 11, 6, { carryAll: true }).equal) diverged++;
+    expect(diverged).toBeGreaterThan(0);
+  });
+});
+
 // ── a numbered operation arriving while a local stroke is drawn ──────────────
 
-function midStroke(bPts, aPts) {
+function midStroke(bPts, aPts, cancel = false) {
   const a = painter('a'), b = painter('b');
   const host = new InMemoryHost(a.sync, b.sync);
   const sA = { tool: PaintTool.BRUSH, size: 8, opacity: 100, color: 0xff0000, clean: true, pts: aPts, p0: 1 };
@@ -164,7 +249,7 @@ function midStroke(bPts, aPts) {
   const appliedNow = a.sync.applyNumbered(bOp);
   b.sync.applyNumbered(bOp);
   aPts.slice(2).forEach(([x, y]) => a.device.moveStroke(x, y, 1));
-  a.device.endStroke();
+  if (cancel) a.device.cancelStroke(); else a.device.endStroke();
   const aOp = a.done.shift();
   host.sequence(aOp);
   return { appliedNow, equal: equalDocs(a, b) && equalDocs(a, reference([bOp, aOp])) };
@@ -173,6 +258,12 @@ function midStroke(bPts, aPts) {
 describe('a numbered stroke arriving during a local stroke', () => {
   it('overlapping what the local stroke already painted: waits for its end, then converges', () => {
     const r = midStroke([[0, 16], [40, 16]], [[2, 18], [30, 18], [60, 40]]);
+    expect(r.appliedNow).toBe(false);
+    expect(r.equal).toBe(true);
+  });
+
+  it('overlapping, and the local stroke then cancelled (a pinch): the cancel leaves the numbered stroke in place', () => {
+    const r = midStroke([[0, 16], [40, 16]], [[2, 18], [30, 18], [60, 40]], true);
     expect(r.appliedNow).toBe(false);
     expect(r.equal).toBe(true);
   });
@@ -362,24 +453,11 @@ describe('TileJournal unit', () => {
     expect(taken[0].px[0]).toBe(0xaaaa);
     expect(j.size).toBe(1);
   });
-
-  it('restoreInto writes the canonical tiles into a copy and keeps the journal', () => {
-    const buf = new Uint32Array(64 * 64);
-    for (let i = 0; i < buf.length; i++) buf[i] = i;
-    const original = buf.slice();
-    const j = new TileJournal(64, 64);
-    j.touch(buf, 0, 0, 64, 64, 'a:0');
-    buf.fill(7);
-    const copy = buf.slice();
-    j.restoreInto(copy);
-    expect(copy).toEqual(original);
-    expect(j.size).toBeGreaterThan(0);
-  });
 });
 
-// ── V2: the access op and reject ─────────────────────────────────────────────
+// ── the access op and reject ───────────────────────────────────────────────
 
-describe('access op and reject (V2)', () => {
+describe('access op and reject', () => {
   const sq = (y, color, x0 = 0) => ({ tool: PaintTool.BRUSH, size: 10, opacity: 100, color, clean: true,
                                       pts: [[x0, y], [x0 + 50, y + 4]], p0: 1 });
 

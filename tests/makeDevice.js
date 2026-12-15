@@ -13,7 +13,7 @@ export function makeDeviceOn(canvas, dpr, W, H) {
   const blendOps = new BlendOps(); blendOps.init();
   const doc = new PaintDocument();
   const lp = { visible: false, updatePreviews: noop };
-  globalThis.app = { trace: noop, cleanBrushTool: { isDirty: noop }, historyPrev: { enable: noop }, historyNext: { enable: noop },
+  globalThis.app = { cleanBrushTool: { isDirty: noop }, historyPrev: { enable: noop }, historyNext: { enable: noop },
                      layerPanel: lp, colorPicker: {}, document: doc };
   const history = new History(); history.layerPanel = lp; history.attachDocument(doc);
   const device = new Device();

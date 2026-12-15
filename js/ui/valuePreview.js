@@ -6,13 +6,14 @@ var FLASH_MS = 600;         // how long a keyboard change shows the preview
 var MIN_SWATCH = 64;        // the checkerboard around a small dab
 
 // Draws a dab of `paintTool` at `size` and `opacity` into `dab`, an element on a checkerboard: the
-// real on-screen diameter, the brush colour at that opacity; the eraser and the knife, which lay no
-// colour, as an outline.
-function renderDab(dab, paintTool, size, opacity) {
+// real on-screen diameter, the tool's colour at that opacity (the brush colour, the pencil's grey, or
+// `color`, 0xRRGGBB); the eraser and the knife, which lay no colour, as an outline.
+function renderDab(dab, paintTool, size, opacity, color) {
     //--
     var d = app.device.dabScreenDiameter(size);
     var outline = (paintTool == PaintTool.ERASER || paintTool == PaintTool.KNIFE);
-    var rgb = app.device.getBrushColor() & 0xffffff;
+    var rgb = (color !== undefined) ? color
+            : ((paintTool == PaintTool.PENCIL) ? app.device.getPencilColor() : app.device.getBrushColor()) & 0xffffff;
     var a = opacity / 100;
     dab.style.width = d + 'px';
     dab.style.height = d + 'px';

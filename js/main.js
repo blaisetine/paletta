@@ -12,12 +12,13 @@ import { ImageTool } from './tools/imageTool.js';
 import { Info } from './ui/info.js';
 import { PanelManager } from './ui/panels.js';
 import { LayerPanel } from './ui/layers.js';
-import { BrushTool, CleanBrushTool, EraserTool, EyeDropperTool, OpacityTool, PaintTool, PaletteKnifeTool, PencilTool } from './tools/paintTools.js';
-import { Playback } from './playback.js';
+import { BrushTool, CleanBrushTool, EraserTool, EyeDropperTool, OpacityTool, PaletteKnifeTool, PencilTool } from './tools/paintTools.js';
 import { Reference } from './reference.js';
 import { Settings } from './settings.js';
 import { CollabUI, RecordButton } from './collab/collabUI.js';
 import { Preferences } from './preferences.js';
+import { Presets, hasPresets } from './tools/presets.js';
+import { grainTile, grainRows } from './rendering/grain.js';
 import { ProjectStore } from './storage.js';
 import { toast, describeError } from './ui/toast.js';
 import { Toolbar } from './ui/toolbar.js';
@@ -31,8 +32,6 @@ var Application = function () {
     this.settings     = new Settings();
     this.collabUI     = new CollabUI();
     this.recordButton = new RecordButton();
-    this.logger       = null;//new Worker('src/logger.js');
-    this.playback     = new Playback(new URLSearchParams(window.location.search).get('playback'));
     this.touch        = new utils.Touch();
     this.panels       = new PanelManager();
     this.document     = new PaintDocument();
@@ -45,7 +44,7 @@ var Application = function () {
     this.eyeDropper   = new EyeDropper();
     this.reference    = new Reference();
 
-    this.storage      = new ProjectStore({onBlocked: function (blocked) { blockedToast(blocked); }});
+    this.storage      = new ProjectStore();
     this.preferences  = new Preferences(this.storage);
     this.started      = false;
 
@@ -63,21 +62,14 @@ var Application = function () {
     this.info         = new Info();
     this.valuePreview = new ValuePreview();
     this.toolPopover  = new ToolPopover();
+    this.presets      = new Presets({
+        device: this.device,
+        save: (json) => this.preferences.save('tool.presets', json),
+        onChange: () => this.toolPopover.render(),
+    });
 };
 
-// A toast while an old Paletta tab keeps the database from upgrading.
-var blockedNotice = null;
-function blockedToast(blocked) {
-    if (blocked && !blockedNotice) {
-        blockedNotice = toast('Close other Paletta tabs or windows to finish updating.', {timeout: 0});
-    } else if (!blocked && blockedNotice) {
-        blockedNotice.close();
-        blockedNotice = null;
-    }
-}
-
-// Opens the painting store and brings over paintings saved by older versions. The app still
-// runs (without saving) when the browser offers no storage.
+// Opens the painting store. The app still runs (without saving) when the browser offers no storage.
 Application.prototype.openStorage = async function () {
     //--
     try {
@@ -85,15 +77,6 @@ Application.prototype.openStorage = async function () {
     } catch (e) {
         toast(describeError(e), {kind: 'error', timeout: 0});
         return;
-    }
-    try {
-        var report = await this.storage.migrate();
-        if (report.unreadable) {
-            toast(report.unreadable + ' paintings from an older version could not be read.', {kind: 'error'});
-        }
-    } catch (e) {
-        toast('Paintings from an older version could not be brought over yet (' + describeError(e) +
-              '). Paletta will try again next time.', {kind: 'error', timeout: 0});
     }
     this.requestPersistence();
 };
@@ -176,16 +159,6 @@ Application.prototype.start = async function () {
     await this.openStorage();
 
     //--
-    this.initTrace();
-    this.playback.init();
-
-    //--
-    // the removed DeviantArt exporter kept OAuth tokens here
-    ['deviantart.expire_time', 'deviantart.access_token', 'deviantart.refresh_token'].forEach(function (key) {
-        try { localStorage.removeItem(key); } catch (e) { /* storage disabled */ }
-    });
-
-    //--
     this.device.init();
     this.panels.init();
     this.toolbar.init();
@@ -213,42 +186,46 @@ Application.prototype.start = async function () {
     }
 
     //--
-    if (this.playback.enabled) {
-        this.playback.run();
-    }
     this.registerServiceWorker();
     this.noteStandaloneStorage();
+    this.warmGrain();
     this.started = true;
 };
 
-// Applies the remembered tool sizes, opacity, colour, swatches and reference panel.
+// The paper grain's tile and its tables for the presets' amounts take some tens of ms to make: made while
+// the app is idle, not at a grainy tool's first dab.
+Application.prototype.warmGrain = function () {
+    //--
+    var later = window.requestIdleCallback || function (fn) { return setTimeout(fn, 500); };
+    later(function () {
+        grainTile();
+        [25, 50, 75, 100].forEach(function (amount) { grainRows(amount, false); });     // the pencils'
+        grainRows(100, true);                                                            // the dry brush's
+    });
+};
+
+// Applies the remembered presets, tool sizes, opacity, colour, swatches and reference panel. The brush's
+// and the pencil's values are their presets'.
 Application.prototype.restorePreferences = async function () {
     //--
     var v = await this.preferences.restore();
     this.info.restore(v);
     var device = this.device;
+    this.presets.load(v['tool.presets']);
     if (v['tool.sizes']) {
         v['tool.sizes'].forEach(function (size, tool) {
-            if (size !== null) {
+            if (size !== null && !hasPresets(tool)) {
                 device.setBrushSize(tool, size);
             }
         });
     }
-    // a single number (older versions) is the opacity of the brush, pencil and eraser; a knife strength
-    // saved before the soft knife (knife.soft) was the old hard knife's, so the knife starts at its default
-    var opacity = v['tool.opacity'];
-    if (typeof opacity === 'number') {
-        [PaintTool.BRUSH, PaintTool.PENCIL, PaintTool.ERASER].forEach(function (tool) {
-            device.setBrushOpacity(opacity, tool);
-        });
-    } else if (opacity) {
-        opacity.forEach(function (o, tool) {
-            if (o !== null && (tool !== PaintTool.KNIFE || v['knife.soft'])) {
-                device.setBrushOpacity(o, tool);
+    if (v['tool.opacity']) {
+        v['tool.opacity'].forEach(function (opacity, tool) {
+            if (opacity !== null && !hasPresets(tool)) {
+                device.setBrushOpacity(opacity, tool);
             }
         });
     }
-    this.preferences.save('knife.soft', true);
     if (v['brush.color'] !== undefined) {
         this.colorPicker.setColor(v['brush.color']);      // the picker's display follows
     }
@@ -291,48 +268,6 @@ Application.prototype.onResize = function () {
     this.gallery.onResize();
 };
 
-Application.prototype.initTrace = function () {
-    //--
-    var that = this;
-
-    if (this.logger == null) {
-        return;
-    }
-
-    //--
-    this.logger.addEventListener('message', function (e) {
-        var json = '{"title":"Playback","description":"Paletta playback file","commands":[\r\n'
-        for (var i = 0, items = e.data, n = items.length - 1; i <= n; ++i) {
-            json += items[i];
-            if (i != n) {
-                json += ',';
-            }
-            json += '\r\n';
-        }
-        json += ']}';
-        var blob = new Blob([json], {type: "application/json"});
-        utils.saveAs(blob, "logger.json");
-    }, false);
-
-    //--
-    var link = document.createElement("a");
-    link.href = "#";
-    link.innerHTML = "trace";
-    link.setAttribute('style', 'position:absolute;bottom:0;right:0');
-    link.onclick = function (e) {
-        that.logger.postMessage({'cmd':'get'});
-    };
-    document.body.appendChild(link);
-};
-
-Application.prototype.trace = function (msg) {
-    //--
-    if (this.logger == null) {
-        return;
-    }
-    this.logger.postMessage({'cmd':'put','msg':msg});
-};
-
 // Application entry point
 function main() {
     //--
@@ -340,7 +275,7 @@ function main() {
 
     //--
     app.start().then(function () {
-        app.collabUI.openLink();            // an invitation (#join=) or a reply (#reply=) link
+        app.collabUI.openLink();            // an invitation (#join=) link
     }).catch(function (e) {
         console.error(e);
         toast(describeError(e), {kind: 'error', timeout: 0});

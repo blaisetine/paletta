@@ -7,8 +7,8 @@ import { ReplayEngine } from './player.js';
 import { SnapshotRecorder } from './snapshots.js';
 
 /**
- * @typedef {{seg: number, index: number, t: number, blob: Blob}} Snapshot  segment `seg` once `index` of its
- *          operations are applied (`t`: the last one's time in the segment)
+ * @typedef {{seg: number, index: number, t: number, blob: Blob, carry: any}} Snapshot  segment `seg` once `index` of
+ *          its operations are applied (`t`: the last one's time in the segment; `carry`: the brush left then, sync.js)
  */
 
 /**
@@ -29,7 +29,7 @@ export async function preroll(device, recording, { onSnapshot, options = {}, lay
             for (let i = 0; i < ops.length; i++) {
                 engine.sync.applyNumbered(ops[i].op);
                 keys.note(ops[i].op);
-                if (keys.due) onSnapshot({ seg: k, index: i + 1, t: ops[i].t, blob: await keys.capture() });
+                if (keys.due) onSnapshot({ seg: k, index: i + 1, t: ops[i].t, blob: await keys.capture(), carry: engine.sync.carry });
             }
         }
     } finally {

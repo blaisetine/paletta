@@ -20,6 +20,7 @@ import { readRecording } from './recordingFile.js';
 import { restoreSnapshots } from './snapshots.js';
 import * as utils from '../utils.js';
 import { toast, describeError } from '../ui/toast.js';
+import { Presets, hasPresets, findPreset, KIND_NAMES } from '../tools/presets.js';
 
 export const PLAYER_AUTHOR = 'p';      // no recorded operation is the player's own
 const NO_HISTORY = new Proxy({}, { get: () => () => {} });
@@ -28,7 +29,7 @@ const VIDEO_FPS = 30;
 const VIDEO_TYPES = ['video/mp4;codecs=avc1,mp4a.40.2', 'video/mp4', 'video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm'];
 const INERT_IDS = ['toolbar', 'startButton', 'collab-session-bar'];
 const CAPTION_MS = 2500;            // a caption stays this long after what it names
-const TAP_MS = 450;                 // a tapped button glows this long
+const TAP_MS = 450;                 // a tapped button glows this long, a touch on a panel fades in this long
 const VIDEO_MAX_SIDE = 1920;
 const TOOL_NAMES = ['Brush', 'Pencil', 'Eraser', 'Eyedropper', 'Hand', 'Palette knife'];
 const BUTTON_NAMES = {
@@ -39,6 +40,7 @@ const BUTTON_NAMES = {
     toolPopover: 'Size and opacity',
 };
 
+const PRESET_ACTIONS = new Set(['preset', 'presetReset', 'presetsReset']);
 const SNAPSHOT_SKIP = 32;           // a snapshot ahead is restored rather than replaying more operations than this
 const now = () => (globalThis.performance ? performance.now() : Date.now());
 
@@ -67,7 +69,7 @@ export class ReplayEngine {
             const at = new Map(ops.map((e, i) => [e.op.id, i]));
             const reach = ops.map(e => ((e.op.kind === 'undo' || e.op.kind === 'redo') && at.has(e.op.target)) ? at.get(e.op.target) : Infinity);
             const s = { project: r.project, ops, offset, duration: Math.max(r.header.duration || 0, last), continues: k > 0 && !!continues[k],
-                        snapshots: /** @type {{index: number, t: number, blob: Blob}[]} */ ([]), reach };
+                        snapshots: /** @type {{index: number, t: number, blob: Blob, carry: any}[]} */ ([]), reach };
             offset += s.duration;
             return s;
         });
@@ -119,12 +121,13 @@ export class ReplayEngine {
 
     /**
      * Segment `k`'s next snapshot (the pre-roll's, in order: each holds what changed since the one before).
-     * @param {number} k @param {{index: number, t: number, blob: Blob}} snapshot
+     * @param {number} k @param {{index: number, t: number, blob: Blob, carry: any}} snapshot  carry: the brush the
+     *        strokes before left (sync.js), where the strokes after may start from
      */
-    addSnapshot(k, { index, t, blob }) {
+    addSnapshot(k, { index, t, blob, carry }) {
         const s = this.segments[k], list = s && s.snapshots;
         if (!list || !(index > (list.length ? list[list.length - 1].index : 0)) || index > s.ops.length) return;
-        list.push({ index, t, blob });
+        list.push({ index, t, blob, carry });
     }
 
     /**
@@ -148,6 +151,7 @@ export class ReplayEngine {
         const s = this.segments[k], kf = s.snapshots[pos];
         await restoreSnapshots(this.device, s.project, s.snapshots.slice(0, pos + 1));
         this._at(k, kf.index, s.offset + kf.t);
+        this.sync.carry = kf.carry;
     }
 
     /**
@@ -253,7 +257,19 @@ export class EventTrack {
         this.open = new Set();
         this.lastUI = null;         // the last 'u' event (or a cut): the caption
         this.taps = [];             // [t, buttonId] crossed by the last advance
+        this.presets = this.presets || new Presets();   // the brush and pencil presets, as the popover showed them
+        this._panelState();
         this._startState(this.start);
+    }
+
+    _panelState() {
+        this.pick = null;           // the colour panel's colour while a drag on it previews one: [h, s, v]
+        this.popover = null;        // the tool the size and opacity panel shows
+        this.popup = null;          // the layer panel's popup: ['blend' | 'opacity', layer index]
+        this.slide = null;          // its opacity slider (percent)
+        this.layerScroll = null;    // the layer list's scroll offset
+        this.popoverScroll = null;  // the size panel's scroll offset
+        this.touch = null;          // the last touch on a panel: {panel, x, y, down, t}
     }
 
     _startState(st) {
@@ -263,6 +279,7 @@ export class EventTrack {
         this.opacities = Array.isArray(st.opacities) ? st.opacities.slice() : [];
         this.mixing = st.mixing || 'paint';
         this.blending = typeof st.blending === 'number' ? st.blending : null;
+        this.presets.load(st.presets);
         this.layer = Number.isInteger(st.layer) ? st.layer : -1;
         this.toolbar = st.toolbar !== false;
         this.scroll = typeof st.scroll === 'number' ? st.scroll : null;
@@ -282,6 +299,7 @@ export class EventTrack {
         if (!e || t - e[0] > CAPTION_MS) return null;
         const [, , action, a, b] = e;
         const tool = (i) => TOOL_NAMES[i] || 'Tool';
+        const preset = (i, id) => { const p = findPreset(i, id); return tool(i) + ': ' + (p ? p.name : id); };
         switch (action) {
         case 'tool':     return { text: tool(a) };
         case 'color':    return { text: 'Colour ' + utils.rgb2hex(a), color: utils.rgb2hex(a) };
@@ -289,8 +307,15 @@ export class EventTrack {
         case 'opacity':  return { text: tool(a) + ' opacity ' + b + '%' };
         case 'mixing':   return { text: a === 'light' ? 'Mixing like light' : 'Mixing like paint' };
         case 'blending': return { text: 'Blending ' + a + '%' };
+        case 'pressureSize': return { text: tool(a) + ' pressure size ×' + (1 + b / 100) };
+        case 'grain':    return { text: tool(a) + ' grain ' + (b ? b + '%' : 'off') };
+        case 'edge':     return { text: tool(a) + ' edge ' + (b ? b + '% soft' : 'hard') };
+        case 'preset':   return { text: preset(a, b) };
+        case 'presetReset': return { text: preset(a, b) + ', reset' };
+        case 'presetsReset': return { text: KIND_NAMES[0] + ' and ' + KIND_NAMES[1].toLowerCase() + ' reset' };
         case 'clean':    return { text: 'Clean the brush' };
         case 'layer':    return { text: 'Layer ' + (a + 1) };
+        case 'popup':    return { text: 'Layer ' + (b + 1) + (a === 'blend' ? ' blend mode' : ' opacity') };
         case 'open':     return { text: BUTTON_NAMES[a] || a };
         case 'tap':      return BUTTON_NAMES[a] ? { text: BUTTON_NAMES[a] } : null;
         case 'toolbar':  return { text: a ? 'Toolbar shown' : 'Toolbar hidden' };
@@ -308,20 +333,60 @@ export class EventTrack {
         if (e[1] === 'S') {                 // a segment starts: its own start state
             this._startState(e[2] || {});
             this.open = new Set();
+            this._panelState();
             if (e[3]) this.lastUI = [e[0], 'u', 'cut'];
             return;
         }
         const [t, , action, a, b] = e;
+        // the values a preset sets come with its event, at its time: it stays the caption
+        const last = this.lastUI, quiet = !!last && last[0] === t && PRESET_ACTIONS.has(last[2]);
         switch (action) {
         case 'tool':     this.tool = a; break;
-        case 'color':    this.color = a; break;
-        case 'size':     this.sizes[a] = b; break;
-        case 'opacity':  this.opacities[a] = b; break;
+        case 'color':
+            this.color = a;
+            if (this.pick && utils.hsv2rgb({ h: this.pick[0], s: this.pick[1], v: this.pick[2] }) !== a) this.pick = null;
+            break;
+        case 'pick':     this.pick = [a, b, e[5]]; return;
+        case 'size':
+            this.sizes[a] = b;
+            if (hasPresets(a)) this.presets.setValue(a, 'size', b);
+            if (quiet) return;
+            break;
+        case 'opacity':
+            this.opacities[a] = b;
+            if (hasPresets(a)) this.presets.setValue(a, 'opacity', b);
+            if (quiet) return;
+            break;
         case 'mixing':   this.mixing = a; break;
-        case 'blending': this.blending = a; break;
+        case 'blending':
+            this.blending = a;
+            this.presets.setValue(0, 'blending', Math.max(0, Math.min(a, 100)));
+            if (quiet) return;
+            break;
+        case 'pressureSize':
+        case 'grain':
+        case 'edge':
+            this.presets.setValue(a, action, b);
+            if (quiet) return;
+            break;
+        case 'clean':    if (quiet) return; break;
+        case 'preset':   this.presets.select(a, b); break;
+        case 'presetReset': this.presets.reset(a, b); break;
+        case 'presetsReset': this.presets.resetAll(); break;
         case 'layer':    this.layer = a; break;
-        case 'open':     this.open.add(a); break;
+        case 'open':
+            this.open.add(a);
+            if (a === 'toolPopover') this.popover = b;
+            break;
         case 'close':    this.open.delete(a); return;
+        case 'popup':
+            this.popup = a ? [a, b] : null;
+            if (!a) return;
+            break;
+        case 'slide':       this.slide = a; return;
+        case 'layerScroll': this.layerScroll = a; return;
+        case 'popoverScroll': this.popoverScroll = a; return;
+        case 'touch':       this.touch = { panel: a, x: b, y: e[5], down: e[6] < 2, t }; return;
         case 'scroll':   this.scroll = a; return;
         case 'toolbar':  this.toolbar = !!a; break;
         case 'tap':      this.taps.push([t, a]); break;
@@ -750,7 +815,10 @@ export class RecordingPlayer {
             this._viewShown = track.viewVersion;
             d.updateTransform(mapView(track.view, window.innerWidth, window.innerHeight, d.canvasWidth, d.canvasHeight));
         }
-        if (track.hasUI) this._showToolbar(track);
+        if (track.hasUI) {
+            this._showToolbar(track);
+            this._showPanels(track);
+        }
         if (el && el.caption) {
             const cap = track.caption();
             el.caption.hidden = !cap;
@@ -774,11 +842,12 @@ export class RecordingPlayer {
         const slider = tb.pageSlider;
         if (slider && track.scroll !== null && slider.scrollOffset !== track.scroll) slider.scrollTo(track.scroll);
         const tool = tb.paintTools && tb.paintTools[track.tool];
+        const popover = track.open.has('toolPopover') && tb.paintTools ? tb.paintTools[track.popover] : null;
         for (const w of tb.widgets) {
             const b = w.button;
             if (!b) continue;
             b.classList.toggle('is-selected', !!tool && w === tool);
-            b.classList.toggle('is-open', track.open.has(w.buttonId));
+            b.classList.toggle('is-open', track.open.has(w.buttonId) || (!!popover && w === popover));
         }
         const t = track.t;
         for (const [at, id] of track.taps) {
@@ -789,6 +858,122 @@ export class RecordingPlayer {
             void b.offsetWidth;                 // starts the glow again
             b.classList.add('player-tap');
             setTimeout(() => b.classList.remove('player-tap'), TAP_MS);
+        }
+    }
+
+    /**
+     * The colour, layer and size panels, open while the painter had them open and showing what they showed
+     * (display only: the brush and the painting are not changed by them), with a mark where the painter
+     * touched them.
+     */
+    _showPanels(track) {
+        const app = this.app, pm = app.panels;
+        if (!pm || !pm.panels) return;
+        const shown = this._panelsShown || (this._panelsShown = new Map());
+        const isOpen = (owner) => pm.panels.some((p) => p.owner === owner && p.isOpen);
+        const hide = (owner) => {
+            if (!shown.has(owner)) return;
+            shown.delete(owner);
+            if (owner === app.device.layerPanel) owner.close();
+            else pm.close(owner);
+        };
+
+        const cp = app.colorPicker;
+        if (cp && track.color !== null) {
+            const pick = track.pick, key = pick ? pick.join() : track.color;
+            if (track.open.has('colorPicker')) {
+                const opening = !isOpen(cp);
+                if (opening) pm.open(cp);
+                if (opening || shown.get(cp) !== key) {
+                    if (pick) cp.showHSV({ h: pick[0], s: pick[1], v: pick[2] });
+                    else cp.showColor(track.color);
+                }
+                shown.set(cp, key);
+            } else {
+                hide(cp);
+                if (this._sampleShown !== track.color) cp.__updateSampleControl(utils.rgb2hex(track.color));
+            }
+            this._sampleShown = track.open.has('colorPicker') ? key : track.color;
+        }
+
+        const lp = app.device.layerPanel;
+        if (lp && lp.pageSlider) {
+            if (track.open.has('layers')) {
+                if (!isOpen(lp)) lp.open();
+                shown.set(lp, true);
+                if (track.layerScroll !== null && lp.pageSlider.scrollOffset !== track.layerScroll) {
+                    lp.pageSlider.scrollTo(track.layerScroll);
+                }
+                const want = track.popup && lp.layers[track.popup[1]] ? track.popup : null;
+                const kind = lp.popup ? (lp.popup === lp.blendPopup ? 'blend' : 'opacity') : null;
+                if (!want) {
+                    if (kind) lp.closePopup();
+                } else if (kind !== want[0] || lp.popupLayer !== want[1]) {
+                    if (want[0] === 'blend') lp.openBlendMenu(want[1]);
+                    else lp.openOpacitySlider(want[1]);
+                    this._slideShown = null;
+                }
+                if (want && want[0] === 'opacity' && track.slide !== null && this._slideShown !== track.slide) {
+                    this._slideShown = track.slide;
+                    lp.__renderOpacitySlider(Math.floor((track.slide * 0x10000 + 50) / 100));
+                }
+            } else {
+                hide(lp);
+            }
+        }
+
+        const pop = app.toolPopover, ptool = track.popover;
+        if (pop && Number.isInteger(ptool)) {
+            if (track.open.has('toolPopover')) {
+                const d = app.device;
+                const size = track.sizes[ptool] ?? d.getBrushSize(ptool), opacity = track.opacities[ptool] ?? d.getBrushOpacity(ptool);
+                const key = ptool + ' ' + size + ' ' + opacity + ' ' + track.presets.version;
+                if (!isOpen(pop) || pop.paintTool !== ptool) pop.show(ptool, size, opacity, track.presets);
+                else if (shown.get(pop) !== key) pop.__renderValues(size, opacity, true, track.presets);
+                shown.set(pop, key);
+                const body = pop.body;
+                if (body && track.popoverScroll !== null && Math.round(body.scrollTop) !== track.popoverScroll) {
+                    body.scrollTop = track.popoverScroll;
+                }
+            } else {
+                hide(pop);
+            }
+        }
+        this._showTouch(track);
+    }
+
+    /** A mark where the painter's finger (or pen) is on a panel shown, fading after it lifts. */
+    _showTouch(track) {
+        const mark = this.el && this.el.touch;
+        if (!mark) return;
+        const touch = track.touch, pm = this.app.panels;
+        const age = touch ? (touch.down ? 0 : track.t - touch.t) : Infinity;
+        const panel = touch && age < TAP_MS &&
+            pm.panels.find((p) => p.isOpen && p.owner && p.owner.widget && p.owner.widget.buttonId === touch.panel);
+        mark.hidden = !panel;
+        if (!panel) return;
+        const r = panel.el.getBoundingClientRect();
+        mark.style.left = (r.left + touch.x) + 'px';
+        mark.style.top = (r.top + touch.y) + 'px';
+        mark.style.opacity = String(1 - age / TAP_MS);
+        mark.classList.toggle('is-down', touch.down);
+    }
+
+    /** Closes the panels the player opened, and shows the brush's own colour again. */
+    _hidePanels() {
+        const app = this.app, pm = app.panels, shown = this._panelsShown;
+        this._panelsShown = null;
+        this._sampleShown = undefined;
+        this._slideShown = null;
+        if (shown) {
+            for (const owner of shown.keys()) {
+                if (owner === app.device.layerPanel) owner.close();
+                else if (pm) pm.close(owner);
+            }
+        }
+        const cp = app.colorPicker;
+        if (cp && cp.__updateSampleControl && app.device.getBrushColor) {
+            cp.__updateSampleControl(utils.rgb2hex(app.device.getBrushColor()));
         }
     }
 
@@ -860,6 +1045,14 @@ export class RecordingPlayer {
         this._saved = { history: lp.history };
         lp.history = NO_HISTORY;            // layer actions applied by the player are not undoable
         device.setInputCallback(() => {});  // no strokes, no eyedropper
+        const pm = this.app.panels;
+        if (pm && pm.panels) {                  // the player shows the panels now: the user's own close first
+            for (const p of pm.panels) {
+                if (p.isOpen) pm.requestClose(p);
+                p.el.setAttribute('inert', '');
+            }
+            pm.held = true;
+        }
         const frame = document.getElementById('mainframe');
         if (frame) frame.classList.add('player-mode');
         if (frame && this.track && this.track.hasUI) frame.classList.add('player-teach');
@@ -881,6 +1074,12 @@ export class RecordingPlayer {
         if (this._resizing) window.removeEventListener('resize', this._onResize);
         this._resizing = false;
         this._restoreToolbar();
+        this._hidePanels();
+        const pm = this.app.panels;
+        if (pm && pm.panels) {
+            pm.held = false;
+            for (const p of pm.panels) p.el.removeAttribute('inert');
+        }
         const frame = document.getElementById('mainframe');
         if (frame) frame.classList.remove('player-mode', 'player-teach');
         if (this.follow) device.fitView();
@@ -914,7 +1113,7 @@ export class RecordingPlayer {
         this.blob = null;
         this._seekTarget = null;
         if (this.el && this.el.bar.parentNode) this.el.bar.parentNode.removeChild(this.el.bar);
-        if (this.el && this.el.caption && this.el.caption.parentNode) this.el.caption.parentNode.removeChild(this.el.caption);
+        for (const e of this.el ? [this.el.caption, this.el.touch] : []) if (e && e.parentNode) e.parentNode.removeChild(e);
         this.el = null;
         // undo starts here: nothing before the fork (or the recording) is in this painting's history
         const h = this.app.history;
@@ -980,7 +1179,10 @@ export class RecordingPlayer {
         const captionText = document.createElement('span');
         caption.appendChild(captionSwatch);
         caption.appendChild(captionText);
-        this.el = { bar, play, slider, time, view, fork, exp, close, caption, captionText, captionSwatch };
+        const touch = document.createElement('div');
+        touch.className = 'player-touch';
+        touch.hidden = true;
+        this.el = { bar, play, slider, time, view, fork, exp, close, caption, captionText, captionSwatch, touch };
 
         play.addEventListener('click', () => { if (this._playing) this.pause(); else this.play(); });
         slider.addEventListener('pointerdown', () => { this._dragging = true; });
@@ -996,6 +1198,7 @@ export class RecordingPlayer {
 
         const host = document.getElementById('mainframe') || document.body;
         host.appendChild(caption);
+        host.appendChild(touch);
         host.appendChild(bar);
     }
 

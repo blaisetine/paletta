@@ -1,4 +1,4 @@
-// CanvasSession (V2): one owner and several viewers over an in-memory Room, each person a real Device with a
+// CanvasSession: one owner and several viewers over an in-memory Room, each person a real Device with a
 // real layer panel. Messages go through a FIFO queue (JSON round trip, as on the wire) that the tests deliver
 // all at once, a few at a time, or up to a chosen message, to make operations concurrent.
 //

@@ -68,7 +68,7 @@ export async function studio() {
     const history = new History();
     const device = /** @type {any} */ (new Device());
     const g = /** @type {any} */ (globalThis);
-    g.app = { trace: noop, historyPrev: { enable: noop }, historyNext: { enable: noop }, layerPanel: lp, document: doc,
+    g.app = { historyPrev: { enable: noop }, historyNext: { enable: noop }, layerPanel: lp, document: doc,
               device, history, cleanBrushTool: { isDirty: noop }, colorPicker: {} };
     history.layerPanel = lp;
     Object.assign(device, { history, layerPanel: lp, canvas: element('canvas') });

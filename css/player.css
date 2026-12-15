@@ -2,12 +2,12 @@
    recording tiles of the gallery. */
 
 /* painting, the toolbar and the panels are off while a recording plays; a recording that teaches
-   (player-teach) shows its painter's toolbar, inert */
+   (player-teach) shows its painter's toolbar and the panels they used (the player opens them), inert */
 #mainframe.player-mode:not(.player-teach) #toolbar,
 #mainframe.player-mode #startButton,
 #mainframe.player-mode #collab-session-bar,
-#mainframe.player-mode .panel,
-#mainframe.player-mode #toolPopover {
+#mainframe.player-mode:not(.player-teach) .panel,
+#mainframe.player-mode:not(.player-teach) #toolPopover {
     display: none !important;
 }
 
@@ -238,4 +238,30 @@ body:has(#player-bar) #toasts {
     height: 16px;
     border-radius: 4px;
     box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.6);
+}
+
+/* where the painter's finger (or pen) is on a panel the player shows */
+.player-touch {
+    position: fixed;
+    z-index: 20;
+    width: 30px;
+    height: 30px;
+    margin: -15px 0 0 -15px;
+    border-radius: 50%;
+    box-sizing: border-box;
+    border: 2px solid rgba(255, 255, 255, 0.95);
+    background: rgba(255, 214, 102, 0.35);
+    box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.45), 0 0 10px rgba(255, 214, 102, 0.8);
+    pointer-events: none;
+    transition: transform 120ms ease-out;
+    transform: scale(1.35);
+}
+
+.player-touch.is-down {
+    transform: scale(1);
+    background: rgba(255, 214, 102, 0.6);
+}
+
+.player-touch[hidden] {
+    display: none;
 }

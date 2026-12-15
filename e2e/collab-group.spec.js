@@ -1,4 +1,4 @@
-// Painting together with three people (V2), end to end: a host and two guests in separate contexts,
+// Painting together with three people, end to end: a host and two guests in separate contexts,
 // meeting through the test server's MQTT broker (/mqtt) and linked in a full mesh over loopback.
 // Checks: two guests follow one link (the second waits for Allow while the first is asked) and first
 // see the host's canvas; three-way convergence; a guest's own canvas, read-only by default, then
@@ -308,7 +308,7 @@ test('a guest records its own canvas while viewing the host\'s: the host\'s stro
   const ops = await G1.page.evaluate(async () => {
     const { readRecording } = await import('/js/recording/recordingFile.js');
     const newest = (await app.storage.list()).filter(e => e.kind === 'recording')[0];
-    const rec = await readRecording(await app.storage.load(newest.id));
+    const rec = await readRecording((await app.storage.loadRecording(newest))[0]);
     return rec.ops.map(e => ({ kind: e.op.kind, id: e.op.id }));
   });
   expect(ops.some(o => o.kind === 'mark')).toBe(true);
@@ -362,7 +362,7 @@ test('recording with audio: everyone is told, group voices are mixed at once, pr
   const saved = await H.page.evaluate(async () => {
     const { readRecording } = await import('/js/recording/recordingFile.js');
     const newest = (await app.storage.list()).filter(e => e.kind === 'recording')[0];
-    const rec = await readRecording(await app.storage.load(newest.id));
+    const rec = await readRecording((await app.storage.loadRecording(newest))[0]);
     return { audio: !!rec.audio && rec.audio.size > 0, type: rec.header.audioType };
   });
   expect(saved.audio).toBe(true);

@@ -8,7 +8,6 @@ import { PaintTool } from '../js/tools/paintTools.js';
 import { setupPanel, stroke } from './helpers.js';
 import { SyncPeer, documentHash } from '../js/collab/sync.js';
 import { LayerActions } from '../js/collab/layerActions.js';
-import { wire } from '../js/collab/canvas.js';
 import { encodeProject } from '../js/projectFile.js';
 import { RecordingWriter, readRecording } from '../js/recording/recordingFile.js';
 import { ReplayEngine, RecordingPlayer, EventTrack } from '../js/recording/player.js';
@@ -47,9 +46,12 @@ function join(s, author) {
   return s;
 }
 
+// A stroke; `color` null: with the brush as it is (carrying the paint of the stroke before).
 function paint(s, { color, layerId, pts, size = 10, tool = PaintTool.BRUSH }) {
-  s.device.setBrushColor(color);
-  s.device.cleanBrush();
+  if (color !== null) {
+    s.device.setBrushColor(color);
+    s.device.cleanBrush();
+  }
   s.device.setMixing('paint');
   s.device.opacity = 100;
   s.doc.setActiveLayer(s.device.layers.find(l => l.ID === layerId));
@@ -76,7 +78,7 @@ async function recordSession({ dropUndo = false } = {}) {
     op.seq = ++seq;
     for (const p of peers) p.sync.applyNumbered(op);
     if (dropUndo && op.kind === 'undo') return;
-    writer.addOp(wire(op), t);
+    writer.addOp(op, t);
     timeline.push({ t, kind: op.kind, hash: hashOf(host) });
     t += 100 + (seq % 3) * 37;
   };
@@ -89,7 +91,7 @@ async function recordSession({ dropUndo = false } = {}) {
     layers: d.layers.map(l => ({ opacity: l.canonicalOpacity, blendMode: l.blendMode, visible: l.visible, locked: l.locked,
                                  colorBuffer: l.colorBuffer.slice(), ID: l.ID })) }, null);
   writer.start(project);
-  writer.addOp(wire(mark), 0);
+  writer.addOp(mark, 0);
   timeline.push({ t: 0, kind: 'mark', hash: hashOf(host) });
   t = 100;
 
@@ -215,7 +217,7 @@ describe('pre-roll snapshots', () => {
     const number = (op) => {
       op.seq = ++seq;
       host.sync.applyNumbered(op);
-      writer.addOp(wire(op), seq * 100);
+      writer.addOp(op, seq * 100);
       hashes.push(hashOf(host));
     };
     const mark = { kind: 'mark', id: host.sync.nextId() };
@@ -315,6 +317,81 @@ describe('pre-roll snapshots', () => {
   });
 });
 
+describe('strokes carrying paint (the carry: sync.js)', () => {
+  // The host paints stroke after stroke with the same brush, the guest's strokes come between some, one of the
+  // host's is undone from under later ones: the file leaves out the footprints a replay gets from the stroke before.
+  async function carrySession() {
+    const host = join(studio(), 'h'), d = host.device;
+    const L0 = d.layers[0].ID, L1 = d.layers[1].ID;
+    const writer = new RecordingWriter({ name: 'Carry', width: W, height: H, audio: false });
+    const peers = [host], hashes = [];
+    let seq = 0;
+    const number = (op) => {
+      op.seq = ++seq;
+      for (const p of peers) p.sync.applyNumbered(op);
+      writer.addOp(op, seq * 100);
+      hashes.push(hashOf(host));
+    };
+    number({ kind: 'mark', id: host.sync.nextId() });
+    const project = await encodeProject({ name: 'r', width: W, height: H, bgColor: d.bgColor,
+      layers: d.layers.map(l => ({ opacity: l.canonicalOpacity, blendMode: l.blendMode, visible: l.visible, locked: l.locked,
+                                   colorBuffer: l.colorBuffer.slice(), ID: l.ID })) }, null);
+    writer.start(project);
+    const guest = join(studio(), 'g');
+    await guest.device.loadStorageData(project);
+    peers.push(guest);
+    number(paint(host, { color: 0xc03020, layerId: L0, pts: [[4, 8], [90, 20]], size: 16 }));
+    const a2 = paint(host, { color: null, layerId: L0, pts: [[6, 30], [80, 10]], size: 16 });
+    number(a2);
+    number(paint(host, { color: null, layerId: L0, pts: [[90, 50], [10, 40]], size: 16 }));
+    number(paint(guest, { color: 0x2040c0, layerId: L0, pts: [[30, 0], [40, 63]], size: 12 }));
+    number(paint(host, { color: null, layerId: L0, pts: [[0, 60], [95, 35]], size: 16 }));      // after the guest's
+    number(paint(host, { color: null, layerId: L1, pts: [[20, 5], [70, 60]], size: 20 }));       // grown
+    number(paint(host, { color: null, layerId: L0, pts: [[50, 2], [55, 62]], size: 8, tool: PaintTool.KNIFE }));
+    number(paint(host, { color: null, layerId: L0, pts: [[10, 30], [85, 33]], size: 8 }));       // shrunk
+    number({ kind: 'undo', id: host.sync.nextId(), target: a2.id });                             // a2's later strokes again
+    number(paint(host, { color: null, layerId: L1, pts: [[5, 50], [60, 45]], size: 10 }));
+    expect(hashOf(guest)).toBe(hashOf(host));
+    return { blob: await writer.finish({ duration: (seq + 1) * 100 }), hashes };
+  }
+
+  it('leaves out the carried footprints, and replays, seeks and undoes to the host\'s pixels', async () => {
+    const { blob, hashes } = await carrySession();
+    const rec = await readRecording(blob);
+    const strokes = rec.ops.map(e => e.op).filter(op => op.kind === 'stroke');
+    expect(strokes.map(op => op.carried ? 'carried' : op.state.brushFootprint ? 'stored' : 'none'))
+      .toEqual(['none', 'carried', 'carried', 'none', 'stored', 'carried', 'carried', 'carried', 'carried']);
+    const p = studio();
+    const engine = new ReplayEngine(p.device, rec);
+    for (let i = 1; i <= hashes.length; i++) {
+      await engine.seek(i * 100);
+      expect(hashOf(p), `operation ${i}`).toBe(hashes[i - 1]);
+    }
+    expect(new Set(hashes).size).toBe(hashes.length);
+    // from snapshots (every few strokes): the carried strokes after one start from the carry it holds
+    const snaps = [];
+    await preroll(studio().device, rec, { options: { every: 3, msPerKB: 0 }, onSnapshot: (s) => snaps.push(s) });
+    expect(snaps.filter(s => s.carry && rec.ops[s.index] && rec.ops[s.index].op.carried).length).toBeGreaterThan(0);
+    const q = studio();
+    const fromSnaps = new ReplayEngine(q.device, rec);
+    for (const s of snaps) fromSnaps.addSnapshot(s.seg, s);
+    for (let i = hashes.length; i >= 1; i--) {
+      await fromSnaps.seek(i * 100);
+      expect(hashOf(q), `seek ${i}`).toBe(hashes[i - 1]);
+    }
+    // control: snapshots without their carry
+    const c = studio();
+    const bad = new ReplayEngine(c.device, rec);
+    for (const s of snaps) bad.addSnapshot(s.seg, { ...s, carry: null });
+    let differ = 0;
+    for (let i = hashes.length; i >= 1; i--) {
+      await bad.seek(i * 100);
+      if (hashOf(c) !== hashes[i - 1]) differ++;
+    }
+    expect(differ).toBeGreaterThan(0);
+  });
+});
+
 describe('recording player', () => {
   function fakeApp(p) {
     return { device: p.device, history: p.history, gallery: { current: { id: 5 } },
@@ -389,14 +466,14 @@ async function sitting(host, strokes, { events = [], start = null } = {}) {
   writer.start(await encodeProject({ name: 'recording', width: W, height: H, bgColor: d.bgColor,
     layers: d.layers.map(l => ({ opacity: l.canonicalOpacity, blendMode: l.blendMode, visible: l.visible, locked: l.locked,
                                  colorBuffer: l.colorBuffer.slice(), ID: l.ID })) }, null));
-  writer.addOp(wire(mark), 0);
+  writer.addOp(mark, 0);
   const timeline = [{ t: 0, hash: hashOf(host) }];
   t = 100;
   for (const st of strokes) {
     const op = paint(host, st);
     op.seq = ++seq;
     host.sync.applyNumbered(op);
-    writer.addOp(wire(op), t);
+    writer.addOp(op, t);
     timeline.push({ t, hash: hashOf(host) });
     t += 150;
   }

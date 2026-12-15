@@ -127,13 +127,6 @@
                         <label><input type="radio" name="settings-mixing" value="paint"> Paint (yellow + blue = green)</label>
                         <label><input type="radio" name="settings-mixing" value="light"> Light</label>
                     </fieldset>
-                    <fieldset id="settings-blending">
-                        <legend>Blending: paint the brush picks up</legend>
-                        <label><input type="radio" name="settings-blending" value="0"> Off: keeps its own colour</label>
-                        <label><input type="radio" name="settings-blending" value="2.5"> Low</label>
-                        <label><input type="radio" name="settings-blending" value="10"> Medium</label>
-                        <label><input type="radio" name="settings-blending" value="25"> High: takes on the paint it crosses</label>
-                    </fieldset>
                     <fieldset id="settings-pen">
                         <legend>Pen pressure</legend>
                         <label><input type="radio" name="settings-pen-curve" value="soft"> Soft</label>
@@ -146,6 +139,7 @@
                         <legend>Turning the device</legend>
                         <label><input type="checkbox" id="settings-view-rotate"> The painting turns with it and stays as large</label>
                     </fieldset>
+                    <button id="settings-reset" type="button" class="settings-reset">Reset settings</button>
                 </div>
             </div>
             <div id="collab" style="display:none" class="control panel collab-panel" role="dialog" aria-labelledby="collab-title">
@@ -283,6 +277,10 @@
                     <button id="toolPopover-close" class="panel-close" aria-label="Close" title="Close">×</button>
                 </div>
                 <div class="panel-body">
+                    <fieldset id="toolPopover-kinds" hidden>
+                        <legend id="toolPopover-kinds-legend">Brushes</legend>
+                        <div id="toolPopover-kind-chips" class="toolPopover-presets toolPopover-kinds" role="group" aria-labelledby="toolPopover-kinds-legend"></div>
+                    </fieldset>
                     <div class="value-swatch"><div id="toolPopover-dab" class="value-dab"></div></div>
                     <fieldset>
                         <legend>Size</legend>
@@ -293,7 +291,8 @@
                             <span class="toolPopover-unit">px</span>
                             <button type="button" class="toolPopover-step" data-value="size" data-step="1" aria-label="Larger">+</button>
                         </div>
-                        <div id="toolPopover-size-presets" class="toolPopover-presets"></div>
+                        <div id="toolPopover-sizes-caption" class="toolPopover-caption">sizes</div>
+                        <div id="toolPopover-size-presets" class="toolPopover-presets" role="group" aria-labelledby="toolPopover-sizes-caption"></div>
                     </fieldset>
                     <fieldset>
                         <legend>Opacity</legend>
@@ -305,6 +304,26 @@
                             <button type="button" class="toolPopover-step" data-value="opacity" data-step="1" aria-label="More opaque">+</button>
                         </div>
                         <div id="toolPopover-opacity-presets" class="toolPopover-presets"></div>
+                    </fieldset>
+                    <fieldset id="toolPopover-details" hidden>
+                        <legend id="toolPopover-details-legend">Round</legend>
+                        <div id="toolPopover-blending-row" class="toolPopover-row">
+                            <span id="toolPopover-blending-label" class="toolPopover-label" title="How much paint the brush picks up">Blending</span>
+                            <div id="toolPopover-blending" class="toolPopover-choices" role="group" aria-labelledby="toolPopover-blending-label"></div>
+                        </div>
+                        <div class="toolPopover-row">
+                            <span id="toolPopover-pressure-label" class="toolPopover-label" title="How much pen pressure widens the line">Pressure</span>
+                            <div id="toolPopover-pressure" class="toolPopover-choices" role="group" aria-labelledby="toolPopover-pressure-label"></div>
+                        </div>
+                        <div class="toolPopover-row">
+                            <span id="toolPopover-grain-label" class="toolPopover-label" title="How much of the paper's grain it catches">Grain</span>
+                            <div id="toolPopover-grain" class="toolPopover-choices" role="group" aria-labelledby="toolPopover-grain-label"></div>
+                        </div>
+                        <div class="toolPopover-row">
+                            <span id="toolPopover-edge-label" class="toolPopover-label" title="How soft its edge is">Edge</span>
+                            <div id="toolPopover-edge" class="toolPopover-choices" role="group" aria-labelledby="toolPopover-edge-label"></div>
+                        </div>
+                        <button id="toolPopover-reset" type="button" class="toolPopover-reset" disabled>Reset</button>
                     </fieldset>
                 </div>
             </div>
@@ -339,16 +358,16 @@
                     </section>
                     <section id="help-painting" class="help-page" role="tabpanel" aria-labelledby="help-tab-painting" hidden>
 <ul>
-<li><span class="help-icon" data-icon="brushTool" role="img" aria-label="Brush"></span> <b>Brush:</b> paints, and picks up the wet paint it crosses, mixing it like real paint.</li>
-<li><span class="help-icon" data-icon="pencilTool" role="img" aria-label="Pencil"></span> <b>Pencil:</b> a hard, even line.</li>
+<li><span class="help-icon" data-icon="brushTool" role="img" aria-label="Brush"></span> <b>Brush:</b> paints, and picks up the wet paint it crosses, mixing it like real paint. Tap it again to pick a brush (Round, Flat, Filbert, Blender, Detail, Dry brush); each has its own <b>Blending</b>, how much paint it picks up, <b>Grain</b>, how much it catches the paper's grain (the Dry brush only where you press), and <b>Edge</b>, how soft its edge is.</li>
+<li><span class="help-icon" data-icon="pencilTool" role="img" aria-label="Pencil"></span> <b>Pencil:</b> graphite, in grey whatever the colour. Tap it again to pick a pencil: 2H is light and fine, 6B dark and broad, Side shades with a soft edge. Softer pencils catch more of the paper's grain; press harder to fill it.</li>
 <li><span class="help-icon" data-icon="eraserTool" role="img" aria-label="Eraser"></span> <b>Eraser.</b></li>
 <li><span class="help-icon" data-icon="paletteKnifeTool" role="img" aria-label="Palette knife"></span> <b>Palette knife:</b> blends and smears the paint that is already there, without adding any. Press harder with a pen to pull the paint further.</li>
 <li><b>Size:</b> slide sideways on the tool: right for bigger, left for smaller. Tap the selected tool again for exact numbers.</li>
-<li><span class="help-icon" data-icon="opacityTool" role="img" aria-label="Opacity"></span> <b>Opacity:</b> slide sideways on it, or tap it for exact numbers. Each tool keeps its own size and opacity.</li>
+<li><span class="help-icon" data-icon="opacityTool" role="img" aria-label="Opacity"></span> <b>Opacity:</b> slide sideways on it, or tap it for exact numbers. Each tool keeps its own size and opacity, and each brush and pencil its own; a dot marks one you changed, and <b>Reset</b> puts it back.</li>
 <li><span class="help-icon" data-icon="cleanBrush" role="img" aria-label="Clean brush"></span> <b>Clean brush:</b> empties the paint the brush has picked up.</li>
 <li><span class="help-icon" data-icon="imageTool" role="img" aria-label="Picture"></span> <b>Picture:</b> puts a picture from your device on the painting.</li>
 <li><span class="help-icon" data-icon="historyPrev" role="img" aria-label="Undo"></span> <span class="help-icon" data-icon="historyNext" role="img" aria-label="Redo"></span> <b>Undo</b> and <b>redo</b>.</li>
-<li><span class="help-icon" data-icon="settings" role="img" aria-label="Settings"></span> <b>Settings:</b> how much paint the brush picks up (<b>Blending</b>), how colours mix, and what pen pressure changes.</li>
+<li><span class="help-icon" data-icon="settings" role="img" aria-label="Settings"></span> <b>Settings:</b> how colours mix, and what pen pressure changes.</li>
 <li><span class="help-icon" data-icon="collab" role="img" aria-label="Paint together"></span> <b>Paint together:</b> invite people to paint on this painting with you. Send them the link; when one taps it and joins, let them in. Tap an avatar at the top to see that person's canvas. Long-press (or right-click) your avatar for the microphone, camera, pointing, recording and your own canvas, or another person's avatar for a private call.</li>
 <li><span class="help-icon" data-icon="record" role="img" aria-label="Record"></span> <b>Record:</b> records your painting as you paint, with your voice if you tick <b>Include audio</b>. Tap it again to stop: the recording is saved in your gallery, where you can play it, continue from any moment, or export it as a video. While you record with audio, the microphone button at the top mutes you. In a session it records your own canvas, and everyone in the session is told.</li>
 </ul>

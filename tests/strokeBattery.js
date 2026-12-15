@@ -14,11 +14,19 @@ export function fnv(pixels) {
 
 // Strokes of 1–64 (×dpr) px that wander across and off the canvas, with constant, ramping or random
 // pressure (pressure changes size and opacity within a stroke), colour changes and brush cleaning.
-export function battery(makeDevice, tool, dpr, setup, ground) {
+// `light` scales the pen pressure (a light hand leaves a grainy tool's tooth partly empty).
+export function battery(makeDevice, tool, dpr, setup, ground, light = 1) {
   let seed = 7919 * (tool + 1) + dpr * 101;
   const rnd = (n) => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return (seed >>> 8) % n; };   // the low bits of this LCG cycle fast
   const { device, layer } = makeDevice(dpr, W, H);
+  // no grain and hard edges (the pencil's default preset has grain), what the goldens were made with; a case's
+  // setup gives its own
+  for (const t of [PaintTool.BRUSH, PaintTool.PENCIL]) { device.setGrain(t, 0); device.setEdge(t, 0); }
   if (setup) setup(device);
+  // the pencil's own colour and pressure size are its preset's in the app: pinned here to the brush colour and
+  // twice the size at full pressure, what the goldens were made with
+  device.setPencilColor(device.getBrushColor() & 0xffffff);
+  device.setPressureSize(PaintTool.PENCIL, 100);
   device.setPaintTool(tool);                                   // each tool has its own opacity: set this one's
   device.opacity = 100;
   layer.colorBuffer.fill(0xff3060c0);                          // an opaque ground for the brush to pick up
@@ -26,7 +34,7 @@ export function battery(makeDevice, tool, dpr, setup, ground) {
   const hashes = [];
   for (let k = 0; k < STROKES; k++) {
     if (tool === PaintTool.ERASER) layer.colorBuffer.fill(0xff3060c0);   // else the layer is soon all erased
-    if (rnd(3) === 0) device.setBrushColor(rnd(0x1000000));
+    if (rnd(3) === 0) { const c = rnd(0x1000000); device.setBrushColor(c); device.setPencilColor(c); }
     if (rnd(5) === 0) device.cleanBrush();
     device.opacity = rnd(4) === 0 ? 1 + rnd(100) : 100;
     const n = 1 + rnd(10), pts = [];
@@ -36,7 +44,7 @@ export function battery(makeDevice, tool, dpr, setup, ground) {
       if (rnd(4)) { x += rnd(41) - 20; y += rnd(41) - 20; }    // some samples repeat the position
     }
     const mode = rnd(3), p0 = (1 + rnd(100)) / 100;
-    const pressure = mode === 0 ? () => 0.5 : mode === 1 ? (i) => Math.min(1, p0 + i * 0.07) : () => (1 + rnd(100)) / 100;
+    const pressure = mode === 0 ? () => 0.5 * light : mode === 1 ? (i) => Math.min(1, p0 + i * 0.07) * light : () => (1 + rnd(100)) / 100 * light;
     const size = 1 + rnd(64);
     if (rnd(8) === 0) {                                          // a cancelled stroke first: it must leave no trace
       device.setPaintTool(tool); device.setBrushSize(tool, size);
@@ -60,6 +68,20 @@ const STRIPES = [0xff1e14dc, 0xff00d7ff, 0xffc83c1e, 0, 0x80406080];
 const stripes = (px) => { for (let i = 0; i < px.length; i++) px[i] = STRIPES[Math.floor((i % W) / 20) % STRIPES.length]; };
 for (const dpr of [1, 2]) CASES.push({ key: `knife@${dpr}`, tool: PaintTool.KNIFE, dpr, ground: stripes });
 
+// Presets with grain and soft edges (phase 2): the brush's and the pencil's textured rasterizers, [grain, edge]
+// in percent, at a light hand; the pencils with their dabs spaced, as they paint.
+for (const dpr of [1, 2]) {
+  CASES.push({ key: `brushGrain@${dpr}`, tool: PaintTool.BRUSH, dpr, texture: [100, 0], light: 0.3 });
+  CASES.push({ key: `brushSoft@${dpr}`, tool: PaintTool.BRUSH, dpr, texture: [0, 50] });
+  CASES.push({ key: `brushGrainSoft@${dpr}`, tool: PaintTool.BRUSH, dpr, texture: [50, 25], light: 0.3, mixing: 'light' });
+  CASES.push({ key: `graphite@${dpr}`, tool: PaintTool.PENCIL, dpr, texture: [75, 0], light: 0.3, spaced: true });
+  CASES.push({ key: `graphiteSide@${dpr}`, tool: PaintTool.PENCIL, dpr, texture: [100, 50], light: 0.3, spaced: true });
+}
+
 // The fixture's hashes for one case, rendered on Devices made by `makeDevice(dpr, W, H)`.
 export const runCase = (makeDevice, c) =>
-  battery(makeDevice, c.tool, c.dpr, (d) => { d.dabSpacing = false; if (c.mixing) d.setMixing(c.mixing); }, c.ground);
+  battery(makeDevice, c.tool, c.dpr, (d) => {
+    d.dabSpacing = !!c.spaced;
+    if (c.mixing) d.setMixing(c.mixing);
+    if (c.texture) { d.setGrain(c.tool, c.texture[0]); d.setEdge(c.tool, c.texture[1]); }
+  }, c.ground, c.light);

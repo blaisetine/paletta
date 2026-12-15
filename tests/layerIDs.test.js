@@ -23,33 +23,6 @@ describe('layer IDs', () => {
     const decoded = await decodeProject(blob);
     expect(decoded.layers.map(l => l.id)).toEqual(before);
   });
-
-  it('a file without layerIDs in META assigns unique IDs on load', async () => {
-    // Simulate an old file: encode, strip layerIDs from the META JSON, re-wrap.
-    const { doc } = setupPanel(2);
-    const blob = await encodeProject({ name: 'x', width: doc.width, height: doc.height,
-                                       bgColor: 0xffffffff, layers: doc.layers }, null);
-    // Patch the META chunk: parse, remove layerIDs, re-encode.
-    const bytes = new Uint8Array(await blob.arrayBuffer());
-    const view = new DataView(bytes.buffer);
-    const metaLen = view.getUint32(12, true);
-    const meta = JSON.parse(new TextDecoder().decode(bytes.subarray(16, 16 + metaLen)));
-    delete meta.layerIDs;
-    const newMeta = new TextEncoder().encode(JSON.stringify(meta));
-    const out = new Uint8Array(bytes.length - metaLen + newMeta.length);
-    out.set(bytes.subarray(0, 12));
-    new DataView(out.buffer).setUint32(12, newMeta.length, true);
-    out.set(newMeta, 16);
-    out.set(bytes.subarray(16 + metaLen), 16 + newMeta.length);
-    // Fix the META chunk CRC.
-    const { crc32 } = await import('../js/projectFile.js');
-    const crcVal = crc32(out.subarray(16, 16 + newMeta.length), crc32(out.subarray(8, 12)));
-    new DataView(out.buffer).setUint32(16 + newMeta.length, crcVal, true);
-    const decoded = await decodeProject(new Blob([out]));
-    expect(decoded.layers.length).toBe(2);
-    expect(decoded.layers.every(l => typeof l.id === 'number')).toBe(true);
-    expect(decoded.layers[0].id).not.toBe(decoded.layers[1].id);
-  });
 });
 
 describe('canonicalOpacity', () => {

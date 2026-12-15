@@ -21,11 +21,6 @@ describe('color conversions (C7, C8)', () => {
       expect(bad.slice(0, 3)).toEqual([]);
     });
   }
-  it('cmyk2rgb', () => {
-    expect([utils.cmyk2rgb({ c: 0, m: 0, y: 0, k: 0 }), utils.cmyk2rgb({ c: 0, m: 0, y: 0, k: 100 }), utils.cmyk2rgb({ c: 100, m: 0, y: 0, k: 0 })])
-      .toEqual([0xffffff, 0, 0x00ffff]);
-  });
-  it('fmod', () => { expect([utils.fmod(5, 3), utils.fmod(-1, 3)]).toEqual([2, 2]); });
   it.each([['rgb(1, 2, 3)', '#010203'], ['rgba(1,2,3,0.5)', '#010203'], ['hsl(90, 50%, 50%)', '#80bf40'],
            ['hsla(0, 100%, 50%, 0.3)', '#ff0000'], ['hsl(120,100,25)', '#008000']])('csscolor2hex(%s)', (css, hex) => {
     expect(utils.csscolor2hex(css)).toBe(hex);

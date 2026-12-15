@@ -48,8 +48,46 @@ test.describe('settings', () => {
                picker: app.colorPicker.colorHSV.h, swatch: app.colorPicker.getSwatches()[2],
                image: app.reference.file instanceof Blob, view: app.reference.cvTransform, size: [box.width, box.height] };
     });
-    expect(r).toEqual({ brush: 40, eraser: 12, pencil: 4, opacity: 55, color: 0x00ff00, picker: 120, swatch: '#00ff00',
+    expect(r).toEqual({ brush: 40, eraser: 12, pencil: 3, opacity: 55, color: 0x00ff00, picker: 120, swatch: '#00ff00',
                         image: true, view: { tx: 5, ty: 6, s: 1.5, r: 0.25 }, size });
+  });
+
+  test('Reset settings, once confirmed, puts the settings and the tools back to how Paletta starts, remembered so', async ({ page }) => {
+    await boot(page);
+    await page.evaluate(() => { app.gallery.open(); app.gallery.__newProject(); });
+    const state = () => page.evaluate(() => ({ settings: { ...app.settings.values }, brush: app.device.getBrushSize(0), knife: app.device.getBrushSize(5),
+                                               opacity: app.device.getBrushOpacity(0), knifeOpacity: app.device.getBrushOpacity(5),
+                                               loading: app.device.loading, presets: app.presets.toJSON(),
+                                               color: app.device.getBrushColor() & 0xffffff }));
+    const fresh = await state();
+    await page.evaluate(() => {
+      app.presets.select(1, '6b');                                             // the pencil
+      app.device.setBrushSize(0, 50); app.device.setBrushSize(5, 9);           // the brush, the palette knife
+      app.device.setBrushOpacity(30, 0); app.device.setBrushOpacity(90, 5);
+      app.device.setBlending(25);                                              // the brush's (its preset's)
+      app.colorPicker.setColor(0x336699);
+      app.settings.open();
+    });
+    await expect(page.locator('#settings input[name="settings-blending"]')).toHaveCount(0);   // no longer a setting
+    await page.locator('#settings input[name="settings-pen-curve"][value="firm"]').check();
+    await page.locator('#settings-pen-size').uncheck();
+    const changed = await state();
+    expect(changed.settings).toMatchObject({ 'pen.curve': 'firm', 'pen.size': false });
+    expect(changed.presets).toEqual({ 0: { selected: 'round', edits: { round: { size: 50, opacity: 30, blending: 25 } } }, 1: { selected: '6b', edits: {} } });
+    // asked first: nothing changes until Reset is pressed in the message
+    await page.locator('#settings-reset').click();
+    const ask = page.locator('.toast', { hasText: 'back to how Paletta starts?' });
+    await expect(ask).toBeVisible();
+    expect(await state()).toEqual(changed);
+    await ask.locator('button', { hasText: 'Reset' }).click();
+    await expect(page.locator('.toast', { hasText: 'Settings reset.' })).toBeVisible();
+    expect(await state()).toEqual({ ...fresh, color: 0x336699 });            // the colour is a choice, not a setting: it stays
+    expect(fresh.presets).toEqual({ 0: { selected: 'round', edits: {} }, 1: { selected: 'hb', edits: {} } });
+    await expect(page.locator('#settings-pen-size')).toBeChecked();
+    await page.waitForTimeout(800);                                          // writes are debounced
+    await boot(page);
+    await page.evaluate(() => { app.gallery.open(); app.gallery.__newProject(); });
+    expect(await state()).toEqual({ ...fresh, color: 0x336699 });
   });
 
   test('malformed remembered values fall back to the defaults', async ({ page }) => {
@@ -63,13 +101,13 @@ test.describe('settings', () => {
       await app.storage.setSetting('pen.curve', 'extreme');
       await app.storage.setSetting('pen.size', 'yes');
       await app.storage.setSetting('brush.mixing', 'oil');
-      await app.storage.setSetting('brush.blending', 400);
+      await app.storage.setSetting('tool.presets', { 0: { selected: 'round', edits: { round: { blending: 400 } } }, 1: { selected: 'hb', edits: {} } });
     });
     await boot(page);
     expect(await page.evaluate(() => ({ brush: app.device.getBrushSize(0), opacity: app.device.getBrushOpacity(),
       color: app.device.getBrushColor() & 0xffffff, swatches: app.colorPicker.getSwatches().filter(Boolean).length,
       curve: app.device.penCurve, penSize: app.device.pressureSize, mixing: app.device.mixing, loading: app.device.loading })))
-      .toEqual({ brush: 24, opacity: 100, color: 0, swatches: 0, curve: 1, penSize: true, mixing: 'paint', loading: 1638 });   // the medium curve and Low blending are the defaults
+      .toEqual({ brush: 24, opacity: 100, color: 0, swatches: 0, curve: 1, penSize: true, mixing: 'paint', loading: 1638 });   // the medium curve and the Round brush's Low blending are the defaults
   });
 
   test('a resize refits the automatic view and keeps a zoomed one reachable; the new-painting size follows', async ({ page }) => {
@@ -127,7 +165,7 @@ test.describe('settings', () => {
     // an average Apple Pencil touch) adds (1/2)^2 = 1/4 of the size and full pressure doubles it; both at full opacity
     const widths = await page.evaluate(() => {
       const d = app.device, canvas = d.canvas, r = canvas.getBoundingClientRect(), s = d.cvTransform.s;
-      d.setPaintTool(1); d.setBrushSize(1, 24); d.setBrushColor(0x000000); d.setBrushOpacity(100);
+      d.setPaintTool(1); d.setBrushSize(1, 24); d.setBrushColor(0x000000); d.setBrushOpacity(100); d.setPressureSize(1, 100);
       const send = (type, x, y, pressure) => canvas.dispatchEvent(new PointerEvent(type, {
         pointerId: 7, pointerType: 'pen', isPrimary: true, clientX: r.left + x * s, clientY: r.top + y * s,
         pressure, buttons: type === 'pointerup' ? 0 : 1, bubbles: true, cancelable: true, composed: true }));
@@ -150,7 +188,7 @@ test.describe('settings', () => {
     expect(await page.evaluate(() => ({ values: app.settings.values, curve: app.device.penCurve,
       size: app.device.pressureSize, opacity: app.device.pressureOpacity,
       checked: document.querySelector('input[name="settings-pen-curve"]:checked').value })))
-      .toEqual({ values: { 'brush.mixing': 'paint', 'brush.blending': 2.5, 'pen.curve': 'firm', 'pen.size': true, 'pen.opacity': false, 'view.rotate': true }, curve: 2, size: true, opacity: false, checked: 'firm' });
+      .toEqual({ values: { 'brush.mixing': 'paint', 'pen.curve': 'firm', 'pen.size': true, 'pen.opacity': false, 'view.rotate': true }, curve: 2, size: true, opacity: false, checked: 'firm' });
   });
 
   test('brush mixing: yellow over blue is green in Paint, a grey in Light; the choice is remembered', async ({ page }) => {
@@ -163,8 +201,10 @@ test.describe('settings', () => {
         buttons: type === 'pointerup' ? 0 : 1, bubbles: true, cancelable: true, composed: true }));
       const line = (x0, x1, y) => { send('pointerdown', x0, y); for (let x = x0 + 5; x <= x1; x += 5) send('pointermove', x, y); send('pointerup', x1, y); };
       d.setBrushOpacity(100);
-      d.setPaintTool(1); d.setBrushSize(1, 60); d.setBrushColor(0x0000ff);          // blue (0xRRGGBB)
-      for (let y = 260; y <= 340; y += 20) line(250, 550, y);
+      // a blue band, 60 px lines from x 250 to 550 at y 260 to 340 (laid straight into the layer: the pencil draws graphite)
+      const band = d.layers[d.activeLayerIndex], BW = d.canvasWidth;
+      for (let y = 230; y < 370; y++) for (let x = 220; x < 580; x++) band.colorBuffer[x + y * BW] = 0xffff0000;
+      band.tiles.fill(1); d.backBufferValid = false;
       d.setPaintTool(0); d.setBrushSize(0, 40); d.setBrushColor(0xffff00);          // yellow
       line(150, 520, 300);
       const px = d.layers[d.activeLayerIndex].colorBuffer, W = d.canvasWidth, sum = [0, 0, 0];
@@ -191,45 +231,5 @@ test.describe('settings', () => {
     await boot(page);
     expect(await page.evaluate(() => [app.device.mixing, document.querySelector('input[name="settings-mixing"]:checked').value]))
       .toEqual(['light', 'light']);
-  });
-
-  test('blending: Low by default; High applies at once, takes up the blue sooner, and is remembered', async ({ page }) => {
-    // a yellow stroke from blank canvas into a blue band; how far into the band it stays more yellow than blue
-    const reach = () => page.evaluate(() => {
-      const d = app.device, canvas = d.canvas, r = canvas.getBoundingClientRect(), s = d.cvTransform.s;
-      const send = (type, x, y) => canvas.dispatchEvent(new PointerEvent(type, {
-        pointerId: 3, pointerType: 'mouse', isPrimary: true, clientX: r.left + x * s, clientY: r.top + y * s,
-        buttons: type === 'pointerup' ? 0 : 1, bubbles: true, cancelable: true, composed: true }));
-      const line = (x0, x1, y) => { send('pointerdown', x0, y); for (let x = x0 + 5; x <= x1; x += 5) send('pointermove', x, y); send('pointerup', x1, y); };
-      d.setBrushOpacity(100);
-      d.setPaintTool(1); d.setBrushSize(1, 60); d.setBrushColor(0x0000ff);
-      for (let y = 260; y <= 340; y += 20) line(250, 550, y);
-      d.setPaintTool(0); d.setBrushSize(0, 40); d.setBrushColor(0xffff00);
-      line(150, 520, 300);
-      // the band starts at x = 220 (a 60 px line from 250); count until the stroke is nearer blue than yellow
-      const px = d.layers[d.activeLayerIndex].colorBuffer, W = d.canvasWidth;
-      const dist = (c, [r, g, b]) => Math.hypot((c & 255) - r, ((c >> 8) & 255) - g, ((c >> 16) & 255) - b);
-      let x = 200;
-      while (x < 520 && dist(px[x + 300 * W], [255, 255, 0]) < dist(px[x + 300 * W], [0, 0, 255])) x++;
-      return x - 200;
-    });
-    await boot(page);
-    await page.evaluate(() => { app.gallery.open(); app.gallery.__newProject(); });
-    await page.locator('#toolbar-settings').click();
-    await expect(page.locator('input[name="settings-blending"][value="2.5"]')).toBeChecked();
-    await page.locator('#settings-close').click();
-    const low = await reach();
-    await page.locator('#toolbar-settings').click();
-    await page.locator('#settings label', { hasText: 'High' }).click();
-    await page.locator('#settings-close').click();
-    expect(await page.evaluate(() => app.device.loading)).toBe(16384);
-    await page.evaluate(() => { app.gallery.open(); app.gallery.__newProject(); });
-    const high = await reach();
-    expect(high, `low ${low}, high ${high}`).toBeLessThan(low);
-
-    await page.waitForTimeout(800);                          // writes are debounced
-    await boot(page);
-    expect(await page.evaluate(() => [app.device.loading, document.querySelector('input[name="settings-blending"]:checked').value]))
-      .toEqual([16384, '25']);
   });
 });

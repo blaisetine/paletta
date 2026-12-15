@@ -4,7 +4,7 @@
 // code, Allow), avatars on both sides, the avatar menus, that simultaneous strokes and layer changes
 // converge, per-person undo, pointing without pixels, voice and camera with Chromium's fake devices,
 // recording only after the guest agrees, rejoining with the same link without duplicates, and Keep a
-// copy after the end. Two people in a V2 Room: the guest views the host's canvas ('h'); avatars are
+// copy after the end. Two people in a Room: the guest views the host's canvas ('h'); avatars are
 // #collab-me-avatar and #collab-avatar-<pid>.
 import { test, expect } from '@playwright/test';
 

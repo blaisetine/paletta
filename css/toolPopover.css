@@ -10,6 +10,7 @@
     font: 14px/1.4 sans-serif;
     display: flex;
     flex-direction: column;
+    max-height: 100vh;
 }
 
 #toolPopover .panel-header {
@@ -18,6 +19,8 @@
 
 #toolPopover .panel-body {
     padding: 8px 12px 4px;
+    min-height: 0;
+    overflow-y: auto;       /* a short window: the presets and details scroll, the header stays */
 }
 
 #toolPopover fieldset {
@@ -39,6 +42,10 @@
     display: flex;
     align-items: center;
     gap: 6px;
+}
+
+.toolPopover-row[hidden] {
+    display: none;
 }
 
 .toolPopover-row .inputtext {
@@ -82,6 +89,76 @@
 .toolPopover-preset[aria-pressed="true"] {
     background: #5b7a2a;
     border-color: #83994c;
+}
+
+.toolPopover-caption {
+    margin-top: 2px;
+    color: #c8c8c8;
+    font-size: 12px;
+}
+
+.toolPopover-caption + .toolPopover-presets {
+    margin-top: 2px;
+}
+
+/* the brush and pencil presets: one row; a dot on one whose values were changed */
+.toolPopover-kinds {
+    flex-wrap: nowrap;
+    margin-top: 2px;
+}
+
+.toolPopover-kind {
+    position: relative;
+    flex: 1 1 auto;
+    padding: 0 4px;
+}
+
+.toolPopover-kind[data-modified="true"]::after {
+    content: '';
+    position: absolute;
+    top: 4px;
+    right: 4px;
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: #f0c040;
+}
+
+.toolPopover-label {
+    flex: none;
+    width: 64px;
+    font-size: 13px;
+}
+
+.toolPopover-choices {
+    display: flex;
+    flex: 1;
+    gap: 4px;
+    margin: 2px 0;
+}
+
+.toolPopover-choice {
+    flex: 1 1 auto;
+    min-width: 40px;
+    padding: 0 2px;
+}
+
+.toolPopover-reset {
+    display: block;
+    margin: 4px 0 0 auto;
+    height: 36px;
+    padding: 0 12px;
+    border: 1px solid #6a6a6a;
+    border-radius: 8px;
+    background: #3a3a3a;
+    color: #ffffff;
+    font: 14px sans-serif;
+    cursor: pointer;
+}
+
+.toolPopover-reset:disabled {
+    opacity: 0.4;
+    cursor: default;
 }
 
 /* a dab on a checkerboard, centred, cut at the edge when larger */
@@ -160,7 +237,8 @@
     margin-bottom: 4px;
 }
 
-#toolPopover.is-sheet .toolPopover-presets {
+#toolPopover.is-sheet .toolPopover-presets,
+#toolPopover.is-sheet .toolPopover-choices {
     gap: 2px;
 }
 

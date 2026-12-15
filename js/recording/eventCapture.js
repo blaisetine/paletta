@@ -7,8 +7,17 @@
 //        window (CSS px), the transform's own translation and whether it is the automatic fit (1) or the painter's (0)
 //   [t, 'u', action, …values]        the toolbar and the brush:
 //        'tool' paintTool · 'color' rgb · 'size' paintTool size · 'opacity' paintTool opacity · 'mixing' mode ·
-//        'blending' percent · 'clean' · 'layer' index · 'tap' buttonId · 'open' buttonId · 'close' buttonId ·
-//        'toolbar' visible · 'scroll' the toolbar's scroll offset (px)
+//        'blending' percent · 'pressureSize' paintTool percent · 'grain' paintTool percent · 'edge' paintTool percent ·
+//        'clean' · 'preset' paintTool id: a brush or pencil
+//        preset picked · 'presetReset' paintTool id: a preset back to its defaults · 'presetsReset': every preset
+//        (Reset settings). The values a preset sets (size, opacity…) follow its event, at the same time. · 'layer' index · 'tap' buttonId · 'open' buttonId · 'close' buttonId ·
+//        'toolbar' visible · 'scroll' the toolbar's scroll offset (px) · 'touch' panel x y phase: a finger (or the
+//        pen, the mouse) on an open panel, panel its toolbar buttonId, x, y from its top left (CSS px), phase 0 down,
+//        1 move, 2 up · 'popup' kind index: the layer panel's 'blend' or 'opacity' popup for a layer, or none (null)
+//        · 'pick' h s v: the colour panel showing a colour (a drag on the wheel previews it, 'color' comes when
+//        the finger lifts) · 'slide' percent: its opacity slider · 'layerScroll' the layer list's scroll offset (px)
+//        · 'popoverScroll' the size panel's own scroll offset (px): a short window scrolls its presets and details.
+//        'open' 'toolPopover' comes with the tool it shows, and its scroll then.
 //   [t, 'p', type, id, pointerType, x, y, pressure, tiltX, tiltY, buttons]
 //        a pointer sample (each coalesced one): type 0 down, 1 move, 2 up, 3 cancel; pointerType 0 mouse, 1 pen,
 //        2 touch; x, y on the window (CSS px). Moves with no button down (hovering) are left out. The values
@@ -27,7 +36,9 @@ const VIEW_EVERY_MS = 33;           // a view gesture is kept at about 30 per se
 const MERGE_MS = 33;                // a value dragged (a colour, a size) keeps its last value per interval
 const POINTER_TYPES = { mouse: 0, pen: 1, touch: 2 };
 const POINTER_KINDS = { pointerdown: 0, pointermove: 1, pointerup: 2, pointercancel: 3 };
-const MERGED = new Set(['color', 'size', 'opacity', 'blending', 'scroll']);
+const MERGED = new Set(['color', 'pick', 'size', 'opacity', 'blending', 'pressureSize', 'grain', 'edge', 'scroll', 'slide', 'layerScroll',
+                        'popoverScroll', 'touch']);
+const PER_TOOL = new Set(['size', 'opacity', 'pressureSize', 'grain', 'edge']);     // merged only with a value for the same tool
 
 const now = () => performance.now();
 const mods = (e) => (e.shiftKey ? 1 : 0) | (e.ctrlKey ? 2 : 0) | (e.altKey ? 4 : 0) | (e.metaKey ? 8 : 0);
@@ -58,6 +69,7 @@ export function uiState(app) {
         opacities: Array.from(d.toolOpacity || [], (v) => (v === undefined ? null : v)),
         mixing: d.mixing,
         blending: Math.round((d.loading || 0) * 1000 / 0x10000) / 10,
+        presets: app.presets ? app.presets.toJSON() : null,    // what each preset holds, and the one picked per tool
         layer: active,
         toolbar: !!tb.__visible,
         order: typeof tb.__order === 'function' ? tb.__order() : null,     // where its buttons are, for a replay
@@ -75,8 +87,11 @@ export class EventCapture {
         this._viewAt = -Infinity;
         this._viewTimer = 0;
         this.started = 0;
+        this._at = null;            // the time of the events being made (see _together), else now
         this.state = null;
         this.viewport = null;
+        this._merge = new Map();    // action → its last event, while a value dragged may still go into it
+        this._touches = new Map();  // pointerId → {el, id}: a press that began on a panel
     }
 
     get running() { return this._undo.length > 0; }
@@ -88,6 +103,8 @@ export class EventCapture {
         if (this.running) return;
         const app = this.app, d = app.device, tb = app.toolbar, self = this;
         this.log = new EventLog();
+        this._merge = new Map();
+        this._touches = new Map();
         this.started = now();
         this.state = uiState(app);
         this.viewport = { w: window.innerWidth, h: window.innerHeight, dpr: window.devicePixelRatio || 1 };
@@ -140,15 +157,69 @@ export class EventCapture {
             self.ui('blending', percent);
             return orig.apply(this, arguments);
         });
+        this._wrap(d, 'setPressureSize', (orig) => function (tool, percent) {
+            self.ui('pressureSize', tool, percent);
+            return orig.apply(this, arguments);
+        });
+        this._wrap(d, 'setGrain', (orig) => function (tool, percent) {
+            self.ui('grain', tool, percent);
+            return orig.apply(this, arguments);
+        });
+        this._wrap(d, 'setEdge', (orig) => function (tool, percent) {
+            self.ui('edge', tool, percent);
+            return orig.apply(this, arguments);
+        });
         this._wrap(d, 'cleanBrush', (orig) => function () {
             self.ui('clean');
             return orig.apply(this, arguments);
         });
+        if (app.presets) {
+            this._wrap(app.presets, 'select', (orig) => function (tool, id) {
+                if (!this.preset(tool, id)) return orig.apply(this, arguments);
+                return self._together(['preset', tool, id], () => orig.apply(this, arguments));
+            });
+            this._wrap(app.presets, 'reset', (orig) => function (tool, id = this.selected[tool]) {
+                if (!this.preset(tool, id)) return orig.apply(this, arguments);
+                return self._together(['presetReset', tool, id], () => orig.apply(this, arguments));
+            });
+            this._wrap(app.presets, 'resetAll', (orig) => function () {
+                return self._together(['presetsReset'], () => orig.apply(this, arguments));
+            });
+        }
         if (d.layerPanel) {
             this._wrap(d.layerPanel, 'setActiveLayer', (orig) => function (index) {
                 self.ui('layer', index);
                 return orig.apply(this, arguments);
             });
+        }
+        this._wrap(app.colorPicker, '__updateRGBControls', (orig) => function () {
+            const hsv = this.colorHSV;
+            if (hsv) self.ui('pick', hsv.h, hsv.s, hsv.v);
+            return orig.apply(this, arguments);
+        });
+        const lp = d.layerPanel;
+        if (lp) {
+            this._wrap(lp, '__openPopup', (orig) => function (popup, index) {
+                const r = orig.apply(this, arguments);
+                self.ui('popup', popup === this.blendPopup ? 'blend' : 'opacity', index);
+                return r;
+            });
+            this._wrap(lp, 'closePopup', (orig) => function () {
+                if (this.popup) self.ui('popup', null);
+                return orig.apply(this, arguments);
+            });
+            this._wrap(lp, '__renderOpacitySlider', (orig) => function (opacity) {
+                self.ui('slide', (opacity * 100 + 0x8000) >> 16);
+                return orig.apply(this, arguments);
+            });
+            if (lp.pageSlider) {
+                this._wrap(lp.pageSlider, '__setScroll', (orig) => function (offset) {
+                    const before = this.scrollOffset;
+                    const r = orig.apply(this, arguments);
+                    if (this.scrollOffset !== before) self.ui('layerScroll', this.scrollOffset);
+                    return r;
+                });
+            }
         }
         if (tb.pageSlider) {
             this._wrap(tb.pageSlider, '__setScroll', (orig) => function (offset) {
@@ -159,13 +230,18 @@ export class EventCapture {
             });
         }
         if (app.toolPopover) {
-            const pop = app.toolPopover;
+            const pop = app.toolPopover, body = pop.body;
+            const scrolled = () => self.ui('popoverScroll', Math.round(body.scrollTop));
             this._wrap(pop, 'open', (orig) => function (tool) {
-                const was = this.isOpen;
+                const was = this.isOpen, before = this.paintTool;
                 const r = orig.apply(this, arguments);
-                if (!was && this.isOpen) self.ui('open', 'toolPopover', this.paintTool);
+                if (this.isOpen && (!was || this.paintTool !== before)) {
+                    self.ui('open', 'toolPopover', this.paintTool);
+                    if (body) scrolled();
+                }
                 return r;
             });
+            if (body) this._listen('scroll', (e) => { if (e.target === body) scrolled(); });
         }
 
         this._listen('pointerdown', (e) => this._pointer(e));
@@ -196,16 +272,42 @@ export class EventCapture {
         return this.log;
     }
 
-    /** A toolbar or brush event now. */
+    /**
+     * A toolbar or brush event now. A value dragged goes into its event from less than MERGE_MS before (the
+     * pointer samples and other events in between notwithstanding), so it is kept about 30 times a second.
+     */
     ui(action, ...values) {
-        const t = now(), last = this.log.lastOther();
-        if (MERGED.has(action) && last && last[1] === 'u' && last[2] === action && t - last[0] < MERGE_MS &&
-                    (action === 'color' || action === 'blending' || action === 'scroll' || last[3] === values[0])) {
+        const t = this._at ?? now(), last = this._merge.get(action);
+        if (last && t - last[0] < MERGE_MS && this._merges(action, last, values)) {
             last.length = 3;
             last.push(...values);
             return;
         }
-        this._push([t, 'u', action, ...values]);
+        const e = [t, 'u', action, ...values];
+        if (MERGED.has(action)) this._merge.set(action, e);
+        this._push(e);
+    }
+
+    /**
+     * `action` now, then what fn() makes, at the same time: a preset's values come with its event (a player
+     * names the preset, not its values). Values dragged before or after are not merged into them.
+     */
+    _together(action, fn) {
+        this._merge.clear();
+        this._at = now();
+        this.ui(...action);
+        try {
+            return fn();
+        } finally {
+            this._at = null;
+            this._merge.clear();
+        }
+    }
+
+    _merges(action, last, values) {
+        if (PER_TOOL.has(action)) return last[3] === values[0];
+        if (action === 'touch') return last[3] === values[0] && last[6] === 1 && values[3] === 1;  // moves on one panel
+        return true;
     }
 
     // ── internals ────────────────────────────────────────────────────────────
@@ -251,12 +353,29 @@ export class EventCapture {
     _pointer(e) {
         const type = POINTER_KINDS[e.type];
         if (type === 1 && !e.buttons) return;
+        this._panelTouch(e, type);
         const pt = POINTER_TYPES[e.pointerType] ?? 0;
         const samples = (type === 1 && e.getCoalescedEvents) ? e.getCoalescedEvents() : [];
         for (const s of samples.length ? samples : [e]) {
             this.log.pointer(s.timeStamp || e.timeStamp || now(), type, e.pointerId, pt, s.clientX, s.clientY,
                              s.pressure || 0, s.tiltX || 0, s.tiltY || 0, e.buttons);
         }
+    }
+
+    /** A press on an open panel, and its moves until it lifts: where, on the panel, for a player to show. */
+    _panelTouch(e, type) {
+        let touch = this._touches.get(e.pointerId);
+        if (type === 0) {
+            const pm = this.app.panels;
+            const p = pm && pm.panels && pm.panels.find((q) => q.isOpen && q.el.contains(e.target));
+            const id = p && p.owner && p.owner.widget && p.owner.widget.buttonId;
+            touch = id ? { el: p.el, id } : null;
+            if (touch) this._touches.set(e.pointerId, touch);
+        }
+        if (!touch) return;
+        if (type >= 2) this._touches.delete(e.pointerId);
+        const r = touch.el.getBoundingClientRect();
+        this.ui('touch', touch.id, Math.round(e.clientX - r.left), Math.round(e.clientY - r.top), Math.min(type, 2));
     }
 
     _key(e, type) {

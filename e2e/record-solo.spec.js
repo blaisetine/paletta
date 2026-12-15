@@ -114,7 +114,7 @@ test('recording alone with audio: the same dialog and bar as in a session, mute,
   const saved = await page.evaluate(async () => {
     const { readRecording } = await import('/js/recording/recordingFile.js');
     const newest = (await app.storage.list()).filter(e => e.kind === 'recording')[0];
-    const rec = await readRecording(await app.storage.load(newest.id));
+    const rec = await readRecording((await app.storage.loadRecording(newest))[0]);
     return { audio: !!rec.audio && rec.audio.size > 0, type: rec.header.audioType,
              kinds: rec.ops.map(e => e.op.kind) };
   });
@@ -161,7 +161,7 @@ test('a recording alone without audio: no microphone, no mute button; Cancel in 
   const audio = await page.evaluate(async () => {
     const { readRecording } = await import('/js/recording/recordingFile.js');
     const newest = (await app.storage.list()).filter(e => e.kind === 'recording')[0];
-    return !!(await readRecording(await app.storage.load(newest.id))).audio;
+    return !!(await readRecording((await app.storage.loadRecording(newest))[0])).audio;
   });
   expect(audio).toBe(false);
   expect(errors).toEqual([]);
