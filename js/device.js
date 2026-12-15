@@ -583,18 +583,23 @@ Device.prototype.loadStorageData = async function (data) {
     this.isCanvasDirty = false;
 };
 
-// Encodes the open document as a v1 project file. Returns a Promise<Blob>.
+// Encodes the open document as a v1 project file. Returns a Promise<Blob>. The layers are copied now:
+// the encoding takes a while, and painting may go on meanwhile; the file is this moment's document.
 Device.prototype.createStorageData = function (name) {
     //--
     var url = utils.generateThumbNail(this.canvas, Globals.GALLERY_THUMBNAIL_SIZE, 'image/png');
+    var layers = this.layers.map(function (l) {
+        return { ID: l.ID, opacity: l.opacity, blendMode: l.blendMode, visible: l.visible, locked: l.locked,
+                 colorBuffer: l.colorBuffer.slice() };
+    });
     return encodeProject({
         name:    name,
         width:   this.canvasWidth,
         height:  this.canvasHeight,
         bgColor: this.bgColor,
         created: this.projectCreated,
-        layers:  this.layers
-    }, utils.dataURItoBlob(url));
+        layers:  layers
+    }, utils.dataURItoBlob(url), { owned: true });
 };
 
 Device.prototype.setInputCallback = function (callback) {
@@ -1924,10 +1929,15 @@ Device.prototype.__strokeState = function () {
     //--
     // Capture the brush footprint so remote replays start from the exact same brush state.
     // cbrushBufferP holds the most-recently-written corner (the carry into the next stroke).
-    var n = this.cbrushSize + 1, stride = this.maxBrushSize + 1;
-    var fp = new Float32Array(n * n * 3);
-    for (var r = 0; r < n; ++r)
-        fp.set(this.cbrushBufferP.subarray(r * stride * 3, (r * stride + n) * 3), r * n * 3);
+    // A brush to be cleaned (a new colour, Clean) is cleaned whole at the first sample, before any dab,
+    // and the clean is sent (StrokeEvent.CLEAN): its footprint would be replaced unread, so none is sent.
+    var fp = null;
+    if (!(this.paintTool == PaintTool.BRUSH && this.resetBrushColor)) {
+        var n = this.cbrushSize + 1, stride = this.maxBrushSize + 1;
+        fp = new Float32Array(n * n * 3);
+        for (var r = 0; r < n; ++r)
+            fp.set(this.cbrushBufferP.subarray(r * stride * 3, (r * stride + n) * 3), r * n * 3);
+    }
     return { tool: this.paintTool, color: this.brushColor, mixing: (this.mixing == 'light') ? 1 : 0,
              loading: this.loading, knifePickup: this.knifePickup, dabSpacing: this.dabSpacing,
              brushSize: this.cbrushSize, brushFootprint: fp };

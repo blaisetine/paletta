@@ -73,10 +73,11 @@ describe('stroke capture and replay', () => {
         a.device.strokeSink = sink;
         const ctx = b.device.createStrokeContext(a.device.maxBrushSize);
         b.device.importBrushState(ctx, a.device.exportBrushState(a.device.localContext));
-        let bad = -1;
+        let bad = -1, clean = 0;
         randomStrokes(17 + dpr * 3 + (spacing ? 1 : 0), 120).forEach((s, k) => {
           paint(a.device, s);
           const got = sink.strokes.shift();
+          if (!got.state.brushFootprint) clean++;
           b.device.remoteBegin(ctx, got.state, b.layer);
           b.device.remoteEvents(ctx, got.events);
           if (got.cancelled) b.device.remoteCancel(ctx); else b.device.remoteEnd(ctx, got.endDab);
@@ -84,6 +85,7 @@ describe('stroke capture and replay', () => {
                           !sameBrush(a.device.exportBrushState(a.device.localContext), b.device.exportBrushState(ctx)))) bad = k;
         });
         expect(bad, 'first stroke that differs').toBe(-1);
+        expect(clean, 'strokes begun with a brush to clean (no footprint sent)').toBeGreaterThan(10);
       });
     }
   }
@@ -106,6 +108,25 @@ describe('stroke capture and replay', () => {
     // a colour change cleans the brush to the new colour at the next sample
     expect(ops).toEqual([StrokeEvent.CLEAN, StrokeEvent.SAMPLE, StrokeEvent.SAMPLE, StrokeEvent.STATE, StrokeEvent.CLEAN, StrokeEvent.SAMPLE]);
     expect(sink.strokes[0].endDab).toBe(true);
+  });
+
+  it('a brush cleaned at its first sample sends no footprint; a brush carrying paint sends it', () => {
+    const a = makeDevice(1, W, H), sink = captureSink();
+    GROUND(a.layer.colorBuffer);
+    a.device.strokeSink = sink;
+    a.device.setBrushColor(0x2040c0);                     // a new colour: cleaned at the first sample
+    stroke(a.device, PaintTool.BRUSH, 16, [[10, 60], [80, 60]], () => 0.5);
+    stroke(a.device, PaintTool.BRUSH, 16, [[90, 60], [150, 60]], () => 0.5);      // the same paint, carried
+    a.device.cleanBrush();
+    stroke(a.device, PaintTool.BRUSH, 16, [[10, 90], [80, 90]], () => 0.5);
+    a.device.cleanBrush();                                // pending for the brush: the pencil does not clean it
+    stroke(a.device, PaintTool.PENCIL, 4, [[10, 20], [80, 20]], () => 0.5);
+    const fp = sink.strokes.map(s => s.state.brushFootprint);
+    expect(fp[0]).toBe(null);
+    expect(fp[1]).toBeInstanceOf(Float32Array);
+    expect(fp[1].some(v => v !== fp[1][0])).toBe(true);  // it carries what the first stroke picked up
+    expect(fp[2]).toBe(null);
+    expect(fp[3]).toBeInstanceOf(Float32Array);
   });
 });
 

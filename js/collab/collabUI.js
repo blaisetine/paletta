@@ -26,6 +26,7 @@ import {
 } from './handshake.js';
 import { AvatarPicker, renderAvatar, isAvatar } from './avatars.js';
 import { RecordingWriter } from '../recording/recordingFile.js';
+import { EventCapture } from '../recording/eventCapture.js';
 import { AudioCapture } from '../recording/audioCapture.js';
 import { encodeProject } from '../projectFile.js';
 import { BlendMode } from '../rendering/blendOps.js';
@@ -1897,7 +1898,10 @@ export class CollabUI {
         rec.started = Date.now();
         try {
             rec.project = mine.startRecording((op, t) => rec.ops.push({ op, t }));
+            rec.events = new EventCapture(app);
+            rec.events.start();
         } catch (e) {
+            if (rec.events) rec.events.stop();
             this._rec = null;
             toast('The recording could not start (' + describeError(e) + ').', { kind: 'error' });
             this._soloDone(rec);
@@ -1938,9 +1942,12 @@ export class CollabUI {
             return;
         }
         const mine = rec.solo ? rec.solo.cs : s && s.mine;
+        const t0 = mine ? mine.recordingT0 : null;
+        const finalHash = mine ? this._call(mine, 'recordingHash') : null;
         if (mine) {
             this._call(mine, 'stopRecording');
         }
+        const events = rec.events ? rec.events.stop(t0 === null ? undefined : t0) : [];
         try {
             const captured = rec.capture ? await rec.capture.stop() : null;
             this._soloDone(rec);
@@ -1949,6 +1956,11 @@ export class CollabUI {
             const w = new RecordingWriter({ name: rec.name, width: rec.size.w, height: rec.size.h, audio: !!audio });
             w.start(project);
             for (const { op, t } of rec.ops) w.addOp(op, t);
+            w.setEvents(events);
+            if (rec.events) {
+                w.setMeta({ viewport: rec.events.viewport, start: rec.events.state, solo: !!rec.solo,
+                            ...(finalHash ? { finalHash } : {}) });
+            }
             const blob = await w.finish({ audioBlob: audio ? audio.blob : null, audioType: audio ? audio.type : '',
                                           duration: Date.now() - rec.started });
             const record = await app.gallery.saveRecording(blob, rec.name);

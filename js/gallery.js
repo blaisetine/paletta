@@ -5,6 +5,7 @@ import { Globals } from './settings.js';
 import { decodeProject } from './projectFile.js';
 import { isRecordingFile } from './recording/recordingFile.js';
 import { RecordingPlayer, formatTime } from './recording/player.js';
+import { finalSaving } from './collab/canvas.js';
 import { toast, describeError } from './ui/toast.js';
 
 //--
@@ -171,11 +172,7 @@ Gallery.prototype.open = function (after) {
     this.mainframe.style.display = 'none';
     this.gallery.style.display = 'block';
     //--
-    if (app.device.isCanvasDirty) {
-        this.__save(typeof after === 'function' ? after : null);
-    } else if (typeof after === 'function') {
-        after();
-    }
+    this.__unlessUnsaved(typeof after === 'function' ? after : function () {}, typeof after === 'function' ? after : null);
     return false;
 };
 
@@ -436,10 +433,19 @@ Gallery.prototype.showCanvas = function () {
 };
 
 // Runs `action` now, or after the save dialog when the canvas has unsaved work it would replace.
-Gallery.prototype.__unlessUnsaved = function (action) {
+// `action` now, or after offering to save an unsaved painting (`afterSave` follows that save; `action` by
+// default). A session or a recording that just ended is still saving its painting: it is waited for, or
+// the painting would look unsaved while it saves.
+Gallery.prototype.__unlessUnsaved = function (action, afterSave) {
     //--
+    var that = this;
+    var saving = finalSaving();
+    if (saving) {
+        saving.then(function () { that.__unlessUnsaved(action, afterSave); });
+        return;
+    }
     if (app.device.isCanvasDirty) {
-        this.__save(action);
+        this.__save(afterSave === undefined ? action : afterSave);
     } else {
         action();
     }

@@ -157,3 +157,27 @@ test('a recording alone without audio: no microphone, no mute button; Cancel in 
   expect(audio).toBe(false);
   expect(errors).toEqual([]);
 });
+
+test('stopping a recording and opening the gallery at once: the painting is being saved, not offered for saving', async ({ page }) => {
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  await openPainting(page);
+  await tapRecord(page);
+  await page.locator('#collab-rec-start').click();
+  await expect(page.locator('#collab-canvas-status')).toHaveText('Recording your canvas');
+  await paint(page, [[0.3, 0.3], [0.6, 0.6]], 0x803020);
+  await paint(page, [[0.2, 0.7], [0.7, 0.2]], 0x208030);
+  // a slow store: the painting's last save is still running when the gallery opens
+  await page.evaluate(() => {
+    const save = app.storage.save.bind(app.storage);
+    app.storage.save = async (...args) => { await new Promise(r => setTimeout(r, 1500)); return save(...args); };
+  });
+  await tapRecord(page);
+  await expect.poll(() => page.evaluate(() => app.collabUI.isRecording)).toBe(false);
+  await page.evaluate(() => app.gallery.open());
+  await expect(page.locator('#gallery-files')).toBeVisible();
+  await expect.poll(() => page.evaluate(() => app.device.isCanvasDirty), { timeout: 15000 }).toBe(false);
+  await page.waitForTimeout(500);
+  await expect(page.getByText('Save Project?')).toBeHidden();
+  expect(errors).toEqual([]);
+});

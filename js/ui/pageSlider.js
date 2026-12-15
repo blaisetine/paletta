@@ -133,6 +133,16 @@ PageSlider.prototype.scrollIntoView = function (index) {
     }
 };
 
+// Scrolls to `offset` px, within the list (a recording's toolbar, replayed or shown). The viewport is
+// measured first: measuring it later, on the next press, would scroll back to the top.
+PageSlider.prototype.scrollTo = function (offset) {
+    //--
+    if (this.__positionChanged || !this.viewportSize) {
+        this.__updatePosition();
+    }
+    this.__setScroll(Math.min(Math.max(offset, 0), this.__maxScroll()));
+};
+
 // Scrolls by `delta` px (a mouse wheel), within the list.
 PageSlider.prototype.scrollBy = function (delta) {
     //--

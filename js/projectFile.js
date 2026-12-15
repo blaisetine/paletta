@@ -152,7 +152,7 @@ const pixelBytes = (pixels) => /** @type {Bytes} */ (new Uint8Array(pixels.buffe
  * @param {{name: string, width: number, height: number, bgColor: number, created?: number,
  *          layers: {opacity: number, blendMode: number, visible: boolean, locked: boolean, colorBuffer: Uint32Array, ID: number}[]}} project
  * @param {Blob | null} thumb PNG
- * @param {{compress?: boolean, filter?: boolean}} [options]
+ * @param {{compress?: boolean, filter?: boolean, owned?: boolean}} [options]  owned: the layers' buffers are a copy the encoder may change
  * @returns {Promise<Blob>}
  */
 async function encodeProject(project, thumb, options = {}) {
@@ -179,7 +179,7 @@ async function encodeProject(project, thumb, options = {}) {
     for (const layer of project.layers) {
         let data = pixelBytes(layer.colorBuffer);
         if (filter) {
-            data = data.slice();                                 // never filter the live layer
+            if (!options.owned) data = data.slice();             // never filter the live layer
             deltaEncode(data);
         }
         if (compress) data = await deflate(data);

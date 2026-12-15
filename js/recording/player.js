@@ -4,9 +4,13 @@
 // the session's own code (SyncPeer and LayerActions, no local strokes). Seeking back reloads the
 // initial project and applies every operation up to the time; seeking forward applies the ones between.
 //
-// RecordingPlayer: the painting screen in player mode (painting, the toolbar and the gallery off) with
-// a bar: play/pause, a time slider, elapsed / total, Make a painting from here, Export video, Close.
-// The audio element is the clock while it plays; otherwise the wall clock.
+// RecordingPlayer: the painting screen in player mode (painting and the gallery off) with a bar: play/pause,
+// a time slider, elapsed / total, the painter's view or the whole canvas, Make a painting from here, Export
+// video, Close. The audio element is the clock while it plays; otherwise the wall clock.
+//
+// A recording with events (eventCapture.js) teaches the process: the view follows the painter's zoom,
+// rotation and panning (fitted to this window), and the toolbar (inert) shows the tool picked, the panels
+// opened and each tap, with a caption naming what changed (the colour, a size, the layer…).
 
 import { SyncPeer } from '../collab/sync.js';
 import { LayerActions } from '../collab/layerActions.js';
@@ -21,6 +25,17 @@ const VIDEO_FPS = 30;
 // MP4 (H.264 + AAC) first: it plays everywhere (phones' photo apps, messaging, slides); WebM where MP4 can't be recorded
 const VIDEO_TYPES = ['video/mp4;codecs=avc1,mp4a.40.2', 'video/mp4', 'video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm'];
 const INERT_IDS = ['toolbar', 'startButton', 'collab-session-bar'];
+const CAPTION_MS = 2500;            // a caption stays this long after what it names
+const TAP_MS = 450;                 // a tapped button glows this long
+const VIDEO_MAX_SIDE = 1920;
+const TOOL_NAMES = ['Brush', 'Pencil', 'Eraser', 'Eyedropper', 'Hand', 'Palette knife'];
+const BUTTON_NAMES = {
+    gallery: 'Gallery', colorPicker: 'Colours', opacityTool: 'Opacity', brushTool: 'Brush', pencilTool: 'Pencil',
+    eraserTool: 'Eraser', paletteKnifeTool: 'Palette knife', eyeDropperTool: 'Eyedropper', handTool: 'Hand',
+    cleanBrush: 'Clean the brush', layers: 'Layers', reference: 'Reference', imageTool: 'Image', historyPrev: 'Undo',
+    historyNext: 'Redo', settings: 'Settings', collab: 'Paint together', record: 'Record', info: 'Info',
+    toolPopover: 'Size and opacity',
+};
 
 const now = () => (globalThis.performance ? performance.now() : Date.now());
 
@@ -90,6 +105,106 @@ export class ReplayEngine {
     }
 }
 
+/**
+ * The view and the toolbar at a time of a recording, from its events (no DOM). Moving forward applies the
+ * events in between; moving back starts again from the recorded start state.
+ */
+export class EventTrack {
+    /** @param {any[][]} events  [t, kind, …] in time order  @param {object|null} start  header.start */
+    constructor(events, start) {
+        this.events = (events || []).filter(e => e[1] === 'v' || e[1] === 'u');
+        this.start = start || {};
+        this.hasView = this.events.some(e => e[1] === 'v');
+        this.hasUI = this.events.some(e => e[1] === 'u');
+        this.reset();
+    }
+
+    reset() {
+        const st = this.start;
+        this.i = 0;
+        this.t = 0;
+        this.view = null;           // the last 'v' event
+        this.viewVersion = 0;
+        this.tool = Number.isInteger(st.tool) ? st.tool : 0;
+        this.color = Number.isInteger(st.color) ? st.color : null;
+        this.sizes = Array.isArray(st.sizes) ? st.sizes.slice() : [];
+        this.opacities = Array.isArray(st.opacities) ? st.opacities.slice() : [];
+        this.mixing = st.mixing || 'paint';
+        this.blending = typeof st.blending === 'number' ? st.blending : null;
+        this.layer = Number.isInteger(st.layer) ? st.layer : -1;
+        this.toolbar = st.toolbar !== false;
+        this.scroll = typeof st.scroll === 'number' ? st.scroll : null;
+        this.open = new Set();
+        this.lastUI = null;         // the last 'u' event: the caption
+        this.taps = [];             // [t, buttonId] crossed by the last advance
+    }
+
+    advance(t) {
+        if (t < this.t) this.reset();
+        this.taps = [];
+        const ev = this.events;
+        while (this.i < ev.length && ev[this.i][0] <= t) this._apply(ev[this.i++]);
+        this.t = t;
+    }
+
+    /** What the caption says at `t` (after advance(t)): {text, color} or null. */
+    caption(t = this.t) {
+        const e = this.lastUI;
+        if (!e || t - e[0] > CAPTION_MS) return null;
+        const [, , action, a, b] = e;
+        const tool = (i) => TOOL_NAMES[i] || 'Tool';
+        switch (action) {
+        case 'tool':     return { text: tool(a) };
+        case 'color':    return { text: 'Colour ' + utils.rgb2hex(a), color: utils.rgb2hex(a) };
+        case 'size':     return { text: tool(a) + ' size ' + b };
+        case 'opacity':  return { text: tool(a) + ' opacity ' + b + '%' };
+        case 'mixing':   return { text: a === 'light' ? 'Mixing like light' : 'Mixing like paint' };
+        case 'blending': return { text: 'Blending ' + a + '%' };
+        case 'clean':    return { text: 'Clean the brush' };
+        case 'layer':    return { text: 'Layer ' + (a + 1) };
+        case 'open':     return { text: BUTTON_NAMES[a] || a };
+        case 'tap':      return BUTTON_NAMES[a] ? { text: BUTTON_NAMES[a] } : null;
+        case 'toolbar':  return { text: a ? 'Toolbar shown' : 'Toolbar hidden' };
+        default:         return null;
+        }
+    }
+
+    _apply(e) {
+        if (e[1] === 'v') {
+            this.view = e;
+            this.viewVersion++;
+            return;
+        }
+        const [t, , action, a, b] = e;
+        switch (action) {
+        case 'tool':     this.tool = a; break;
+        case 'color':    this.color = a; break;
+        case 'size':     this.sizes[a] = b; break;
+        case 'opacity':  this.opacities[a] = b; break;
+        case 'mixing':   this.mixing = a; break;
+        case 'blending': this.blending = a; break;
+        case 'layer':    this.layer = a; break;
+        case 'open':     this.open.add(a); break;
+        case 'close':    this.open.delete(a); return;
+        case 'scroll':   this.scroll = a; return;
+        case 'toolbar':  this.toolbar = !!a; break;
+        case 'tap':      this.taps.push([t, a]); break;
+        }
+        this.lastUI = e;
+    }
+}
+
+/**
+ * The recorded view `v` ([t,'v',s,r,cx,cy,vw,vh]) fitted into a window of cw × ch for a canvas of w × h:
+ * the same part of the painting, at the same angle, as large as the window allows.
+ */
+export function mapView(v, cw, ch, w, h) {
+    const [, , s, r, cx, cy, vw, vh] = v;
+    const k = Math.min(cw / vw, ch / vh);
+    const x = cw / 2 + (cx - vw / 2) * k, y = ch / 2 + (cy - vh / 2) * k;
+    return { tx: x - w / 2, ty: y - h / 2, s: s * k, r };
+}
+
 export function formatTime(ms) {
     const s = Math.max(0, Math.floor(ms / 1000));
     const h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60, ss = String(s % 60).padStart(2, '0');
@@ -123,6 +238,12 @@ export class RecordingPlayer {
         this._export = null;        // {cancel}
         this._dragging = false;
         this._saved = null;         // what player mode replaced
+        this.track = null;          // EventTrack: the painter's view and toolbar
+        this.follow = false;        // the view follows the painter's
+        this._viewShown = 0;        // the track's viewVersion shown
+        this._toolbarSaved = null;  // the toolbar's look before player mode
+        this._onResize = () => { this._viewShown = -1; this._teach(); };
+        this._resizing = false;
     }
 
     get isOpen() { return !!this.engine; }
@@ -131,6 +252,16 @@ export class RecordingPlayer {
     get playing() { return this._playing; }
     get exporting() { return !!this._export; }
 
+    /** Shows the painter's view (true) or the whole canvas (false); only a recording with a view has one. */
+    setFollow(on) {
+        on = !!(on && this.track && this.track.hasView);
+        if (this.follow === on) return;
+        this.follow = on;
+        this._viewShown = -1;
+        if (!on) this.app.device.fitView();
+        this._render();
+    }
+
     /** Opens a recording file at its start, paused. Rejects with a readable error. */
     async open(blob, { id = null } = {}) {
         if (this.engine) this.close();
@@ -138,6 +269,9 @@ export class RecordingPlayer {
         this.blob = blob;
         this.id = id;
         this.recording = recording;
+        this.track = new EventTrack(recording.events, recording.header.start);
+        this.follow = this.track.hasView;
+        this._viewShown = -1;
         this._enterPlayerMode();
         const engine = new ReplayEngine(this.app.device, recording);
         try {
@@ -226,14 +360,17 @@ export class RecordingPlayer {
         if (!this.engine) throw new Error('No recording is open.');
         if (this._export) throw new Error('A video is already being made.');
         const canvas = this.app.device.getCanvas();
-        if (!canvas.captureStream || !globalThis.MediaRecorder) throw new Error('This browser cannot make videos.');
+        const out = document.createElement('canvas');
+        if (!out.captureStream || !globalThis.MediaRecorder) throw new Error('This browser cannot make videos.');
         this.pause();
         let cancelled = false;
         this._export = { cancel: () => { cancelled = true; } };
         this._render();
         await this._queue;
 
-        const stream = canvas.captureStream(VIDEO_FPS);
+        const frame = this._videoFrame(out, canvas);
+        frame(0);
+        const stream = out.captureStream(VIDEO_FPS);
         let el = null, actx = null;
         const chunks = [];
         let rec = null;
@@ -250,6 +387,7 @@ export class RecordingPlayer {
             rec.ondataavailable = (e) => { if (e.data && e.data.size) chunks.push(e.data); };
             await this.engine.seek(0);
             this._render();
+            frame(0);
             rec.start(1000);
             let base = now();
             if (el) await el.play().catch(() => {});
@@ -268,6 +406,7 @@ export class RecordingPlayer {
                     this.engine.advance(t);
                     onProgress?.(duration ? t / duration : 1);
                     this._render();
+                    frame(t);
                     if (t >= duration) setTimeout(resolve, 250);    // the last frame reaches the video
                     else setTimeout(step, 1000 / VIDEO_FPS);
                 };
@@ -305,6 +444,116 @@ export class RecordingPlayer {
     }
 
     // ── internals ────────────────────────────────────────────────────────────
+
+    /**
+     * Draws a video frame of the painting into `out` (sized here): the painter's view as it was on their
+     * screen when it follows it, else the whole canvas; with the caption. @returns fn(t)
+     */
+    _videoFrame(out, canvas) {
+        const track = this.track, follow = this.follow, vp = this.recording.header.viewport;
+        const dpr = vp ? vp.dpr : 1;
+        let W = follow && vp ? vp.w * dpr : canvas.width, H = follow && vp ? vp.h * dpr : canvas.height;
+        const c = Math.min(1, VIDEO_MAX_SIDE / Math.max(W, H));
+        W = Math.max(2, Math.round(W * c / 2) * 2);
+        H = Math.max(2, Math.round(H * c / 2) * 2);
+        out.width = W;
+        out.height = H;
+        const ctx = out.getContext('2d');
+        return (t) => {
+            ctx.setTransform(1, 0, 0, 1, 0, 0);
+            ctx.fillStyle = '#3c3c3c';
+            ctx.fillRect(0, 0, W, H);
+            if (follow && track && track.view) {
+                const m = mapView(track.view, W, H, canvas.width, canvas.height);
+                ctx.translate(m.tx + canvas.width / 2, m.ty + canvas.height / 2);
+                ctx.rotate(m.r);
+                ctx.scale(m.s, m.s);
+                ctx.drawImage(canvas, -canvas.width / 2, -canvas.height / 2);
+                ctx.setTransform(1, 0, 0, 1, 0, 0);
+            } else {
+                const k = Math.min(W / canvas.width, H / canvas.height);
+                const w = canvas.width * k, h = canvas.height * k;
+                ctx.drawImage(canvas, (W - w) / 2, (H - h) / 2, w, h);
+            }
+            const cap = track && track.caption(t);
+            if (cap) {
+                const fs = Math.max(14, Math.round(H / 28)), pad = Math.round(fs * 0.6), sw = cap.color ? fs : 0;
+                ctx.font = fs + 'px sans-serif';
+                const tw = ctx.measureText(cap.text).width;
+                const bw = tw + 2 * pad + (sw ? sw + pad : 0), bh = fs + 2 * pad, x = (W - bw) / 2, y = Math.round(fs * 0.8);
+                ctx.fillStyle = 'rgba(30, 30, 30, 0.85)';
+                ctx.fillRect(x, y, bw, bh);
+                if (sw) {
+                    ctx.fillStyle = cap.color;
+                    ctx.fillRect(x + pad, y + pad, sw, sw);
+                }
+                ctx.fillStyle = '#f0f0f0';
+                ctx.textBaseline = 'middle';
+                ctx.fillText(cap.text, x + pad + (sw ? sw + pad : 0), y + bh / 2);
+            }
+        };
+    }
+
+    /** The painter's view and toolbar at the time shown. */
+    _teach() {
+        const track = this.track, el = this.el;
+        if (!track || !this.engine) return;
+        track.advance(this.time);
+        const d = this.app.device;
+        if (this.follow && track.view && this._viewShown !== track.viewVersion) {
+            this._viewShown = track.viewVersion;
+            d.updateTransform(mapView(track.view, window.innerWidth, window.innerHeight, d.canvasWidth, d.canvasHeight));
+        }
+        if (track.hasUI) this._showToolbar(track);
+        if (el && el.caption) {
+            const cap = track.caption();
+            el.caption.hidden = !cap;
+            if (cap) {
+                el.captionText.textContent = cap.text;
+                el.captionSwatch.hidden = !cap.color;
+                if (cap.color) el.captionSwatch.style.background = cap.color;
+            }
+        }
+    }
+
+    _showToolbar(track) {
+        const tb = this.app.toolbar;
+        if (!tb || !tb.widgets) return;
+        if (!this._toolbarSaved) {
+            this._toolbarSaved = { display: tb.toolbar ? tb.toolbar.style.display : '',
+                                   scroll: tb.pageSlider ? tb.pageSlider.scrollOffset : null,
+                                   buttons: tb.widgets.filter(w => w.button).map(w => [w.button, w.button.className]) };
+        }
+        if (tb.toolbar) tb.toolbar.style.display = track.toolbar ? 'block' : 'none';
+        const slider = tb.pageSlider;
+        if (slider && track.scroll !== null && slider.scrollOffset !== track.scroll) slider.scrollTo(track.scroll);
+        const tool = tb.paintTools && tb.paintTools[track.tool];
+        for (const w of tb.widgets) {
+            const b = w.button;
+            if (!b) continue;
+            b.classList.toggle('is-selected', !!tool && w === tool);
+            b.classList.toggle('is-open', track.open.has(w.buttonId));
+        }
+        const t = track.t;
+        for (const [at, id] of track.taps) {
+            const w = tb.widgets.find(x => x.buttonId === id);
+            if (!w || !w.button || t - at > TAP_MS) continue;
+            const b = w.button;
+            b.classList.remove('player-tap');
+            void b.offsetWidth;                 // starts the glow again
+            b.classList.add('player-tap');
+            setTimeout(() => b.classList.remove('player-tap'), TAP_MS);
+        }
+    }
+
+    _restoreToolbar() {
+        const saved = this._toolbarSaved, tb = this.app.toolbar;
+        this._toolbarSaved = null;
+        if (!saved || !tb) return;
+        if (tb.toolbar) tb.toolbar.style.display = saved.display;
+        if (tb.pageSlider && saved.scroll !== null) tb.pageSlider.scrollTo(saved.scroll);
+        for (const [b, cls] of saved.buttons) b.className = cls;
+    }
 
     _schedule() {
         if (!this._playing || this._frame) return;
@@ -346,6 +595,11 @@ export class RecordingPlayer {
         device.setInputCallback(() => {});  // no strokes, no eyedropper
         const frame = document.getElementById('mainframe');
         if (frame) frame.classList.add('player-mode');
+        if (frame && this.track && this.track.hasUI) frame.classList.add('player-teach');
+        if (this.track && this.track.hasView) {
+            window.addEventListener('resize', this._onResize);      // the painter's view is fitted to the window
+            this._resizing = true;
+        }
         for (const id of INERT_IDS) {
             const el = document.getElementById(id);
             if (el) el.setAttribute('inert', '');
@@ -357,8 +611,12 @@ export class RecordingPlayer {
         if (this._saved) lp.history = this._saved.history;
         this._saved = null;
         device.setInputCallback(null);
+        if (this._resizing) window.removeEventListener('resize', this._onResize);
+        this._resizing = false;
+        this._restoreToolbar();
         const frame = document.getElementById('mainframe');
-        if (frame) frame.classList.remove('player-mode');
+        if (frame) frame.classList.remove('player-mode', 'player-teach');
+        if (this.follow) device.fitView();
         for (const id of INERT_IDS) {
             const el = document.getElementById(id);
             if (el && el.removeAttribute) el.removeAttribute('inert');
@@ -375,12 +633,15 @@ export class RecordingPlayer {
         this.audio = null;
         this.audioURL = '';
         this.engine.detach();
+        this._leavePlayerMode();
         this.engine = null;
         this.recording = null;
+        this.track = null;
+        this.follow = false;
         this.blob = null;
         this._seekTarget = null;
-        this._leavePlayerMode();
         if (this.el && this.el.bar.parentNode) this.el.bar.parentNode.removeChild(this.el.bar);
+        if (this.el && this.el.caption && this.el.caption.parentNode) this.el.caption.parentNode.removeChild(this.el.caption);
         this.el = null;
         // undo starts here: nothing before the fork (or the recording) is in this painting's history
         const h = this.app.history;
@@ -417,11 +678,23 @@ export class RecordingPlayer {
         const time = document.createElement('span');
         time.id = 'player-time';
         time.className = 'player-time';
+        const view = this._button('player-view', 'player-text-btn', 'Show the whole canvas', 'Whole canvas');
+        view.hidden = !(this.track && this.track.hasView);
         const fork = this._button('player-fork', 'player-text-btn player-text-btn-primary', 'Make a painting from here', 'Make a painting from here');
         const exp = this._button('player-export', 'player-text-btn', 'Export video', 'Export video');
         const close = this._button('player-close', 'player-icon-btn player-close', 'Close the recording', '×');
-        for (const e of [play, slider, time, fork, exp, close]) bar.appendChild(e);
-        this.el = { bar, play, slider, time, fork, exp, close };
+        for (const e of [play, slider, time, view, fork, exp, close]) bar.appendChild(e);
+        const caption = document.createElement('div');
+        caption.id = 'player-caption';
+        caption.className = 'player-caption';
+        caption.setAttribute('aria-live', 'polite');
+        caption.hidden = true;
+        const captionSwatch = document.createElement('span');
+        captionSwatch.className = 'player-caption-swatch';
+        const captionText = document.createElement('span');
+        caption.appendChild(captionSwatch);
+        caption.appendChild(captionText);
+        this.el = { bar, play, slider, time, view, fork, exp, close, caption, captionText, captionSwatch };
 
         play.addEventListener('click', () => { if (this._playing) this.pause(); else this.play(); });
         slider.addEventListener('pointerdown', () => { this._dragging = true; });
@@ -433,8 +706,11 @@ export class RecordingPlayer {
         fork.addEventListener('click', () => { this.forkHere(); });
         exp.addEventListener('click', () => { if (this._export) this.cancelExport(); else this.exportAndSave(); });
         close.addEventListener('click', () => this.close());
+        view.addEventListener('click', () => this.setFollow(!this.follow));
 
-        (document.getElementById('mainframe') || document.body).appendChild(bar);
+        const host = document.getElementById('mainframe') || document.body;
+        host.appendChild(caption);
+        host.appendChild(bar);
     }
 
     /** Export video from the bar: makes the video, then downloads it. */
@@ -469,5 +745,10 @@ export class RecordingPlayer {
         el.exp.textContent = exporting ? 'Cancel video' : 'Export video';
         el.exp.setAttribute('aria-label', el.exp.textContent);
         el.exp.title = el.exp.textContent;
+        el.view.textContent = this.follow ? 'Whole canvas' : "Painter's view";
+        el.view.setAttribute('aria-label', this.follow ? 'Show the whole canvas' : "Follow the painter's view");
+        el.view.title = el.view.getAttribute('aria-label');
+        el.view.disabled = exporting;
+        this._teach();
     }
 }

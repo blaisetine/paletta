@@ -87,12 +87,75 @@ describe('recording container round trip', () => {
   });
 });
 
+describe('version 2: the events beside the operations', () => {
+  const EVENTS = [[0, 'v', 1.5, 0.25, 400, 300, 820, 1180], [3, 'u', 'tool', 1], [3, 'u', 'color', 0xc03020],
+                  [7.6, 'p', 0, 5, 1, 100.25, 200.5, 0.31, 0, 0, 1], [9, 'p', 1, 5, 1, 101, 201, 0.33, 0, 0, 1], [20, 'k', 0, 'z', 'KeyZ', 2]];
+
+  it('keeps the events (compressed), the viewport, the start state, the final hash and solo', async () => {
+    const w = new RecordingWriter({ name: 'teach', width: 320, height: 200 });
+    w.start(PROJECT);
+    OPS.forEach((op, i) => w.addOp(op, i * 2));
+    w.setEvents(EVENTS);
+    w.setMeta({ viewport: { w: 820, h: 1180, dpr: 2 }, start: { tool: 0, color: 0x112233 }, finalHash: 0x9e3779b9, solo: true });
+    const blob = await w.finish();
+    const r = await readRecording(blob);
+    expect(r.events).toEqual([[0, 'v', 1.5, 0.25, 400, 300, 820, 1180], [3, 'u', 'tool', 1], [3, 'u', 'color', 0xc03020],
+                              [8, 'p', 0, 5, 1, 100.25, 200.5, 0.31, 0, 0, 1], [9, 'p', 1, 5, 1, 101, 201, 0.33, 0, 0, 1],
+                              [20, 'k', 0, 'z', 'KeyZ', 2]]);
+    expect(r.header).toMatchObject({ version: 2, eventCount: 6, viewport: { w: 820, h: 1180, dpr: 2 },
+                                     start: { tool: 0, color: 0x112233 }, finalHash: 0x9e3779b9, solo: true, duration: 20 });
+    expect(r.header._events).toBeUndefined();
+    expect(r.header._ops).toBeUndefined();
+    expect(await readRecordingInfo(blob)).toEqual(r.header);
+  });
+
+  it('the operations are compressed: many alike take little room, and read back exactly', async () => {
+    const w = new RecordingWriter({ name: 'many', width: 320, height: 200 });
+    w.start(PROJECT);
+    const op = { kind: 'stroke', id: 'h:1', layerId: 7, tiles: [0, 1, 2, 3], events: Array.from({ length: 200 }, (_, i) => i % 7) };
+    for (let i = 0; i < 300; i++) w.addOp({ ...op, seq: i + 1 }, i);
+    const blob = await w.finish();
+    const json = JSON.stringify(Array.from({ length: 300 }, (_, i) => ({ t: i, op: { ...op, seq: i + 1 } }))).length;
+    expect(blob.size).toBeLessThan(json / 10);
+    const r = await readRecording(blob);
+    expect(r.ops.length).toBe(300);
+    expect(r.ops[299]).toEqual({ t: 299, op: { ...op, seq: 300 } });
+  });
+
+  it('a version 1 file (four sections, no events) still reads, with no events', async () => {
+    const v1 = [utf8(HEADER), new Uint8Array([1]), utf8([{ t: 0, op: { kind: 'mark' } }]), new Uint8Array(0)];
+    const r = await readRecording(container(v1, 1));
+    expect(r.events).toEqual([]);
+    expect(r.header).toMatchObject({ version: 1, eventCount: 0, viewport: null, finalHash: null, solo: false });
+  });
+
+  it('events that do not match the header, go back in time or are malformed are refused (known-bad inputs)', async () => {
+    const events = [[0, 'u', 'tool', 1], [5, 'p', 0]];
+    const OPS = utf8([{ t: 0, op: { kind: 'mark' } }]);
+    const ops = { encoding: 'json', length: OPS.length };
+    const H2 = (ev) => utf8({ ...HEADER, ops, events: { count: ev.length, encoding: 'json', length: utf8(ev).length } });
+    const v2 = (header, ev) => container([header, new Uint8Array([1]), OPS, new Uint8Array(0), utf8(ev)], 2);
+    expect((await readRecording(v2(H2(events), events))).events).toEqual(events);      // the control passes
+    await rejects(v2(utf8({ ...HEADER, ops, events: { count: 3, encoding: 'json', length: utf8(events).length } }), events), /do not match/);
+    // the operations' entry: needed, and their length checked
+    await rejects(v2(utf8({ ...HEADER, events: { count: 2, encoding: 'json', length: utf8(events).length } }), events), /header is invalid/);
+    await rejects(v2(utf8({ ...HEADER, ops: { ...ops, length: ops.length + 1 }, events: { count: 2, encoding: 'json', length: utf8(events).length } }), events),
+                  /operations do not match/);
+    const back = [[5, 'u', 'tool', 1], [1, 'p', 0]];
+    await rejects(v2(H2(back), back), /event is invalid/);
+    const noKind = [[0, 3]];
+    await rejects(v2(H2(noKind), noKind), /event is invalid/);
+    await rejects(v2(utf8(HEADER), events), /header is invalid/);                     // version 2 needs the events entry
+    await rejects(container([H2(events), new Uint8Array([1]), OPS, new Uint8Array(0)], 2), /cut short/);
+  });
+});
+
 describe('damaged recordings are rejected with a readable error', () => {
   it('wrong magic, a newer or unknown version', async () => {
     const bytes = await bytesOf(await make());
     const bad = bytes.slice(); bad[0] = 0x51;
     await rejects(new Blob([bad]), /not a Paletta recording/);
-    const newer = bytes.slice(); newer[4] = 2;
+    const newer = bytes.slice(); newer[4] = 3;
     await rejects(new Blob([newer]), /newer version/);
     const zero = bytes.slice(); zero[4] = 0;
     await rejects(new Blob([zero]), /not supported/);
@@ -112,7 +175,7 @@ describe('damaged recordings are rejected with a readable error', () => {
       const bad = bytes.slice(); bad[at] ^= 0x10;
       await rejects(new Blob([bad]));
     }
-    const last = bytes.slice(); last[bytes.length - 6] ^= 1;    // inside the audio
+    const last = bytes.slice(); last[bytes.length - 6] ^= 1;    // inside the events, the last section
     await rejects(new Blob([last]), /checksum/);
     await rejects(new Blob([bytes, new Uint8Array([0])]), /extra data/);
   });

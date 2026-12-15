@@ -32,7 +32,8 @@ import { toast } from '../ui/toast.js';
 
 const SNAP_CHUNK = 64 * 1024;
 const HIGH_WATER = 1 << 20;     // pause sending a snapshot while this much is queued on the link
-const AUTOSAVE_EVERY = 32;
+const AUTOSAVE_EVERY = 32;       // owner: a save once this many ops are numbered…
+const AUTOSAVE_MIN_MS = 15000;   // …and at most this often: a save encodes every layer, a costly task
 const HASH_EVERY = 16;
 const NO_HISTORY = new Proxy({}, { get: () => () => {} });
 const VIEWER_KINDS = new Set(['stroke', 'layer', 'undo', 'redo']);
@@ -134,8 +135,9 @@ export class CanvasSession {
      * @param {string} [o.name]
      * @param {Blob} [o.project]    owner: the canvas's document; default: the device's open document now
      * @param {CanvasRouter} [o.router]  default: the room's
+     * @param {number} [o.autosaveMs]  owner: the least time between autosaves
      */
-    constructor({ owner, room, device, access = 'ro', name = '', project = null, router = null }) {
+    constructor({ owner, room, device, access = 'ro', name = '', project = null, router = null, autosaveMs = AUTOSAVE_MIN_MS }) {
         this.owner = owner;
         this.room = room;
         this.device = device;
@@ -174,6 +176,10 @@ export class CanvasSession {
         this._recToken = null;
         this._sinceSave = 0;
         this._saveWanted = false;
+        this._autosaveMs = autosaveMs;
+        this._saving = null;            // the save under way (saves run one at a time, in order)
+        this._savedAt = -Infinity;      // when the last autosave started
+        this._saveTimer = 0;            // an autosave waiting for its interval
         this._blob = null;              // away: Promise<Blob>, the canonical document at the hide
         this._tail = null;              // away: ops numbered since the blob
         this._docEpoch = -1;            // the device's show count when it still holds this canvas unattached
@@ -189,7 +195,7 @@ export class CanvasSession {
             if (project) {
                 this._blob = Promise.resolve(project);
             } else {
-                this._blob = this._track(encodeProject(this._capture('shared'), null));
+                this._blob = this._track(encodeProject(this._capture('shared'), null, { owned: true }));
                 if (!this.router.shownOn(device)) this._docEpoch = this.router._epoch(device);
             }
             this._sendInfo();
@@ -302,13 +308,23 @@ export class CanvasSession {
             const tail = this._shown ? [] : this._tail.slice();
             const mark = { kind: 'mark', id: this._nextId() };
             this._number(mark);
-            const project = this._shown ? encodeProject(this._capture('recording'), null) : this._blob;
+            const project = this._shown ? encodeProject(this._capture('recording'), null, { owned: true }) : this._blob;
             this._recording = { t0: now(), onOp };
             for (const op of tail) onOp(wire(op), 0);
             onOp(wire(mark), 0);
             return project;
         };
         return this._idleNow() ? Promise.resolve(begin()) : this._whenIdle().then(begin);
+    }
+
+    /** When the recording started (performance.now()), null before its mark is numbered. */
+    get recordingT0() {
+        return this._recording ? this._recording.t0 : null;
+    }
+
+    /** The picture's hash now (pictureHash), as a replay of the recording ends on it; null when it would not. */
+    recordingHash() {
+        return (this._recording && this._shown && this.sync.clean) ? pictureHash(this.device) : null;
     }
 
     stopRecording() {
@@ -332,8 +348,14 @@ export class CanvasSession {
     /** Leaves the canvas for good. Owner: the canvas ends (viewers get canvas-closed 'ended'). */
     destroy() {
         if (this._closed) return;
+        clearTimeout(this._saveTimer);
+        this._saveTimer = 0;
         if (this.isOwner) {
-            if (this._attached) this._save();
+            if (this._attached) {                   // its last strokes; the gallery waits for this save (finalSaving)
+                const saved = this._save();
+                finalSaves.add(saved);
+                saved.then(() => finalSaves.delete(saved));
+            }
             const closed = { type: 'canvas-closed', canvas: this.owner, reason: 'ended' };
             for (const pid of new Set([...this._viewers, ...this._wanted])) this.room.send(pid, closed);
             this._viewers.clear();
@@ -651,7 +673,8 @@ export class CanvasSession {
         }
         if (this._recording) this._recording.onOp(w, now() - this._recording.t0);
         if (this._shown) {
-            if (op.seq % HASH_EVERY === 0 && this.sync.clean) this._recordHash(op.seq);
+            // only viewers' reports are checked against these: alone (or recording alone), nothing is hashed
+            if (op.seq % HASH_EVERY === 0 && this.sync.clean && this._viewers.size) this._recordHash(op.seq);
             if (++this._sinceSave >= AUTOSAVE_EVERY) { this._saveWanted = true; this._maybeSave(); }
             this._updateUndo();
         }
@@ -663,22 +686,35 @@ export class CanvasSession {
     }
 
     _hash() {
-        const layers = this.device.layers;
-        return documentHash(layers.map(l => ({ ...l, opacity: l.canonicalOpacity })), layers.map(l => l.colorBuffer));
+        return deviceHash(this.device);
     }
 
+    /** An autosave once one is wanted: never while one runs, never sooner than the interval after the last. */
     _maybeSave() {
-        if (!this.isOwner || !this._shown || !this._saveWanted || !this.sync.clean) return;
+        if (!this.isOwner || this._closed || !this._shown || !this._saveWanted || !this.sync.clean) return;
+        const wait = this._savedAt + this._autosaveMs - Date.now();
+        if (this._saving || wait > 0) {
+            if (!this._saveTimer) {
+                this._saveTimer = setTimeout(() => { this._saveTimer = 0; this._maybeSave(); }, Math.max(wait, 50));
+            }
+            return;
+        }
         this._saveWanted = false;
         this._sinceSave = 0;
+        this._savedAt = Date.now();
         this._save();
     }
 
+    /** Saves to the gallery after any save under way: two saves never overlap, so an older one never lands last. */
     _save() {
         const g = typeof app !== 'undefined' && app.gallery;
         if (!this.isOwner || !this._attached || !g || !g.saveSession) return Promise.resolve();
-        return g.saveSession(this.device, (g.current && g.current.name) || this.name || 'Painted together')
+        const run = () => g.saveSession(this.device, (g.current && g.current.name) || this.name || 'Painted together')
             .catch(e => toast('Could not save the painting: ' + e.message, { kind: 'error' }));
+        const p = (this._saving || Promise.resolve()).then(run);
+        this._saving = p;
+        p.then(() => { if (this._saving === p) this._saving = null; });
+        return p;
     }
 
     _sendInfo(to) {
@@ -700,7 +736,7 @@ export class CanvasSession {
         this._wanted.clear();
         this._number({ kind: 'mark', id: this._nextId() });
         const head = { seq: this.seq, tail: this._shown ? [] : this._tail.map(wire) };
-        const blob = this._shown ? this._track(encodeProject(this._capture('shared'), null)) : this._blob;
+        const blob = this._shown ? this._track(encodeProject(this._capture('shared'), null, { owned: true })) : this._blob;
         for (const pid of pids) {
             const box = [];
             this._viewers.add(pid);
@@ -889,6 +925,31 @@ export class CanvasSession {
         if (this.isOwner) this._ownerReceive(type, msg, from);
         else if (from === this.owner) this._viewerReceive(type, msg);
     }
+}
+
+const finalSaves = new Set();
+
+/**
+ * The saves closing owners' canvases started (the painting after a session or a recording alone ends), or
+ * null when none runs: until they settle, the painting only looks unsaved. They never reject.
+ */
+export function finalSaving() {
+    return finalSaves.size ? Promise.all(finalSaves).then(() => {}) : null;
+}
+
+/** The hash of the document on `device`: what the owner checks viewers against, and a replay's end. */
+export function deviceHash(device) {
+    const layers = device.layers;
+    return documentHash(layers.map(l => ({ ...l, opacity: l.canonicalOpacity })), layers.map(l => l.colorBuffer));
+}
+
+/**
+ * The hash of the picture on `device`: its layers' pixels and properties, not their ids. A recording ends
+ * with it: replaying the recorded input paints the same picture, though a new layer gets a new id.
+ */
+export function pictureHash(device) {
+    const layers = device.layers;
+    return documentHash(layers.map(l => ({ ...l, ID: 0, opacity: l.canonicalOpacity })), layers.map(l => l.colorBuffer));
 }
 
 // ── wire format ──────────────────────────────────────────────────────────────
