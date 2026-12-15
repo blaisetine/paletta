@@ -17,6 +17,7 @@ import { Reference } from './reference.js';
 import { Settings } from './settings.js';
 import { CollabUI, RecordButton } from './collab/collabUI.js';
 import { Preferences } from './preferences.js';
+import { Presets, hasPresets } from './tools/presets.js';
 import { ProjectStore } from './storage.js';
 import { toast, describeError } from './ui/toast.js';
 import { Toolbar } from './ui/toolbar.js';
@@ -60,6 +61,11 @@ var Application = function () {
     this.info         = new Info();
     this.valuePreview = new ValuePreview();
     this.toolPopover  = new ToolPopover();
+    this.presets      = new Presets({
+        device: this.device,
+        save: (json) => this.preferences.save('tool.presets', json),
+        onChange: () => this.toolPopover.render(),
+    });
 };
 
 // Opens the painting store. The app still runs (without saving) when the browser offers no storage.
@@ -184,22 +190,24 @@ Application.prototype.start = async function () {
     this.started = true;
 };
 
-// Applies the remembered tool sizes, opacity, colour, swatches and reference panel.
+// Applies the remembered presets, tool sizes, opacity, colour, swatches and reference panel. The brush's
+// and the pencil's values are their presets'.
 Application.prototype.restorePreferences = async function () {
     //--
     var v = await this.preferences.restore();
     this.info.restore(v);
     var device = this.device;
+    this.presets.load(v['tool.presets']);
     if (v['tool.sizes']) {
         v['tool.sizes'].forEach(function (size, tool) {
-            if (size !== null) {
+            if (size !== null && !hasPresets(tool)) {
                 device.setBrushSize(tool, size);
             }
         });
     }
     if (v['tool.opacity']) {
         v['tool.opacity'].forEach(function (opacity, tool) {
-            if (opacity !== null) {
+            if (opacity !== null && !hasPresets(tool)) {
                 device.setBrushOpacity(opacity, tool);
             }
         });

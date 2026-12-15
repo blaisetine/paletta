@@ -1,12 +1,13 @@
 // @ts-check
 /* Copyright 2014, Blaise Tine. */
 
-// Remembered settings: tool sizes, brush opacity and colour, swatches, the toolbar order, and the
+// Remembered settings: tool sizes, brush opacity and colour, the brush and pencil presets, swatches, the toolbar order, and the
 // reference panel's image, size and view. Kept in the storage's `settings` store; each key is written at most every
 // 500 ms. Nothing is written before restore() has run, so the defaults applied while the app starts
 // never overwrite what was remembered.
 
 import { Globals } from './settings.js';
+import { validPresets } from './tools/presets.js';
 
 const DEBOUNCE_MS = 500;
 
@@ -31,7 +32,7 @@ const VALID = {
     'reference.view': (v) => v && isNum(v.tx) && isNum(v.ty) && isNum(v.s) && v.s > 0 && isNum(v.r),
     'note.standalone': (v) => v === true,
     'brush.mixing': (v) => v === 'paint' || v === 'light',
-    'brush.blending': (v) => inRange(v, 0, 100),
+    'tool.presets': validPresets,
     'pen.curve': (v) => v === 'soft' || v === 'medium' || v === 'firm',
     'pen.size': (v) => typeof v === 'boolean',
     'pen.opacity': (v) => typeof v === 'boolean',

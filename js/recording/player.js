@@ -20,6 +20,7 @@ import { readRecording } from './recordingFile.js';
 import { restoreSnapshots } from './snapshots.js';
 import * as utils from '../utils.js';
 import { toast, describeError } from '../ui/toast.js';
+import { Presets, hasPresets, findPreset, KIND_NAMES } from '../tools/presets.js';
 
 export const PLAYER_AUTHOR = 'p';      // no recorded operation is the player's own
 const NO_HISTORY = new Proxy({}, { get: () => () => {} });
@@ -39,6 +40,7 @@ const BUTTON_NAMES = {
     toolPopover: 'Size and opacity',
 };
 
+const PRESET_ACTIONS = new Set(['preset', 'presetReset', 'presetsReset']);
 const SNAPSHOT_SKIP = 32;           // a snapshot ahead is restored rather than replaying more operations than this
 const now = () => (globalThis.performance ? performance.now() : Date.now());
 
@@ -255,6 +257,7 @@ export class EventTrack {
         this.open = new Set();
         this.lastUI = null;         // the last 'u' event (or a cut): the caption
         this.taps = [];             // [t, buttonId] crossed by the last advance
+        this.presets = this.presets || new Presets();   // the brush and pencil presets, as the popover showed them
         this._panelState();
         this._startState(this.start);
     }
@@ -275,6 +278,7 @@ export class EventTrack {
         this.opacities = Array.isArray(st.opacities) ? st.opacities.slice() : [];
         this.mixing = st.mixing || 'paint';
         this.blending = typeof st.blending === 'number' ? st.blending : null;
+        this.presets.load(st.presets);
         this.layer = Number.isInteger(st.layer) ? st.layer : -1;
         this.toolbar = st.toolbar !== false;
         this.scroll = typeof st.scroll === 'number' ? st.scroll : null;
@@ -294,6 +298,7 @@ export class EventTrack {
         if (!e || t - e[0] > CAPTION_MS) return null;
         const [, , action, a, b] = e;
         const tool = (i) => TOOL_NAMES[i] || 'Tool';
+        const preset = (i, id) => { const p = findPreset(i, id); return tool(i) + ': ' + (p ? p.name : id); };
         switch (action) {
         case 'tool':     return { text: tool(a) };
         case 'color':    return { text: 'Colour ' + utils.rgb2hex(a), color: utils.rgb2hex(a) };
@@ -301,6 +306,10 @@ export class EventTrack {
         case 'opacity':  return { text: tool(a) + ' opacity ' + b + '%' };
         case 'mixing':   return { text: a === 'light' ? 'Mixing like light' : 'Mixing like paint' };
         case 'blending': return { text: 'Blending ' + a + '%' };
+        case 'pressureSize': return { text: tool(a) + ' pressure size ×' + (1 + b / 100) };
+        case 'preset':   return { text: preset(a, b) };
+        case 'presetReset': return { text: preset(a, b) + ', reset' };
+        case 'presetsReset': return { text: KIND_NAMES[0] + ' and ' + KIND_NAMES[1].toLowerCase() + ' reset' };
         case 'clean':    return { text: 'Clean the brush' };
         case 'layer':    return { text: 'Layer ' + (a + 1) };
         case 'popup':    return { text: 'Layer ' + (b + 1) + (a === 'blend' ? ' blend mode' : ' opacity') };
@@ -326,6 +335,8 @@ export class EventTrack {
             return;
         }
         const [t, , action, a, b] = e;
+        // the values a preset sets come with its event, at its time: it stays the caption
+        const last = this.lastUI, quiet = !!last && last[0] === t && PRESET_ACTIONS.has(last[2]);
         switch (action) {
         case 'tool':     this.tool = a; break;
         case 'color':
@@ -333,10 +344,30 @@ export class EventTrack {
             if (this.pick && utils.hsv2rgb({ h: this.pick[0], s: this.pick[1], v: this.pick[2] }) !== a) this.pick = null;
             break;
         case 'pick':     this.pick = [a, b, e[5]]; return;
-        case 'size':     this.sizes[a] = b; break;
-        case 'opacity':  this.opacities[a] = b; break;
+        case 'size':
+            this.sizes[a] = b;
+            if (hasPresets(a)) this.presets.setValue(a, 'size', b);
+            if (quiet) return;
+            break;
+        case 'opacity':
+            this.opacities[a] = b;
+            if (hasPresets(a)) this.presets.setValue(a, 'opacity', b);
+            if (quiet) return;
+            break;
         case 'mixing':   this.mixing = a; break;
-        case 'blending': this.blending = a; break;
+        case 'blending':
+            this.blending = a;
+            this.presets.setValue(0, 'blending', Math.max(0, Math.min(a, 100)));
+            if (quiet) return;
+            break;
+        case 'pressureSize':
+            this.presets.setValue(a, 'pressureSize', b);
+            if (quiet) return;
+            break;
+        case 'clean':    if (quiet) return; break;
+        case 'preset':   this.presets.select(a, b); break;
+        case 'presetReset': this.presets.reset(a, b); break;
+        case 'presetsReset': this.presets.resetAll(); break;
         case 'layer':    this.layer = a; break;
         case 'open':
             this.open.add(a);
@@ -890,9 +921,9 @@ export class RecordingPlayer {
             if (track.open.has('toolPopover')) {
                 const d = app.device;
                 const size = track.sizes[ptool] ?? d.getBrushSize(ptool), opacity = track.opacities[ptool] ?? d.getBrushOpacity(ptool);
-                const key = ptool + ' ' + size + ' ' + opacity;
-                if (!isOpen(pop) || pop.paintTool !== ptool) pop.show(ptool, size, opacity);
-                else if (shown.get(pop) !== key) pop.__renderValues(size, opacity, true);
+                const key = ptool + ' ' + size + ' ' + opacity + ' ' + track.presets.version;
+                if (!isOpen(pop) || pop.paintTool !== ptool) pop.show(ptool, size, opacity, track.presets);
+                else if (shown.get(pop) !== key) pop.__renderValues(size, opacity, true, track.presets);
                 shown.set(pop, key);
             } else {
                 hide(pop);

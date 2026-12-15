@@ -4,6 +4,7 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { EventCapture } from '../js/recording/eventCapture.js';
 import { EventTrack, mapView } from '../js/recording/player.js';
+import { Presets } from '../js/tools/presets.js';
 
 class FakeDevice {
   constructor() {
@@ -19,6 +20,8 @@ class FakeDevice {
   setBrushOpacity(o, tool) { this.calls.push(['opacity', o, tool]); }
   setMixing(m) { this.calls.push(['mixing', m]); }
   setBlending(p) { this.calls.push(['blending', p]); }
+  setPressureSize(tool, p) { this.calls.push(['pressureSize', tool, p]); }
+  setPencilColor(c) { this.calls.push(['pencil', c]); }
   cleanBrush() { this.calls.push(['clean']); }
 }
 class FakeLayers {
@@ -52,7 +55,7 @@ class FakeToolbar {
   __order() { return this.widgets.map(w => w.buttonId); }
 }
 
-const WRAPPED = { device: ['updateTransform', 'setBrushColor', 'setBrushSize', 'setBrushOpacity', 'setMixing', 'setBlending', 'cleanBrush'],
+const WRAPPED = { device: ['updateTransform', 'setBrushColor', 'setBrushSize', 'setBrushOpacity', 'setMixing', 'setBlending', 'setPressureSize', 'cleanBrush'],
                   toolbar: ['selectPaintTool', 'onWidgetClick', '__close', 'toggle'] };
 
 let listeners, clock, realNow;
@@ -179,6 +182,37 @@ describe('EventCapture', () => {
       [400, 'layerScroll', 30], [500, 'open', 'toolPopover', 0], [500, 'open', 'toolPopover', 2]]);
   });
 
+  it('records preset choices, edits and resets; a preset\'s values come at its time, apart from values dragged around it', () => {
+    const app = fakeApp(), d = app.device;
+    app.presets = new Presets({ device: d });
+    const setOpacity = d.setBrushOpacity;
+    d.setBrushOpacity = function (...a) { clock += 1; return setOpacity.apply(this, a); };   // applying takes time
+    const cap = new EventCapture(app);
+    cap.start();
+    expect(cap.state.presets).toEqual(new Presets().toJSON());
+    clock = 1100; d.setBrushSize(0, 30);                    // a drag on the brush button
+    clock = 1110; app.presets.select(0, 'flat');            // within the merge interval: still apart
+    clock = 1120; d.setBrushSize(0, 20);                    // and an edit right after
+    clock = 1200; d.setPressureSize(0, 75);
+    clock = 1210; d.setPressureSize(0, 25);                 // the details chips: merged like a drag
+    clock = 1300; app.presets.reset(0);
+    clock = 1400; app.presets.select(1, '6b');
+    clock = 1500; app.presets.resetAll();
+    clock = 1600; app.presets.select(0, 'glaze');           // no such preset: nothing
+    const ui = cap.stop(1000).filter(e => e[1] === 'u').map(e => [e[0], ...e.slice(2)]);
+    expect(ui).toEqual([
+      [100, 'size', 0, 30],
+      [110, 'preset', 0, 'flat'], [110, 'size', 0, 32], [110, 'opacity', 0, 100], [110, 'pressureSize', 0, 50], [110, 'blending', 2.5], [110, 'clean'],
+      [120, 'size', 0, 20],
+      [200, 'pressureSize', 0, 25],
+      [300, 'presetReset', 0, 'flat'], [300, 'size', 0, 32], [300, 'opacity', 0, 100], [300, 'pressureSize', 0, 50], [300, 'blending', 2.5],
+      [400, 'preset', 1, '6b'], [400, 'size', 1, 6], [400, 'opacity', 1, 85], [400, 'pressureSize', 1, 100],
+      [500, 'presetsReset'], [500, 'size', 0, 24], [500, 'opacity', 0, 100], [500, 'pressureSize', 0, 100], [500, 'blending', 2.5],
+      [500, 'size', 1, 3], [500, 'opacity', 1, 70], [500, 'pressureSize', 1, 50], [500, 'clean']]);
+    expect(d.calls.filter(c => c[0] === 'pencil')).toEqual([['pencil', 0x1e1e22], ['pencil', 0x4c4d52]]);   // not an event: the preset sets it
+    for (const m of ['select', 'reset', 'resetAll']) expect(Object.hasOwn(app.presets, m), m).toBe(false);
+  });
+
   it('an own method already on the object is the one put back', () => {
     const app = fakeApp(), d = app.device;
     const mine = function () { this.calls.push('mine'); };
@@ -219,6 +253,43 @@ describe('EventTrack and mapView (the player)', () => {
     tr.advance(150);                                                                     // back: from the start
     expect([tr.tool, tr.color, tr.sizes[1], tr.open.size, tr.view[0]]).toEqual([1, 0x112233, 4, 0, 0]);
     expect(tr.caption()).toEqual({ text: 'Pencil' });
+  });
+
+  it('the presets as the popover showed them; a preset\'s values do not take its caption; back starts from the recorded ones', () => {
+    const presetsAt = { 0: { selected: 'round', edits: { flat: { size: 20 } } }, 1: { selected: 'hb', edits: {} } };
+    const tr = new EventTrack([
+      [100, 'u', 'open', 'toolPopover', 0],
+      [200, 'u', 'preset', 0, 'flat'], [200, 'u', 'size', 0, 20], [200, 'u', 'opacity', 0, 100], [200, 'u', 'pressureSize', 0, 50],
+      [200, 'u', 'blending', 2.5], [200, 'u', 'clean'],
+      [300, 'u', 'blending', 25],
+      [400, 'u', 'presetReset', 0, 'flat'], [400, 'u', 'size', 0, 32], [400, 'u', 'blending', 2.5],
+      [500, 'u', 'preset', 1, '2b'], [500, 'u', 'size', 1, 4],
+      [600, 'u', 'pressureSize', 1, 25],
+      [700, 'u', 'size', 0, 11],
+      [800, 'u', 'presetsReset'], [800, 'u', 'size', 0, 24], [800, 'u', 'size', 1, 3],
+    ], { ...start, sizes: [24, 3], presets: presetsAt });
+    const state = () => [tr.presets.selected[0], tr.presets.selected[1], tr.presets.isModified(0, 'flat'), tr.presets.isModified(1, '2b'), tr.caption()];
+    tr.advance(250);
+    expect(state()).toEqual(['flat', 'hb', true, false, { text: 'Brush: Flat' }]);
+    expect(tr.sizes[0]).toBe(20);
+    const v = tr.presets.version;
+    tr.advance(350);
+    expect(state()).toEqual(['flat', 'hb', true, false, { text: 'Blending 25%' }]);
+    expect([tr.presets.edits[0].flat, tr.presets.version > v]).toEqual([{ size: 20, blending: 25 }, true]);
+    tr.advance(450);
+    expect(state()).toEqual(['flat', 'hb', false, false, { text: 'Brush: Flat, reset' }]);
+    tr.advance(550);
+    expect(state()).toEqual(['flat', '2b', false, false, { text: 'Pencil: 2B' }]);
+    tr.advance(650);
+    expect(state()).toEqual(['flat', '2b', false, true, { text: 'Pencil pressure size ×1.25' }]);
+    tr.advance(750);
+    expect([tr.presets.values(0).size, tr.presets.isModified(0, 'flat'), tr.caption()]).toEqual([11, true, { text: 'Brush size 11' }]);
+    tr.advance(850);
+    expect(state()).toEqual(['round', 'hb', false, false, { text: 'Brushes and pencils reset' }]);
+    expect(tr.presets.edits).toEqual({ 0: {}, 1: {} });
+    tr.advance(150);                                                                     // back: the recorded start
+    expect(state()).toEqual(['round', 'hb', true, false, { text: 'Size and opacity' }]);
+    expect(tr.presets.edits[0]).toEqual({ flat: { size: 20 } });
   });
 
   it('the panels: the popover\'s tool, the layer popup, slider and scroll, the last touch; back resets them', () => {

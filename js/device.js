@@ -9,6 +9,7 @@ import { Globals } from './settings.js';
 import { encodeProject, decodeProject } from './projectFile.js';
 import { mixPaintF, mixLightF } from './rendering/pigment.js';
 import { discMask } from './rendering/brushMask.js';
+import { defaultValues, findPreset, DEFAULT_PRESET } from './tools/presets.js';
 
 //--
 var TouchEvent = utils.TouchEvent;
@@ -156,7 +157,7 @@ function dabSpacing(brushSize) {
 // fields are swapped in as a block (see withContext), so the rasterizers read them as plain fields.
 // The local painter's state lives in the device; another painter's (collaborative painting) in a
 // context made by createStrokeContext.
-var CONTEXT_FIELDS = ['paintTool', '__draw', 'brushColor', 'mixing', '__mix', 'loading', 'knifePickup', 'dabSpacing',
+var CONTEXT_FIELDS = ['paintTool', '__draw', 'brushColor', 'pencilColor', 'mixing', '__mix', 'loading', 'knifePickup', 'dabSpacing',
                       'maxBrushSize', 'brushBuffers', 'brushSpans', 'cbrushBuffer', 'cbrushBufferP', 'knifeBuffer',
                       'knifeBufferP', 'cbrushSize', 'knifeSize', 'last_x', 'last_y', 'last_frac', 'last_brushSize',
                       'resetBrushColor', 'pickup', 'prevCoords', 'prevBrushSize', 'prevOpacity', 'dabCarry',
@@ -167,8 +168,9 @@ var CONTEXT_FIELDS = ['paintTool', '__draw', 'brushColor', 'mixing', '__mix', 'l
 //   SAMPLE x y size opacity   a pointer sample in canvas Q16, dab size in px, opacity in Q15; the first
 //                             of a stroke places the brush, later ones draw a segment to it
 //   CLEAN size                the brush was cleaned (to the brush colour) for a dab of this size
-//   STATE tool color mixing loading   the painter changed tool, colour or mixing during the stroke
-//                             (mixing: 0 paint, 1 light; color in the device's internal byte order)
+//   STATE tool color mixing loading pencilColor   the painter changed tool, colour, mixing, blending or
+//                             pencil during the stroke (mixing: 0 paint, 1 light; colours in the device's
+//                             internal byte order)
 var StrokeEvent = Object.freeze({ SAMPLE: 0, CLEAN: 1, STATE: 2 });
 
 var Device = function () {
@@ -217,7 +219,9 @@ var Device = function () {
     this.knifeWidth = 0;
     this.toolSizes = [];    // CSS px per paint tool, as given to setBrushSize
     this.toolOpacity = [];  // percent per paint tool (`opacity` is the current tool's)
+    this.toolPressureSize = []; // percent of the stated size full pen pressure adds, per paint tool (100 if unset)
     this.brushColor = 0x0;
+    this.pencilColor = 0x0; // the pencil's graphite, apart from the brush colour (internal byte order)
     this.loading = Globals.DEFAULT_BRUSH_LOAD;
     this.maxBrushSize = utils.ceilE(Globals.MAX_BRUSH_SIZE * window.devicePixelRatio);
     //--
@@ -384,16 +388,21 @@ Device.prototype.initPaintTools = function () {
     this.resetTools();
 };
 
-// The tools' sizes and opacity as Paletta starts.
+// The tools' sizes and opacity as Paletta starts: the brush and the pencil as their default presets
+// (tools/presets.js, which the app's Presets keeps up to date from then on).
 Device.prototype.resetTools = function () {
     //--
-    this.setBrushSize(PaintTool.BRUSH, Globals.DEFAULT_BRUSH_SIZE);
-    this.setBrushSize(PaintTool.PENCIL, Globals.DEFAULT_PENCIL_SIZE);
+    [PaintTool.BRUSH, PaintTool.PENCIL].forEach(function (tool) {
+        var v = defaultValues(tool);
+        this.setBrushSize(tool, v.size);
+        this.setBrushOpacity(v.opacity, tool);
+        this.setPressureSize(tool, v.pressureSize);
+    }, this);
+    this.setBlending(defaultValues(PaintTool.BRUSH).blending);
+    this.setPencilColor(findPreset(PaintTool.PENCIL, DEFAULT_PRESET[PaintTool.PENCIL]).grey);
     this.setBrushSize(PaintTool.ERASER, Globals.DEFAULT_ERASER_SIZE);
     this.setBrushSize(PaintTool.KNIFE, Globals.DEFAULT_KNIFE_SIZE);
-    [PaintTool.BRUSH, PaintTool.PENCIL, PaintTool.ERASER].forEach(function (tool) {
-        this.setBrushOpacity(100, tool);
-    }, this);
+    this.setBrushOpacity(100, PaintTool.ERASER);
     this.setBrushOpacity(Globals.DEFAULT_KNIFE_OPACITY, PaintTool.KNIFE);    // a soft blend; pen pressure pulls harder
 };
 
@@ -676,6 +685,18 @@ Device.prototype.setBrushColor = function (color) {
     }
 };
 
+Device.prototype.getPencilColor = function () {
+    //--
+    return utils.rgba2bgra(this.pencilColor);
+};
+
+// The pencil's graphite grey (its preset's), 0xRRGGBB: the pencil draws in it whatever the brush colour.
+Device.prototype.setPencilColor = function (color) {
+    //--
+    this.pencilColor = utils.rgba2bgra(color);
+    this.__sinkState();
+};
+
 Device.prototype.setMixing = function (mode) {
     //--
     this.mixing = (mode == 'light') ? 'light' : 'paint';
@@ -686,8 +707,27 @@ Device.prototype.setMixing = function (mode) {
 // How much of the paint under the brush it takes up per newly covered pixel, in percent.
 Device.prototype.setBlending = function (percent) {
     //--
-    this.loading = Math.round(Math.max(0, Math.min(percent, 100)) * 0x10000 / 100);
+    percent = Math.max(0, Math.min(percent, 100));
+    this.loading = Math.round(percent * 0x10000 / 100);
     this.__sinkState();
+    if (app.presets) {
+        app.presets.edited(PaintTool.BRUSH, 'blending', percent);
+    }
+};
+
+// How much full pen pressure widens `paintTool`'s line: percent of its stated size (100: twice as wide).
+Device.prototype.getPressureSize = function (paintTool) {
+    //--
+    var v = this.toolPressureSize[paintTool];
+    return (v === undefined) ? 100 : v;
+};
+
+Device.prototype.setPressureSize = function (paintTool, percent) {
+    //--
+    this.toolPressureSize[paintTool] = percent;
+    if (app.presets) {
+        app.presets.edited(paintTool, 'pressureSize', percent);
+    }
 };
 
 // Each painting tool keeps its own opacity, like its size; a tool defaults to the current one.
@@ -704,6 +744,9 @@ Device.prototype.setBrushOpacity = function (opacity, paintTool) {
     this.toolOpacity[tool] = opacity;
     if (app.preferences) {
         app.preferences.save('tool.opacity', Array.from(this.toolOpacity, function (v) { return v === undefined ? null : v; }));
+    }
+    if (app.presets) {
+        app.presets.edited(tool, 'opacity', opacity);
     }
 };
 
@@ -727,6 +770,9 @@ Device.prototype.setBrushSize = function (paintTool, size) {
     this.toolSizes[paintTool] = size;
     if (app.preferences) {
         app.preferences.save('tool.sizes', Array.from(this.toolSizes, function (s) { return s === undefined ? null : s; }));
+    }
+    if (app.presets) {
+        app.presets.edited(paintTool, 'size', size);
     }
     switch (paintTool) {
     case PaintTool.BRUSH:
@@ -932,7 +978,7 @@ Device.prototype.calcOpacity = function (f) {
 };
 
 // Dab size in canvas px for a curve output f in [0, 1]. The stated size is the least: pressure grows
-// it up to twice that, within the brush buffers.
+// it by up to the tool's pressure size (twice the stated size at 100 %), within the brush buffers.
 Device.prototype.calcBrushSize = function (f) {
     //--
     var brushSize;
@@ -951,7 +997,9 @@ Device.prototype.calcBrushSize = function (f) {
         break;
     }
     if (this.pressureSize) {
-        brushSize = Math.round(brushSize + (Math.min(2 * brushSize, this.maxBrushSize) - brushSize) * f);
+        var grow = this.toolPressureSize[this.paintTool];
+        var full = brushSize + brushSize * ((grow === undefined) ? 100 : grow) / 100;     // 2 × brushSize exactly at 100
+        brushSize = Math.round(brushSize + (Math.min(full, this.maxBrushSize) - brushSize) * f);
     }
     brushSize = Math.max(1, Math.min(brushSize, this.maxBrushSize));
     if (this.paintTool == PaintTool.BRUSH && this.resetBrushColor) {
@@ -1328,7 +1376,7 @@ Device.prototype.__drawPencil = function (cx, cy, brushSize, opacity) {
     var aaBuffer      = this.aaBuffer;
 
     //--
-    var brushColor  = this.brushColor;
+    var brushColor  = this.pencilColor;
     var brushColorB = (brushColor >> 16) & 0xff;
     var brushColorG = (brushColor >> 8) & 0xff;
     var brushColorR = brushColor & 0xff;
@@ -1917,7 +1965,7 @@ Device.prototype.__strokeState = function () {
     // cleaned whole at the first sample, before any dab, and the clean is sent (StrokeEvent.CLEAN): its
     // footprint would be replaced unread, so none is sent.
     var fp = (this.paintTool == PaintTool.BRUSH && this.resetBrushColor) ? null : this.__footprint();
-    return { tool: this.paintTool, color: this.brushColor, mixing: (this.mixing == 'light') ? 1 : 0,
+    return { tool: this.paintTool, color: this.brushColor, pencilColor: this.pencilColor, mixing: (this.mixing == 'light') ? 1 : 0,
              loading: this.loading, knifePickup: this.knifePickup, dabSpacing: this.dabSpacing,
              brushSize: this.cbrushSize, brushFootprint: fp };
 };
@@ -1936,7 +1984,8 @@ Device.prototype.__footprint = function () {
 Device.prototype.__sinkState = function () {
     //--
     if (this.painters.sinking && this.painters.current === this.painters.local) {
-        this.painters.sink.events([StrokeEvent.STATE, this.paintTool, this.brushColor, (this.mixing == 'light') ? 1 : 0, this.loading]);
+        this.painters.sink.events([StrokeEvent.STATE, this.paintTool, this.brushColor, (this.mixing == 'light') ? 1 : 0, this.loading,
+                                   this.pencilColor]);
     }
 };
 
@@ -1988,6 +2037,7 @@ Device.prototype.createStrokeContext = function (maxBrushSize) {
     ctx.paintTool = PaintTool.BRUSH;
     ctx.__draw = this.__drawBrush;
     ctx.brushColor = 0;
+    ctx.pencilColor = 0;
     ctx.mixing = 'paint';
     ctx.__mix = mixPaintF;
     ctx.loading = Globals.DEFAULT_BRUSH_LOAD;
@@ -2074,7 +2124,7 @@ Device.prototype.remoteBegin = function (ctx, state, layer) {
         if (this.recorder.active) {
             this.__commitStroke();
         }
-        this.__applyState(state.tool, state.color, state.mixing, state.loading);
+        this.__applyState(state.tool, state.color, state.mixing, state.loading, state.pencilColor);
         this.knifePickup = state.knifePickup;
         this.dabSpacing = state.dabSpacing;
         // the brush as the stroke began (none: it is cleaned at the first sample)
@@ -2088,12 +2138,13 @@ Device.prototype.remoteBegin = function (ctx, state, layer) {
     ctx.remoteLayer = layer;                            // its layer until its first sample places the brush
 };
 
-Device.prototype.__applyState = function (tool, color, mixing, loading) {
+Device.prototype.__applyState = function (tool, color, mixing, loading, pencilColor) {
     //--
     this.paintTool = tool;
     this.__draw = (tool == PaintTool.PENCIL) ? this.__drawPencil : (tool == PaintTool.ERASER) ? this.__erase :
                   (tool == PaintTool.KNIFE) ? this.__drawKnife : this.__drawBrush;
     this.brushColor = color;
+    this.pencilColor = pencilColor;
     this.mixing = mixing ? 'light' : 'paint';
     this.__mix = mixing ? mixLightF : mixPaintF;
     this.loading = loading;
@@ -2118,8 +2169,8 @@ Device.prototype.remoteEvents = function (ctx, events) {
                 i += 2;
                 break;
             case StrokeEvent.STATE:
-                this.__applyState(events[i+1], events[i+2], events[i+3], events[i+4]);
-                i += 5;
+                this.__applyState(events[i+1], events[i+2], events[i+3], events[i+4], events[i+5]);
+                i += 6;
                 break;
             default:
                 throw new Error('remoteEvents: unknown stroke event ' + events[i]);

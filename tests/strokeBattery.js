@@ -19,6 +19,10 @@ export function battery(makeDevice, tool, dpr, setup, ground) {
   const rnd = (n) => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return (seed >>> 8) % n; };   // the low bits of this LCG cycle fast
   const { device, layer } = makeDevice(dpr, W, H);
   if (setup) setup(device);
+  // the pencil's own colour and pressure size are its preset's in the app: pinned here to the brush colour and
+  // twice the size at full pressure, what the goldens were made with
+  device.setPencilColor(device.getBrushColor() & 0xffffff);
+  device.setPressureSize(PaintTool.PENCIL, 100);
   device.setPaintTool(tool);                                   // each tool has its own opacity: set this one's
   device.opacity = 100;
   layer.colorBuffer.fill(0xff3060c0);                          // an opaque ground for the brush to pick up
@@ -26,7 +30,7 @@ export function battery(makeDevice, tool, dpr, setup, ground) {
   const hashes = [];
   for (let k = 0; k < STROKES; k++) {
     if (tool === PaintTool.ERASER) layer.colorBuffer.fill(0xff3060c0);   // else the layer is soon all erased
-    if (rnd(3) === 0) device.setBrushColor(rnd(0x1000000));
+    if (rnd(3) === 0) { const c = rnd(0x1000000); device.setBrushColor(c); device.setPencilColor(c); }
     if (rnd(5) === 0) device.cleanBrush();
     device.opacity = rnd(4) === 0 ? 1 + rnd(100) : 100;
     const n = 1 + rnd(10), pts = [];

@@ -91,9 +91,9 @@ export class ByteReader {
 
 const isSmallInt = (/** @type {any} */ v) => Number.isInteger(v) && v > -LIMIT && v < LIMIT;
 
-// ── a stroke's events (device.js StrokeEvent): [0 SAMPLE x y pressure t] [1 CLEAN v] [2 STATE a b c d] … ──
+// ── a stroke's events (device.js StrokeEvent): [0 SAMPLE x y size opacity] [1 CLEAN v] [2 STATE a b c d e] … ──
 
-const FIELDS = [4, 1, 4];               // the numbers after each tag
+const FIELDS = [4, 1, 5];               // the numbers after each tag
 
 /** Whether `events` is records of known tags holding integers (else it stays JSON). @param {any} events */
 export function strokeEventsEncodable(events) {
