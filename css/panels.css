@@ -97,10 +97,14 @@
     overscroll-behavior: contain;
 }
 
-/* phones: docked at the bottom, with a grab bar; swipe the header down to close */
+/* phones: docked at the bottom, with a grab bar; drag the header up and down, swipe it down to close */
 .panel.is-sheet,
 .panel.is-sheet .panel-header {
     border-radius: 12px 12px 0 0;
+}
+
+.panel.is-sheet.is-lifted {
+    border-radius: 12px;
 }
 
 .panel.is-sheet .panel-header::before {

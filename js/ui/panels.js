@@ -4,6 +4,8 @@
 // Popup panels (colour picker, layers, reference, settings): stacking order, placement beside the
 // toolbar, dragging by the header, keeping them inside the window, and the ways to close them:
 // the close button, the toolbar button, Escape, a tap outside (some panels), a swipe down on phones.
+// On phones a panel is a sheet docked at the bottom: its header drags it up (it stays where it is let go)
+// and back down; a swipe on down, past where it docks, closes it.
 
 import { TouchEvent } from '../touch.js';
 
@@ -11,14 +13,15 @@ const BASE_Z = 3;          // the toolbar and the start button stack above every
 const MARGIN = 8;
 const HEADER = 44;         // the header height, and how much of it stays on screen while dragging
 const STACK_SHIFT = 24;    // a panel that would open exactly on top of another one moves by this much
-const SWIPE_CLOSE = 80;    // px down that closes a sheet
+const SWIPE_CLOSE = 80;    // px below its dock that closes a sheet
 const FLICK = 0.5;         // px/ms down that closes a sheet
 
 /**
  * @typedef {'always' | 'compact' | 'never'} Outside   when a tap outside the panel closes it
  * @typedef {{el: HTMLElement, owner: any, header: HTMLElement | null, outside: Outside,
- *            onMoved: (() => void) | null, z: number, moved: boolean, isOpen: boolean,
- *            drag: {dx: number, dy: number, y0: number, t0: number, sheet: boolean} | null}} Panel
+ *            onMoved: (() => void) | null, z: number, moved: boolean, isOpen: boolean, lift: number,
+ *            drag: {dx: number, dy: number, y0: number, t0: number, sheet: boolean, lift: number} | null}} Panel
+ *   lift: how far a sheet was dragged up from its dock (px)
  */
 
 /** Small screens: panels dock at the bottom, as sheets. */
@@ -74,7 +77,7 @@ class PanelManager {
         var p = {
             el: el, owner: owner, header: el.querySelector('.panel-header'),
             outside: options.outside || 'never', onMoved: options.onMoved || null,
-            z: BASE_Z + this.panels.length, moved: false, isOpen: false, drag: null,
+            z: BASE_Z + this.panels.length, moved: false, isOpen: false, lift: 0, drag: null,
         };
         el.style.zIndex = String(p.z);
         this.panels.push(p);
@@ -200,9 +203,10 @@ class PanelManager {
         var left = this.__toolbarRight();
         var x, y;
         if (compact) {
-            // docked at the bottom, centred in the space beside the toolbar
+            // docked at the bottom, centred in the space beside the toolbar; up by its lift, inside the window
             x = (w <= W - left) ? left + Math.floor((W - left - w) / 2) : Math.max(0, W - w);
-            y = Math.max(0, H - h);
+            p.lift = Math.max(0, Math.min(p.lift, H - h));
+            y = Math.max(0, H - h - p.lift);
         } else if (p.moved) {
             x = fit(el.offsetLeft, w, W, 0);
             y = fit(el.offsetTop, h, H, 0);
@@ -225,6 +229,7 @@ class PanelManager {
                 y = ny;
             }
         }
+        el.classList.toggle('is-lifted', compact && p.lift > 0);
         this.__setPosition(p, x, y);
     }
 
@@ -250,7 +255,7 @@ class PanelManager {
             this.raise(p);
             p.drag = {
                 dx: p.el.offsetLeft - t.pageX, dy: p.el.offsetTop - t.pageY,
-                y0: t.pageY, t0: event.timeStamp, sheet: p.el.classList.contains('is-sheet'),
+                y0: t.pageY, t0: event.timeStamp, sheet: p.el.classList.contains('is-sheet'), lift: p.lift,
             };
             break;
         case TouchEvent.MOVE:
@@ -258,7 +263,11 @@ class PanelManager {
                 return;
             }
             if (p.drag.sheet) {
-                p.el.style.transform = 'translateY(' + Math.max(0, t.pageY - p.drag.y0) + 'px)';
+                // up from the dock moves it; down past the dock previews the swipe that closes it
+                var lift = p.drag.lift - (t.pageY - p.drag.y0);
+                p.lift = Math.max(0, lift);
+                this.__place(p);
+                p.el.style.transform = lift < 0 ? 'translateY(' + (-lift) + 'px)' : '';
             } else {
                 // at least HEADER px of the header stay on screen
                 var w = p.el.offsetWidth, W = window.innerWidth, H = window.innerHeight;
@@ -278,8 +287,9 @@ class PanelManager {
             if (drag.sheet) {
                 p.el.style.transform = '';
                 var dy = t ? t.pageY - drag.y0 : 0;
+                var below = dy - drag.lift;         // how far below its dock it was let go
                 var dt = Math.max(1, event.timeStamp - drag.t0);
-                if (event.etype === TouchEvent.END && (dy > SWIPE_CLOSE || (dy > HEADER / 2 && dy / dt > FLICK))) {
+                if (event.etype === TouchEvent.END && (below > SWIPE_CLOSE || (below > HEADER / 2 && dy / dt > FLICK))) {
                     this.requestClose(p);
                 }
             } else {
