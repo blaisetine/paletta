@@ -8,6 +8,7 @@ import { MAGIC, readMagic } from './fileFormat.js';
 import { RecordingPlayer, formatTime } from './recording/player.js';
 import { finalSaving } from './collab/canvas.js';
 import { toast, describeError } from './ui/toast.js';
+import { track } from './analytics.js';
 
 //--
 var TouchEvent = utils.TouchEvent;
@@ -466,7 +467,7 @@ Gallery.prototype.__openProject = function () {
         this.__openRecording(this.active_project);
         return;
     }
-    this.__loadProject(function () { that.close(); });
+    this.__loadProject(function () { track('painting-open', 'Open a painting'); that.close(); });
 };
 
 // Runs `action` now, or after the save dialog when the canvas has unsaved work it would replace
@@ -542,6 +543,7 @@ Gallery.prototype.__newProject = function () {
             return;
         }
         that.current = null;
+        track('painting-new', 'New painting');
 
         //--
         that.close();
@@ -733,6 +735,7 @@ Gallery.prototype.__importPainting = function (file) {
     }).then(function (record) {
         var project = that.__makeProjectFile(null, record);
         that.files.insertBefore(project.thumb, that.files.firstChild.nextSibling);
+        track('import-painting', 'Import a painting');
         toast('Imported \u201c' + record.name + '\u201d.');
     }, function (e) {
         toast(describeError(e), {kind: 'error'});
@@ -751,6 +754,7 @@ Gallery.prototype.__downloadProject = function () {
             throw new Error('This painting is no longer stored.');
         }
         utils.saveAs(blob, that.__fileName(project) + '.paletta');
+        track('export-painting', 'Export a painting');
     }).catch(function (e) {
         toast(describeError(e), {kind: 'error'});
     });
@@ -802,6 +806,7 @@ Gallery.prototype.__share = function () {
         return;
     }
     // no await before share(): it must run inside the tap
+    track('export-share', 'Share an image');
     navigator.share({files: [file], title: file.name.replace(/\.png$/, '')}).catch(function (e) {
         if (e && e.name !== 'AbortError') {
             toast(describeError(e), {kind: 'error'});
@@ -813,6 +818,7 @@ Gallery.prototype.__downloadImage = function () {
     //--
     if (this.shareFile) {
         utils.saveAs(this.shareFile, this.shareFile.name);
+        track('export-image', 'Export an image');
     }
 };
 
@@ -1028,6 +1034,7 @@ Gallery.prototype.__importRecording = async function (file, bundle) {
             record = await app.storage.addSegment(record ? record.id : null, s.blob, {
                 continues: s.continues, name: split.name, modified: Date.now(), painting: painting ? painting.id : null});
         }
+        track('import-recording', 'Import a recording');
         if (painting) {
             this.__addTile(painting, record);
             toast('Imported “' + painting.name + '” with its recording.');
@@ -1062,6 +1069,7 @@ Gallery.prototype.__downloadRecording = function (project) {
     var that = this;
     this.__loadRecording(project).then(recordingFile).then(function (blob) {
         utils.saveAs(blob, that.__fileName(project) + '.paletta-rec');
+        track('export-recording', 'Export a recording');
     }).catch(function (e) {
         toast(describeError(e), {kind: 'error'});
     });
@@ -1078,6 +1086,7 @@ Gallery.prototype.__downloadBundle = function (painting) {
         return recordingFile(got[1]).then(function (recording) { return writeBundle(got[0], recording); });
     }).then(function (blob) {
         utils.saveAs(blob, that.__fileName(painting) + '.paletta');
+        track('export-bundle', 'Export a painting with its recording');
     }).catch(function (e) {
         toast(describeError(e), {kind: 'error'});
     });
@@ -1087,6 +1096,7 @@ Gallery.prototype.__downloadBundle = function (painting) {
 Gallery.prototype.__exportVideo = function (project) {
     //--
     var that = this;
+    track('export-video', 'Export a video');
     this.__openRecording(project, function () { that.player.exportAndSave(); });
 };
 
