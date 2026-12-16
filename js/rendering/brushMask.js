@@ -1,4 +1,4 @@
-/* Copyright 2014, Blaise Tine. */
+/* Copyright 2012, Blaise Tine. */
 
 // A round brush's coverage mask, computed in plain arithmetic so that every browser gets the same
 // bytes (Canvas2D anti-aliasing differs between engines, and two painters sharing a canvas must

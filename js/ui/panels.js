@@ -1,5 +1,5 @@
 // @ts-check
-/* Copyright 2014, Blaise Tine. */
+/* Copyright 2012, Blaise Tine. */
 
 // Popup panels (colour picker, layers, reference, settings): stacking order, placement beside the
 // toolbar, dragging by the header, keeping them inside the window, and the ways to close them:

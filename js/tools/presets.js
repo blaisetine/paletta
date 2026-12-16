@@ -1,5 +1,5 @@
 // @ts-check
-/* Copyright 2014, Blaise Tine. */
+/* Copyright 2012, Blaise Tine. */
 
 // Brush and pencil presets: each is a set of values for the brush engine (size, opacity, blending, how
 // much pen pressure widens the line, how much of the paper's tooth it catches, how soft its edge is), its

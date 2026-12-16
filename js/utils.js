@@ -1,4 +1,4 @@
-/* Copyright 2014, Blaise Tine. */
+/* Copyright 2012, Blaise Tine. */
 
 export { Touch, TouchEvent } from './touch.js';
 export { matrix } from './matrix.js';

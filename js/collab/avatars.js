@@ -1,4 +1,4 @@
-/* Copyright 2014, Blaise Tine. */
+/* Copyright 2012, Blaise Tine. */
 
 // Participant avatars: a flat animal face in a circle, or the initials of the name. The faces are
 // inline SVG (viewBox 0 0 64 64, no ids, no external references), so they scale cleanly, add no

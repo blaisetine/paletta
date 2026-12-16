@@ -1,4 +1,4 @@
-/* Copyright 2014, Blaise Tine. */
+/* Copyright 2012, Blaise Tine. */
 
 // The Help panel: a short guide in tabs (index.html #help), opened by the toolbar's "?" button, and
 // once by itself, on Start, the first time the user opens a painting. The last tab read is
@@ -121,7 +121,7 @@ Info.prototype.__showVersion = function () {
     var el = document.getElementById('help-version');
     var controller = navigator.serviceWorker && navigator.serviceWorker.controller;
     if (!controller) {
-        el.textContent = 'not installed (served from the network)';
+        el.textContent = 'web (not installed)';
         return;
     }
     var channel = new MessageChannel();

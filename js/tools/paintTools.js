@@ -1,4 +1,4 @@
-/* Copyright 2014, Blaise Tine. */
+/* Copyright 2012, Blaise Tine. */
 
 import { BubbleCtrl } from './bubbleCtrl.js';
 import { Globals } from '../settings.js';

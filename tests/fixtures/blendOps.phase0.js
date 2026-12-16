@@ -1,6 +1,6 @@
 // Frozen copy of the Phase 0 kernels (js/blendOps.js at a43c491): the bit-exactness oracle for the
 // closed-form modes and the performance baseline of the 1.5 rewrite.
-/* Copyright 2014, Blaise Tine. */
+/* Copyright 2012, Blaise Tine. */
 
 import * as utils from '../../js/utils.js';
 

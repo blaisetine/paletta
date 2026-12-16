@@ -1,4 +1,4 @@
-/* Copyright 2014, Blaise Tine. */
+/* Copyright 2012, Blaise Tine. */
 
 // Paint together (a host and up to 7 guests): the invitation link (the devices meet through public
 // relays, rendezvous.js), the handshake and Allow (handshake.js), then one Room (room.js) with a direct
