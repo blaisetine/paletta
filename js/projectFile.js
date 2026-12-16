@@ -1,5 +1,5 @@
 // @ts-check
-/* Copyright 2014, Blaise Tine. */
+/* Copyright 2012, Blaise Tine. */
 
 // Paletta painting file (.paletta): the container of fileFormat.js with magic "PLTP", three kinds of section:
 //   1. header, UTF-8 JSON {name, width, height, bgColor, created, modified,

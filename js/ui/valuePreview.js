@@ -1,4 +1,4 @@
-/* Copyright 2014, Blaise Tine. */
+/* Copyright 2012, Blaise Tine. */
 
 import { PaintTool, TOOL_NAMES } from '../tools/paintTools.js';
 import { tipHalves, TIP_SHAPES } from '../rendering/brushMask.js';

@@ -1,4 +1,4 @@
-/* Copyright 2014, Blaise Tine. */
+/* Copyright 2012, Blaise Tine. */
 
 import * as utils from './utils.js';
 import { Globals } from './settings.js';

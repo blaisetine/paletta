@@ -1,4 +1,4 @@
-/* Copyright 2014, Blaise Tine. */
+/* Copyright 2012, Blaise Tine. */
 
 import { PaintTool, TOOL_NAMES, valueTool, sizeStep } from '../tools/paintTools.js';
 import { renderDab } from './valuePreview.js';

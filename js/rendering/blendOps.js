@@ -1,5 +1,5 @@
 // @ts-check
-/* Copyright 2014, Blaise Tine. */
+/* Copyright 2012, Blaise Tine. */
 
 // Layer compositing kernels (W3C Compositing and Blending Level 1), premultiplied A|B|G|R pixels.
 //

@@ -1,4 +1,4 @@
-/* Copyright 2014, Blaise Tine. */
+/* Copyright 2012, Blaise Tine. */
 
 import { composite } from './rendering/composite.js';
 import { StrokeRecorder, markOccupancy } from './tileUndo.js';

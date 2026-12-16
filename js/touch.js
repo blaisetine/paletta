@@ -1,5 +1,5 @@
 // @ts-check
-/* Copyright 2014, Blaise Tine. */
+/* Copyright 2012, Blaise Tine. */
 
 // Pointer input: turns Pointer Events into gestures, delivered to the attached element each started
 // on as START / MOVE / END / CANCEL events with a `touches` list. Each element has at most one gesture

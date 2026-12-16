@@ -1,5 +1,5 @@
 // @ts-check
-/* Copyright 2014, Blaise Tine. */
+/* Copyright 2012, Blaise Tine. */
 
 // The first messages on a new connection, before the Session takes it over:
 //   guest → host  {type:'hello', name, avatar, version, token}

@@ -1,4 +1,4 @@
-/* Copyright © 2012 Balafun Series. All Rights Reserved. */
+/* Copyright © 2012 Blaise Tine. All Rights Reserved. */
 
 /* The Help panel (js/info.js): tabs over pages of short text, with the toolbar's own icons inline. */
 
@@ -71,6 +71,11 @@
 
 .help-page a {
     color: #daff7f;
+}
+
+.help-about-version {
+    font-size: 0.85em;
+    opacity: 0.75;
 }
 
 .help-icon {

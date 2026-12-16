@@ -1,5 +1,5 @@
 // @ts-check
-/* Copyright 2014, Blaise Tine. */
+/* Copyright 2012, Blaise Tine. */
 
 import { TILE_SHIFT, TILE_SIZE } from '../tileUndo.js';
 

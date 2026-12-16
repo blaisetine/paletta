@@ -1,5 +1,5 @@
 // @ts-check
-/* Copyright 2014, Blaise Tine. */
+/* Copyright 2012, Blaise Tine. */
 
 // The paper's tooth: a grain that the dry brush and the pencils catch on, fixed to the canvas (not to
 // the brush), so that overlapping strokes find the same tooth, as on real paper, for every painter.

@@ -1,5 +1,5 @@
 // @ts-check
-/* Copyright 2014, Blaise Tine. */
+/* Copyright 2012, Blaise Tine. */
 
 // Remembered settings: tool sizes, brush opacity and colour, the brush and pencil presets, swatches, the toolbar order, and the
 // reference panel's image, size and view. Kept in the storage's `settings` store; each key is written at most every
