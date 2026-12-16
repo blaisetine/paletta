@@ -213,4 +213,38 @@ test.describe('panels on a phone', () => {
     await dragBy(page, '#layers-title', 0, 120);
     await expect(page.locator('#layers')).toBeHidden();
   });
+
+  // The eraser's size panel opened at the bottom could only be dragged further down, out of the way of
+  // nothing: a sheet now goes up by its header, stays where it is let go, and comes back down to its dock.
+  test('a sheet drags up and stays; down again it docks, and on down it closes', async ({ page }) => {
+    await boot(page);
+    await page.evaluate(() => { app.toolbar.onWidgetClick({ target: document.getElementById('toolbar-eraserTool') }); });
+    await page.evaluate(() => { app.toolbar.onWidgetClick({ target: document.getElementById('toolbar-eraserTool') }); });
+    await expect(page.locator('#toolPopover')).toBeVisible();
+    await expect(page.locator('#toolPopover-title')).toHaveText('Eraser');
+    const docked = await rectOf(page, '#toolPopover');
+    expect(docked.bottom).toBe(844);
+
+    await dragBy(page, '#toolPopover-title', 0, -200);
+    const up = await rectOf(page, '#toolPopover');
+    expect(up.top).toBeCloseTo(docked.top - 200, 0);
+    await expect(page.locator('#toolPopover')).toHaveClass(/is-lifted/);
+    // no higher than the top of the window
+    await dragBy(page, '#toolPopover-title', 0, -2000);
+    expect((await rectOf(page, '#toolPopover')).top).toBe(0);
+    // it opens again where it was left
+    await page.evaluate(() => app.toolbar.close(app.toolPopover));
+    await expect(page.locator('#toolPopover')).toBeHidden();
+    await page.evaluate(() => { app.toolbar.onWidgetClick({ target: document.getElementById('toolbar-eraserTool') }); });
+    await expect(page.locator('#toolPopover')).toBeVisible();
+    expect((await rectOf(page, '#toolPopover')).top).toBe(0);
+    // down to its dock (a little past it, slowly): open still, docked again
+    await dragBy(page, '#toolPopover-title', 0, docked.top + 20, 40);
+    await expect(page.locator('#toolPopover')).toBeVisible();
+    expect((await rectOf(page, '#toolPopover')).bottom).toBe(844);
+    await expect(page.locator('#toolPopover')).not.toHaveClass(/is-lifted/);
+    // on down past it: closed
+    await dragBy(page, '#toolPopover-title', 0, 120);
+    await expect(page.locator('#toolPopover')).toBeHidden();
+  });
 });
