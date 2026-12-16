@@ -4,6 +4,8 @@
 // once by itself, on Start, the first time the user opens a painting. The last tab read is
 // remembered. Keys: Left and Right move between the tabs, Home and End go to the first and the last.
 
+import { track } from '../analytics.js';
+
 var TABS = ['start', 'painting', 'colour', 'canvas', 'layers', 'reference', 'saving', 'shortcuts', 'about'];
 
 var Info = function () {
@@ -58,6 +60,7 @@ Info.prototype.open = function (tab) {
     //--
     this.select((TABS.indexOf(tab) >= 0) ? tab : this.tab);    // before it is placed: the page sets its height
     this.isOpen = true;
+    track('help', 'Open Help');
     app.panels.open(this);
     this.__remember('help.seen', true);
     this.seen = true;

@@ -20,6 +20,7 @@ import { readRecording } from './recordingFile.js';
 import { restoreSnapshots } from './snapshots.js';
 import * as utils from '../utils.js';
 import { toast, describeError } from '../ui/toast.js';
+import { track } from '../analytics.js';
 import { Presets, hasPresets, findPreset, KIND_NAMES } from '../tools/presets.js';
 
 export const PLAYER_AUTHOR = 'p';      // no recorded operation is the player's own
@@ -500,6 +501,7 @@ export class RecordingPlayer {
             throw e;
         }
         this.engine = engine;
+        track('recording-play', 'Play a recording');
         this._startPreroll(blobs, continues);
         this._audios = segments.map(r => (r.audio && typeof Audio !== 'undefined') ? { blob: r.audio, url: '', el: null } : null);
         this._audioSeg = -1;

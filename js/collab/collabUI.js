@@ -26,6 +26,7 @@ import {
 } from './handshake.js';
 import { AvatarPicker, renderAvatar, isAvatar } from './avatars.js';
 import { RecordingWriter } from '../recording/recordingFile.js';
+import { track } from '../analytics.js';
 import { EventCapture } from '../recording/eventCapture.js';
 import { AudioCapture } from '../recording/audioCapture.js';
 import { formatTime } from '../recording/player.js';
@@ -816,6 +817,7 @@ export class CollabUI {
             return null;
         }
         this.session = s;
+        track(isHost ? 'together-host' : 'together-join', isHost ? 'Paint together: host' : 'Paint together: join');
         this._unavailable.clear();
         this._shownName = null;
         if (isHost) {
@@ -2013,6 +2015,7 @@ export class CollabUI {
             const resume = (rec.resume && rec.resume.painting === painting) ? rec.resume : null;
             const continues = !!(resume && startHash !== null && startHash === resume.finalHash);
             const record = await g.saveRecording(blob, rec.name, { painting, resume: resume ? resume.id : null, continues });
+            track(rec.solo ? 'recording-alone' : 'recording-together', rec.solo ? 'Recording made alone' : 'Recording made together');
             const more = (record.segments || []).length > 1;
             toast(more ? 'The recording goes on: ' + formatTime(record.duration || 0) + ' in all.' : 'The recording is saved in your gallery.',
                   { timeout: 8000, action: {
