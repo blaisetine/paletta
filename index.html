@@ -126,7 +126,7 @@
                 <div class="panel-body">
                     <fieldset id="settings-mixing">
                         <legend>Brush colour mixing</legend>
-                        <label><input type="radio" name="settings-mixing" value="paint"> Paint (yellow + blue = green)</label>
+                        <label><input type="radio" name="settings-mixing" value="paint"> Paint</label>
                         <label><input type="radio" name="settings-mixing" value="light"> Light</label>
                     </fieldset>
                     <fieldset id="settings-pen">
@@ -152,7 +152,7 @@
                 <div class="collab-view" id="collab-idle">
                     <p class="collab-text">Invite people to paint on this painting with you. They tap the link you send; you let each one in.</p>
                     <label class="collab-field">Your name <input id="collab-name" type="text" maxlength="24" autocomplete="nickname" placeholder="Your name"></label>
-                    <div class="collab-field-label">Your picture</div>
+                    <div class="collab-field-label">Your avatar</div>
                     <div id="collab-avatar-pick" class="collab-avatar-pick"></div>
                     <button id="collab-invite-btn" class="collab-btn collab-btn-primary" type="button">Invite</button>
                     <button id="collab-join-btn" class="collab-btn" type="button">I have an invitation</button>
@@ -176,7 +176,7 @@
                     <p class="collab-text collab-title" id="collab-join-title">Join the painting?</p>
                     <textarea id="collab-join-code" class="collab-code" spellcheck="false" rows="3" placeholder="Paste the invitation here" aria-label="Invitation"></textarea>
                     <label class="collab-field">Your name <input id="collab-join-name" type="text" maxlength="24" autocomplete="nickname" placeholder="Your name"></label>
-                    <div class="collab-field-label">Your picture</div>
+                    <div class="collab-field-label">Your avatar</div>
                     <div id="collab-join-avatar-pick" class="collab-avatar-pick"></div>
                     <button id="collab-join-go" class="collab-btn collab-btn-primary" type="button">Join</button>
                     <button id="collab-join-cancel" class="collab-btn" type="button">Cancel</button>
@@ -367,7 +367,7 @@
 <li><span class="help-icon" data-icon="colorPicker" role="img" aria-label="Colour"></span> <b>Colour:</b> drag in the square for light and dark, along the bar for the colour, or type the red, green and blue numbers.</li>
 <li><b>Swatches:</b> tap one to use it. To keep the colour you have, select the eyedropper <span class="help-icon" data-icon="eyeDropperTool" role="img" aria-label="Eyedropper"></span>, then tap a swatch.</li>
 <li><span class="help-icon" data-icon="eyeDropperTool" role="img" aria-label="Eyedropper"></span> <b>Eyedropper:</b> select it and touch the painting to take a colour. With any tool, you can also touch and hold the painting for a second.</li>
-<li><b>Mixing</b> (in Settings): <b>Paint</b> mixes like paint (yellow and blue make green); <b>Light</b> mixes like light.</li>
+<li><b>Brush colour mixing</b> (in Settings): how the brush mixes the wet paint it picks up. <b>Paint</b> mixes like real paint: yellow and blue make green, and mixes get darker. <b>Light</b> mixes like coloured light: yellow and blue make a light grey, and mixes stay bright.</li>
 </ul>
                     </section>
                     <section id="help-canvas" class="help-page" role="tabpanel" aria-labelledby="help-tab-canvas" hidden>

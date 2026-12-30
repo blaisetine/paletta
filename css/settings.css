@@ -28,9 +28,19 @@
     padding: 4px 8px 6px;
 }
 
+/* radios and checkboxes share one size and gap, centred on the first line; a wrapped line starts under the text */
 #settings label {
-    display: block;
+    display: flex;
+    align-items: flex-start;
+    gap: 6px;
     cursor: pointer;
+}
+
+#settings label input {
+    flex: none;
+    width: 1em;
+    height: 1em;
+    margin: 0.2em 0 0;
 }
 
 #settings .settings-reset {
