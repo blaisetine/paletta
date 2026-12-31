@@ -2313,7 +2313,7 @@ Device.prototype.present = function (x0, y0, x1, y1) {
 
 Device.prototype.beginStroke = function (pageX, pageY, pressure, pointerType) {
     //--
-    // a stroke whose END never arrived (the long-press eyedropper takes the input) is committed
+    // a stroke whose END never arrived is committed
     if (this.recorder.active) {
         this.__sinkEnd(false);
         this.__commitStroke();
@@ -2939,6 +2939,7 @@ Device.prototype.__flushRemote = function (layer) {
 Device.prototype.openEyeDropper = function (touchPos) {
     //--
     this.eyeDropperTimeoutID = null;
+    this.cancelStroke();                            // the press began a stroke; picking a colour leaves no trace
     this.eyeDropper.open(true);
     this.eyeDropper.bind(this, touchPos);
 };
@@ -3003,7 +3004,9 @@ Device.prototype.onTouch = function (event) {
             this.beginStroke(touchPos.pageX, touchPos.pageY, touchPos.force, event.pointerType);
         }
         //--
-        if (event.target === this.canvas) {         // a long press beside the canvas would pick black
+        // the long-press eyedropper is a finger's: a mouse or pen held still before a stroke is a hesitation
+        // (they have the eyedropper tool); a long press beside the canvas would pick black
+        if (event.pointerType == 'touch' && event.target === this.canvas) {
             this.eyeDropperTimeoutID = setTimeout(function () { that.openEyeDropper(touchPos); },
                                                   Globals.EYEDROPPER_TIMEOUT);
         }

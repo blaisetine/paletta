@@ -138,6 +138,21 @@ test.describe('view', () => {
     expect(r).toEqual({ drew: true, eyedropperTimer: null });
   });
 
+  test('a mouse or pen held still before its stroke paints the stroke and keeps the colour (the long-press eyedropper is a finger\'s)', async ({ page }) => {
+    await open(page);
+    for (const type of ['mouse', 'pen']) {
+      await page.evaluate(() => { app.device.setPaintTool(0); app.colorPicker.setColor(0x1e3cc8); });
+      const before = await page.evaluate((t) => { const r = { sum: __sum(), index: app.history.index }; __ptr('pointerdown', 1, t, 300, 300); return r; }, type);
+      await page.waitForTimeout(1200);                      // longer than EYEDROPPER_TIMEOUT
+      const r = await page.evaluate(([t, b]) => {
+        for (let k = 1; k <= 20; k++) __ptr('pointermove', 1, t, 300 + k * 12, 300);
+        __ptr('pointerup', 1, t, 540, 300);
+        return { type: t, drew: __sum() !== b.sum, records: app.history.index - b.index, color: app.device.getBrushColor() & 0xffffff, eyedropper: app.eyeDropper.enabled };
+      }, [type, before]);
+      expect(r).toEqual({ type, drew: true, records: 1, color: 0x1e3cc8, eyedropper: false });
+    }
+  });
+
   test('a late second finger that spreads becomes a pinch and undoes the partial stroke; one that rests does not', async ({ page }) => {
     await open(page);
     const s0 = (await view(page)).s;
@@ -261,6 +276,31 @@ test.describe('view on a landscape phone', () => {
       return app.device.cvTransform.tx;
     }, [stageX]);
     expect(tx2 - tx1).toBeCloseTo(40, 6);
+    expect(errors).toEqual([]);
+  });
+});
+
+test.describe('view on a touch screen', () => {
+  test.use({ hasTouch: true });
+
+  test('a finger\'s long press picks the colour under its release and leaves no stroke behind', async ({ page }) => {
+    const errors = [];
+    page.on('pageerror', (e) => errors.push(e.message));
+    await open(page);
+    await page.evaluate(() => {
+      app.device.setPaintTool(0); app.colorPicker.setColor(0xc02020);
+      for (let k = 0; k <= 20; k++) __ptr(k ? 'pointermove' : 'pointerdown', 1, 'mouse', 300 + k * 10, 400);
+      __ptr('pointerup', 1, 'mouse', 500, 400);                                         // a red stroke to pick from
+      app.colorPicker.setColor(0x1e3cc8);
+    });
+    const before = await page.evaluate(() => { const r = { sum: __sum(), index: app.history.index }; __ptr('pointerdown', 1, 'touch', 300, 300); return r; });
+    await page.waitForTimeout(1200);
+    const r = await page.evaluate((b) => {
+      for (let k = 1; k <= 10; k++) __ptr('pointermove', 1, 'touch', 300 + k * 10, 300 + k * 10);
+      __ptr('pointerup', 1, 'touch', 400, 400);
+      return { unchanged: __sum() === b.sum, records: app.history.index - b.index, open: app.device.recorder.active, color: app.device.getBrushColor() & 0xffffff };
+    }, before);
+    expect(r).toEqual({ unchanged: true, records: 0, open: false, color: 0xc02020 });
     expect(errors).toEqual([]);
   });
 });
