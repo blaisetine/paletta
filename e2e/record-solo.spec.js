@@ -167,6 +167,26 @@ test('a recording alone without audio: no microphone, no mute button; Cancel in 
   expect(errors).toEqual([]);
 });
 
+test('Record opens a dialog titled Record beside the Record button, which shows it open; Paint together keeps its own', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 1300 });       // room for the panel beside its button
+  await openPainting(page);
+  const state = () => page.evaluate(() => {
+    const top = (id) => Math.round(document.getElementById(id).getBoundingClientRect().top);
+    const open = (id) => document.getElementById(id).classList.contains('is-open');
+    return { title: document.getElementById('collab-title').textContent, record: open('toolbar-record'), together: open('toolbar-collab'),
+             besideRecord: top('collab') === top('toolbar-record'), besideTogether: top('collab') === top('toolbar-collab') };
+  });
+  await tapRecord(page);
+  await expect(page.locator('#collab-record')).toBeVisible();
+  expect(await state()).toEqual({ title: 'Record', record: true, together: false, besideRecord: true, besideTogether: false });
+  await page.locator('#collab-rec-cancel').click();
+  await expect(page.locator('#collab')).toBeHidden();
+  expect(await state()).toMatchObject({ record: false, together: false });
+  await page.locator('#toolbar-collab').click();
+  await expect(page.locator('#collab-idle')).toBeVisible();
+  expect(await state()).toEqual({ title: 'Paint together', record: false, together: true, besideRecord: false, besideTogether: true });
+});
+
 test('stopping a recording and opening the gallery at once: the painting is being saved, not offered for saving', async ({ page }) => {
   const errors = [];
   page.on('pageerror', (e) => errors.push(e.message));

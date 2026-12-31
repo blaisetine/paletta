@@ -68,7 +68,7 @@ class PanelManager {
 
     /**
      * @param {HTMLElement} el      the panel, with a `.panel-header` and a `.panel-close` button
-     * @param {any} owner           the toolbar widget's object: `app.toolbar.close(owner)` closes it
+     * @param {any} owner           the toolbar widget's object: `app.toolbar.close(owner)` closes it; its `anchorButton`, when set, is the button the panel stands beside
      * @param {{outside?: Outside, onMoved?: () => void}} [options]
      */
     register(el, owner, options) {
@@ -213,7 +213,7 @@ class PanelManager {
         } else {
             x = left + MARGIN;
             y = MARGIN;
-            var button = p.owner && p.owner.widget && p.owner.widget.button;
+            var button = p.owner && (p.owner.anchorButton || (p.owner.widget && p.owner.widget.button));
             var toolbar = document.getElementById('toolbar');
             if (button && toolbar && toolbar.style.display !== 'none') {
                 y = button.getBoundingClientRect().top;

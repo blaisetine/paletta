@@ -177,7 +177,9 @@ Toolbar.prototype.onWidgetClick = function (event, index) {
             this.__close(widget);
         } else {
             widget.opened = widget.object.open();
-            widget.button.classList.toggle('is-open', widget.opened);
+            if (widget.opened) {                // a button that opens nothing may have shown a panel open (Record)
+                widget.button.classList.add('is-open');
+            }
         }
         break;
     }
