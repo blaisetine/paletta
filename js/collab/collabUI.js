@@ -1900,7 +1900,7 @@ export class CollabUI {
         }
         const d = app.device;
         try {
-            rec.solo.cs = new CanvasSession({ owner: 'me', room: localRoom(), device: d, access: 'private', name: rec.name });
+            rec.solo.cs = new CanvasSession({ owner: 'me', room: localRoom(), device: d, access: 'private', name: rec.name, keepsUndo: true });
             await rec.solo.cs.show();
         } catch (e) {
             if (this._rec === rec) {

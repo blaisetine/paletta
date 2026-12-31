@@ -187,6 +187,42 @@ test('Record opens a dialog titled Record beside the Record button, which shows 
   expect(await state()).toEqual({ title: 'Paint together', record: false, together: true, besideRecord: false, besideTogether: true });
 });
 
+test('after a recording alone stops, undo goes back through what it recorded, layers included, and on before it; redo returns', async ({ page }) => {
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  await openPainting(page);
+  const snap = () => page.evaluate(async () => {
+    const { documentHash } = await import('/js/collab/sync.js');
+    const layers = app.device.layers;
+    return documentHash(layers.map(l => ({ ...l, opacity: l.canonicalOpacity })), layers.map(l => l.colorBuffer));
+  });
+  const states = [await snap()];
+  await paint(page, [[0.1, 0.1], [0.5, 0.3]], 0xc02020);
+  states.push(await snap());
+  await tapRecord(page);
+  await page.locator('#collab-rec-start').click();
+  await expect(page.locator('#collab-canvas-status')).toHaveText('Recording your canvas');
+  await paint(page, [[0.2, 0.6], [0.8, 0.7]], 0x2040c0);
+  states.push(await snap());
+  await page.evaluate(() => app.layerPanel.addLayer());
+  await expect.poll(() => page.evaluate(() => app.device.layers.length)).toBe(2);
+  states.push(await snap());
+  await paint(page, [[0.6, 0.1], [0.7, 0.9]], 0x20a040);
+  states.push(await snap());
+  await page.evaluate(() => app.layerPanel.setLayerOpacity(1, 0x8000));
+  states.push(await snap());
+  await tapRecord(page);
+  await expect(page.locator('#toolbar-record')).not.toHaveClass(/is-recording/);
+  await expect(page.locator('#toolbar-historyPrev')).toHaveCSS('opacity', '1');
+  const back = [];
+  for (let k = 0; k < states.length - 1; k++) { await page.evaluate(() => app.history.prev()); back.push(await snap()); }
+  expect(back).toEqual(states.slice(0, -1).reverse());
+  const forward = [];
+  for (let k = 0; k < states.length - 1; k++) { await page.evaluate(() => app.history.next()); forward.push(await snap()); }
+  expect(forward).toEqual(states.slice(1));
+  expect(errors).toEqual([]);
+});
+
 test('stopping a recording and opening the gallery at once: the painting is being saved, not offered for saving', async ({ page }) => {
   const errors = [];
   page.on('pageerror', (e) => errors.push(e.message));

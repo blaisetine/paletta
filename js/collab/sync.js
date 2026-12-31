@@ -59,6 +59,7 @@ export class SyncPeer {
         this._applying = null;      // the operation whose writes are being journaled
         this._ends = new WeakMap(); // our tentative strokes → the brush each left
         this.reset();
+        this.whole = true;          // the log holds every operation applied since this peer started
 
         const peer = this;
         device.writeHook = (layer, x0, y0, x1, y1) => {
@@ -71,6 +72,7 @@ export class SyncPeer {
 
     /** After the document is replaced (a snapshot): forget journals, log and painter state. */
     reset() {
+        this.whole = false;
         this.journals = new Map();
         this.log = [];
         this.deferred = [];
@@ -160,7 +162,7 @@ export class SyncPeer {
     }
 
     _applyNumbered(op) {
-        if (op.kind === 'mark') { this.log = []; this.carry = null; return; }
+        if (op.kind === 'mark') { if (this.log.length) this.whole = false; this.log = []; this.carry = null; return; }
         if (op.kind === 'access') { this._record(op, null); return; }
         if (this._fast(op)) {
             const pidx = this.pending.findIndex(p => p.id === op.id);
@@ -243,7 +245,7 @@ export class SyncPeer {
     _record(op, effect, start = null) {
         if (op.kind === 'stroke' && effect === null && authorOf(op.id) === this.authorId) this.onDropped?.(op);
         this.log.push({ op, effect, undone: false, start });
-        if (this.log.length > LOG_SIZE) this.log.shift();
+        if (this.log.length > LOG_SIZE) { this.log.shift(); this.whole = false; }
     }
 
     _revert(e) {
