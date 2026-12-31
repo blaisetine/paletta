@@ -36,7 +36,6 @@ const HIGH_WATER = 1 << 20;     // pause sending a snapshot while this much is q
 const AUTOSAVE_EVERY = 32;       // owner: a save once this many ops are numbered…
 const AUTOSAVE_MIN_MS = 15000;   // …and at most this often: a save encodes every layer, a costly task
 const HASH_EVERY = 16;
-const NO_HISTORY = new Proxy({}, { get: () => () => {} });
 const VIEWER_KINDS = new Set(['stroke', 'layer', 'undo', 'redo']);
 const LEVELS = new Set(['rw', 'ro', 'private']);
 const CLOSE_REASONS = new Set(['private', 'owner-left', 'ended']);
@@ -137,8 +136,10 @@ export class CanvasSession {
      * @param {Blob} [o.project]    owner: the canvas's document; default: the device's open document now
      * @param {CanvasRouter} [o.router]  default: the room's
      * @param {number} [o.autosaveMs]  owner: the least time between autosaves
+     * @param {boolean} [o.keepsUndo]  a recording made alone: what it records stays in the painting's undo after it
      */
-    constructor({ owner, room, device, access = 'ro', name = '', project = null, router = null, autosaveMs = AUTOSAVE_MIN_MS }) {
+    constructor({ owner, room, device, access = 'ro', name = '', project = null, router = null, autosaveMs = AUTOSAVE_MIN_MS,
+                  keepsUndo = false }) {
         this.owner = owner;
         this.room = room;
         this.device = device;
@@ -155,6 +156,8 @@ export class CanvasSession {
         this.seq = 0;
         this.sync = null;               // while attached to the device
         this.layerActions = null;
+        this._keepsUndo = keepsUndo;
+        this._historyCall = null;       // the history record the layer panel made last: [method, args]
         this._access = LEVELS.has(access) ? access : 'ro';
         this._shown = false;
         this._attached = false;
@@ -482,7 +485,7 @@ export class CanvasSession {
         const d = this.device, me = this.room.pid;
         this.layerActions = new LayerActions(d, d.layerPanel, me);
         this.sync = new SyncPeer(d, {
-            apply: (op, first) => this.layerActions.apply(op, first),
+            apply: (op, first) => this._applyLayer(op, first),
             revert: (e) => this.layerActions.revert(e),
         }, me);
         this.sync.opCounter = this._counter;
@@ -507,7 +510,8 @@ export class CanvasSession {
         if (h && h.prev === this._prev) {
             delete h.prev;
             delete h.next;
-            h.reset?.(d.canvasWidth, d.canvasHeight);
+            if (this._keepsUndo) this._adoptUndo(h);
+            else h.reset?.(d.canvasWidth, d.canvasHeight);
         }
         this.sync = null;
         this.layerActions = null;
@@ -515,6 +519,44 @@ export class CanvasSession {
         const idle = this._idle;
         this._idle = [];
         for (const r of idle) r();
+    }
+
+    // A layer op, with the history record the layer panel makes for it (for an added layer, which it records
+    // only when asked: its index), kept for _adoptUndo.
+    _applyLayer(op, first) {
+        this._historyCall = null;
+        const effect = this.layerActions.apply(op, first);
+        if (effect) {
+            effect.history = this._historyCall
+                || (effect.action === 'add' ? ['addLayerNew', [this.device.layers.indexOf(effect.layer)]] : null);
+        }
+        return effect;
+    }
+
+    // What was recorded stays in the painting's undo: the log's operations, oldest first, as the history's own
+    // records. They chain back from the canvas as it is, so the history from before follows on only when the
+    // log holds every operation since the attach; a stroke not yet in the log leaves no undo to chain.
+    _adoptUndo(h) {
+        const d = this.device, sync = this.sync;
+        if (!sync.whole || !sync.clean) h.reset(d.canvasWidth, d.canvasHeight);
+        if (sync.clean) {
+            for (const e of sync.log) {
+                if (e.undone || !e.effect) continue;
+                if (e.op.kind === 'stroke' && !e.op.cancelled) {
+                    const records = new Map();
+                    for (const { layer, entry: { px, tx, ty, tw, th } } of e.effect) {
+                        if (!records.has(layer)) records.set(layer, { layer, tiles: [] });
+                        records.get(layer).tiles.push({ x: tx * 32, y: ty * 32, w: tw, h: th, pixels: px });     // journal tiles: 32 px
+                    }
+                    for (const r of records.values()) h.addLayerDraw(r);
+                } else if (e.op.kind === 'layer' && e.effect.history) {
+                    const [method, args] = e.effect.history;
+                    h[method](...args);
+                }
+            }
+        }
+        app.historyPrev?.enable(h.index > 0);
+        app.historyNext?.enable(h.index < h.changes.length);
     }
 
     _installSink() {
@@ -593,7 +635,7 @@ export class CanvasSession {
         };
         Object.assign(lp, this._wrapped);
         this._lpHistory = lp.history;
-        lp.history = NO_HISTORY;
+        lp.history = new Proxy({}, { get: (_, method) => (...args) => { this._historyCall = [method, args]; } });
     }
 
     _installHistory() {

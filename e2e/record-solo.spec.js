@@ -167,6 +167,62 @@ test('a recording alone without audio: no microphone, no mute button; Cancel in 
   expect(errors).toEqual([]);
 });
 
+test('Record opens a dialog titled Record beside the Record button, which shows it open; Paint together keeps its own', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 1300 });       // room for the panel beside its button
+  await openPainting(page);
+  const state = () => page.evaluate(() => {
+    const top = (id) => Math.round(document.getElementById(id).getBoundingClientRect().top);
+    const open = (id) => document.getElementById(id).classList.contains('is-open');
+    return { title: document.getElementById('collab-title').textContent, record: open('toolbar-record'), together: open('toolbar-collab'),
+             besideRecord: top('collab') === top('toolbar-record'), besideTogether: top('collab') === top('toolbar-collab') };
+  });
+  await tapRecord(page);
+  await expect(page.locator('#collab-record')).toBeVisible();
+  expect(await state()).toEqual({ title: 'Record', record: true, together: false, besideRecord: true, besideTogether: false });
+  await page.locator('#collab-rec-cancel').click();
+  await expect(page.locator('#collab')).toBeHidden();
+  expect(await state()).toMatchObject({ record: false, together: false });
+  await page.locator('#toolbar-collab').click();
+  await expect(page.locator('#collab-idle')).toBeVisible();
+  expect(await state()).toEqual({ title: 'Paint together', record: false, together: true, besideRecord: false, besideTogether: true });
+});
+
+test('after a recording alone stops, undo goes back through what it recorded, layers included, and on before it; redo returns', async ({ page }) => {
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  await openPainting(page);
+  const snap = () => page.evaluate(async () => {
+    const { documentHash } = await import('/js/collab/sync.js');
+    const layers = app.device.layers;
+    return documentHash(layers.map(l => ({ ...l, opacity: l.canonicalOpacity })), layers.map(l => l.colorBuffer));
+  });
+  const states = [await snap()];
+  await paint(page, [[0.1, 0.1], [0.5, 0.3]], 0xc02020);
+  states.push(await snap());
+  await tapRecord(page);
+  await page.locator('#collab-rec-start').click();
+  await expect(page.locator('#collab-canvas-status')).toHaveText('Recording your canvas');
+  await paint(page, [[0.2, 0.6], [0.8, 0.7]], 0x2040c0);
+  states.push(await snap());
+  await page.evaluate(() => app.layerPanel.addLayer());
+  await expect.poll(() => page.evaluate(() => app.device.layers.length)).toBe(2);
+  states.push(await snap());
+  await paint(page, [[0.6, 0.1], [0.7, 0.9]], 0x20a040);
+  states.push(await snap());
+  await page.evaluate(() => app.layerPanel.setLayerOpacity(1, 0x8000));
+  states.push(await snap());
+  await tapRecord(page);
+  await expect(page.locator('#toolbar-record')).not.toHaveClass(/is-recording/);
+  await expect(page.locator('#toolbar-historyPrev')).toHaveCSS('opacity', '1');
+  const back = [];
+  for (let k = 0; k < states.length - 1; k++) { await page.evaluate(() => app.history.prev()); back.push(await snap()); }
+  expect(back).toEqual(states.slice(0, -1).reverse());
+  const forward = [];
+  for (let k = 0; k < states.length - 1; k++) { await page.evaluate(() => app.history.next()); forward.push(await snap()); }
+  expect(forward).toEqual(states.slice(1));
+  expect(errors).toEqual([]);
+});
+
 test('stopping a recording and opening the gallery at once: the painting is being saved, not offered for saving', async ({ page }) => {
   const errors = [];
   page.on('pageerror', (e) => errors.push(e.message));

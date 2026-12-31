@@ -1272,6 +1272,38 @@ function dabTexture(texture, opacity, paint) {
     return t;
 }
 
+// Below this diameter the soft edge changes much across one pixel, so a pixel takes its mean over
+// SOFT_SAMPLES² points inside the outline, not its value at the pixel's centre: a 1 px dab between pixel
+// centres would otherwise leave nothing.
+var SOFT_MEAN_MAX = 8;
+var SOFT_SAMPLES = 4;
+
+// The soft edge's mean strength (0–1) over the pixel whose centre is (fdx, fdy) from the dab's centre:
+// q(u, v) is the outline's squared distance in radii (1 at the rim), see __dabTextured.
+function softMean(fdx, fdy, invR2, tco, tsi, invA2, invB2, rect, tipped, core2, invFade) {
+    //--
+    var sum = 0, n = 0;
+    for (var j = 0; j < SOFT_SAMPLES; ++j) {
+        var dy = fdy + (j + 0.5) / SOFT_SAMPLES - 0.5;
+        for (var i = 0; i < SOFT_SAMPLES; ++i) {
+            var dx = fdx + (i + 0.5) / SOFT_SAMPLES - 0.5, q;
+            if (!tipped) {
+                q = (dx * dx + dy * dy) * invR2;
+            } else {
+                var tu = dx * tco + dy * tsi, tv = dy * tco - dx * tsi;
+                var qu = tu * tu * invB2, qv = tv * tv * invA2;
+                q = rect ? Math.max(qu, qv) : qu + qv;
+            }
+            if (q < 1) {
+                var u = (q - core2) * invFade;
+                sum += (u <= 0) ? 1 : 1 - u * u * (3 - 2 * u);
+                ++n;
+            }
+        }
+    }
+    return n ? sum / n : 0;
+}
+
 // The brush's dab with grain or a soft edge (see dabTexture): __dab's brush, with the opacity varying per
 // pixel as the knife's does. The highest opacity per pixel within a stroke still wins, so a stroke never
 // builds up on itself, grain and soft edge included.
@@ -1415,6 +1447,7 @@ Device.prototype.__dabTextured = function (cx, cy, brushSize, opacity) {
     if (entry !== null) {
         tco = entry.co; tsi = entry.si; invA2 = entry.invA2; invB2 = entry.invB2; rect = entry.rect;
     }
+    var meanSoft = soft && brushSize <= SOFT_MEAN_MAX;
 
     //--
     for (var y = srcY; y < ymax; ++y) {
@@ -1446,7 +1479,9 @@ Device.prototype.__dabTextured = function (cx, cy, brushSize, opacity) {
             var oo = aaBuffer[dstIndex];
             var aa, bb;
             var eff = (rows !== null) ? base + rows[row + tile[gRow | ((x + gShift) & 255)]] : base;
-            if (soft) {
+            if (soft && meanSoft) {
+                eff = Math.round(eff * softMean(x + 0.5 - cxF, fdy, invR2, tco, tsi, invA2, invB2, rect, entry !== null, core2, invFade));
+            } else if (soft) {
                 var fdx = x + 0.5 - cxF, q;
                 if (entry === null) {
                     q = (fdx * fdx + fdy2) * invR2;
@@ -2091,6 +2126,7 @@ Device.prototype.__drawGraphite = function (cx, cy, brushSize, opacity) {
     if (entry !== null) {
         tco = entry.co; tsi = entry.si; invA2 = entry.invA2; invB2 = entry.invB2; rect = entry.rect;
     }
+    var meanSoft = soft && brushSize <= SOFT_MEAN_MAX;
     for (var y = srcY; y < ymax; ++y) {
         //--
         var dstRow = offsetX + (y + offsetY) * canvasWidth;
@@ -2110,7 +2146,9 @@ Device.prototype.__drawGraphite = function (cx, cy, brushSize, opacity) {
                 aa = coverageBlend(aa, xfrac, yfrac);
             }
             var eff = (rows !== null) ? base + rows[row + tile[gRow | ((x + gShift) & 255)]] : base;
-            if (soft) {
+            if (soft && meanSoft) {
+                eff = Math.round(eff * softMean(x + 0.5 - cxF, fdy, invR2, tco, tsi, invA2, invB2, rect, entry !== null, core2, invFade));
+            } else if (soft) {
                 var fdx = x + 0.5 - cxF, q;
                 if (entry === null) {
                     q = (fdx * fdx + fdy2) * invR2;
@@ -2313,7 +2351,7 @@ Device.prototype.present = function (x0, y0, x1, y1) {
 
 Device.prototype.beginStroke = function (pageX, pageY, pressure, pointerType) {
     //--
-    // a stroke whose END never arrived (the long-press eyedropper takes the input) is committed
+    // a stroke whose END never arrived is committed
     if (this.recorder.active) {
         this.__sinkEnd(false);
         this.__commitStroke();
@@ -2939,6 +2977,7 @@ Device.prototype.__flushRemote = function (layer) {
 Device.prototype.openEyeDropper = function (touchPos) {
     //--
     this.eyeDropperTimeoutID = null;
+    this.cancelStroke();                            // the press began a stroke; picking a colour leaves no trace
     this.eyeDropper.open(true);
     this.eyeDropper.bind(this, touchPos);
 };
@@ -3003,7 +3042,9 @@ Device.prototype.onTouch = function (event) {
             this.beginStroke(touchPos.pageX, touchPos.pageY, touchPos.force, event.pointerType);
         }
         //--
-        if (event.target === this.canvas) {         // a long press beside the canvas would pick black
+        // the long-press eyedropper is a finger's: a mouse or pen held still before a stroke is a hesitation
+        // (they have the eyedropper tool); a long press beside the canvas would pick black
+        if (event.pointerType == 'touch' && event.target === this.canvas) {
             this.eyeDropperTimeoutID = setTimeout(function () { that.openEyeDropper(touchPos); },
                                                   Globals.EYEDROPPER_TIMEOUT);
         }

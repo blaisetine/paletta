@@ -221,6 +221,22 @@ export class CollabUI {
 
     close() {
         app.panels.close(this);
+        const r = app.recordButton.widget;
+        if (r && r.button) r.button.classList.remove('is-open');
+    }
+
+    /** The toolbar button the panel shows open and stands beside: Record's for the recording dialog. */
+    get anchorButton() {
+        const w = this._view === 'collab-record' ? app.recordButton.widget : this.widget;
+        return (w && w.button) || null;
+    }
+
+    /** Shows the panel's button open, and only that one. */
+    _markOpen() {
+        const open = !!(this.widget && this.widget.opened), b = this.anchorButton;
+        for (const w of [this.widget, app.recordButton.widget]) {
+            if (w && w.button) w.button.classList.toggle('is-open', open && w.button === b);
+        }
     }
 
     /** True from the session's start until it ends, also while the connection is lost. */
@@ -270,6 +286,7 @@ export class CollabUI {
 
     _show(id) {
         this._view = id;
+        $('collab-title').textContent = (id === 'collab-record') ? 'Record' : 'Paint together';
         if (id === 'collab-session') {
             this._renderSessionView();
         }
@@ -277,6 +294,7 @@ export class CollabUI {
             $(v).style.display = (v === id) ? '' : 'none';
         }
         if (this.widget && this.widget.opened) {
+            this._markOpen();
             app.panels.onResize();          // the height changed: keep it inside the window
         }
     }
@@ -306,9 +324,7 @@ export class CollabUI {
         this.open();
         if (this.widget) {
             this.widget.opened = true;
-            if (this.widget.button) {
-                this.widget.button.classList.add('is-open');
-            }
+            this._markOpen();
         }
     }
 
@@ -1884,7 +1900,7 @@ export class CollabUI {
         }
         const d = app.device;
         try {
-            rec.solo.cs = new CanvasSession({ owner: 'me', room: localRoom(), device: d, access: 'private', name: rec.name });
+            rec.solo.cs = new CanvasSession({ owner: 'me', room: localRoom(), device: d, access: 'private', name: rec.name, keepsUndo: true });
             await rec.solo.cs.show();
         } catch (e) {
             if (this._rec === rec) {
