@@ -161,6 +161,28 @@ describe('grainy and soft dabs', () => {
     }
   });
 
+  it('a dab of 1 or 2 px keeps its soft edge wherever it falls: about half the paint of a hard one, never none', () => {
+    // a fully soft edge fades from the centre to the rim, so it keeps half the disc's paint (the integral of
+    // 1 - smoothstep over the squared radius); taken at pixel centres only, a 1 px dab between them had none
+    const total = (texture, size, cx, cy) => {
+      const { px } = pencilDab(texture, size, cx, cy);                 // full opacity
+      let sum = 0;
+      for (const v of px) sum += v >>> 24;
+      return sum;
+    };
+    for (const size of [1, 2]) {
+      for (const f of [0, 0.25, 0.5, 0.75]) for (const g of [0, 0.5]) {
+        const hard = total([0, 0], size, 40 + f, 40 + g), soft = total([0, 100], size, 40 + f, 40 + g);
+        const half = total([0, 50], size, 40 + f, 40 + g);
+        const at = `size ${size} at +${f},+${g}`;
+        expect(soft / hard, at).toBeGreaterThan(0.4);
+        expect(soft / hard, at).toBeLessThan(0.65);
+        expect(half, at).toBeGreaterThan(soft);
+        expect(half, at).toBeLessThan(hard);
+      }
+    }
+  });
+
   it('the dry brush leaves the tooth\'s valleys bare at a light touch, and fills them at full opacity', () => {
     const bare = (opacity) => {
       const { device, layer } = makeDevice(1, 96, 96);
