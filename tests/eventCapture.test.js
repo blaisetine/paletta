@@ -11,7 +11,7 @@ class FakeDevice {
     this.canvasWidth = 400; this.canvasHeight = 300;
     this.cvTransform = { tx: 100, ty: 50, s: 1, r: 0 }; this.viewIsFit = true;
     this.brushColor = 0x332211; this.toolSizes = [10, 4]; this.toolOpacity = [100]; this.mixing = 'paint';
-    this.loading = Math.round(2.5 * 0x10000 / 100); this.paintTool = 0; this.calls = [];
+    this.blending = 48; this.paintTool = 0; this.calls = [];
     this.layerPanel = new FakeLayers();
   }
   updateTransform(tf) { this.cvTransform = tf; this.viewIsFit = !!this.__fitting; this.calls.push('view'); }
@@ -89,7 +89,7 @@ describe('EventCapture', () => {
     const app = fakeApp(), d = app.device, tb = app.toolbar;
     const cap = new EventCapture(app);
     cap.start();
-    expect(cap.state).toMatchObject({ tool: 0, color: 0x112233, sizes: [10, 4], blending: 2.5, autoClean: false, layer: 1, toolbar: true,
+    expect(cap.state).toMatchObject({ tool: 0, color: 0x112233, sizes: [10, 4], blending: 48, autoClean: false, layer: 1, toolbar: true,
                                       order: ['brushTool', 'layers'] });
     expect(cap.viewport).toEqual({ w: 1024, h: 600, dpr: 1 });
 
@@ -226,16 +226,16 @@ describe('EventCapture', () => {
     expect(ui).toEqual([
       [100, 'size', 0, 30],
       [110, 'preset', 0, 'flat'], [110, 'size', 0, 32], [110, 'opacity', 0, 100], [110, 'pressureSize', 0, 50], [110, 'grain', 0, 0],
-      [110, 'edge', 0, 0], [110, 'blending', 2.5], [110, 'autoClean', false], [110, 'clean'],
+      [110, 'edge', 0, 0], [110, 'blending', 52.5], [110, 'autoClean', false], [110, 'clean'],
       [120, 'size', 0, 20],
       [200, 'pressureSize', 0, 25],
       [220, 'grain', 0, 75], [240, 'edge', 1, 25], [245, 'edge', 0, 50],
       [300, 'presetReset', 0, 'flat'], [300, 'size', 0, 32], [300, 'opacity', 0, 100], [300, 'pressureSize', 0, 50], [300, 'grain', 0, 0],
-      [300, 'edge', 0, 0], [300, 'blending', 2.5], [300, 'autoClean', false],
+      [300, 'edge', 0, 0], [300, 'blending', 52.5], [300, 'autoClean', false],
       [400, 'preset', 1, '6b'], [400, 'size', 1, 6], [400, 'opacity', 1, 85], [400, 'pressureSize', 1, 100], [400, 'grain', 1, 100],
       [400, 'edge', 1, 0],
       [500, 'presetsReset'], [500, 'size', 0, 24], [500, 'opacity', 0, 100], [500, 'pressureSize', 0, 100], [500, 'grain', 0, 0],
-      [500, 'edge', 0, 0], [500, 'blending', 2.5], [500, 'autoClean', false],
+      [500, 'edge', 0, 0], [500, 'blending', 48], [500, 'autoClean', false],
       [500, 'size', 1, 3], [500, 'opacity', 1, 70], [500, 'pressureSize', 1, 50], [500, 'grain', 1, 50], [500, 'edge', 1, 0], [500, 'clean']]);
     expect(d.calls.filter(c => c[0] === 'pencil')).toEqual([['pencil', 0x1e1e22], ['pencil', 0x4c4d52]]);   // not an event: the preset sets it
     for (const m of ['select', 'reset', 'resetAll']) expect(Object.hasOwn(app.presets, m), m).toBe(false);
@@ -288,9 +288,9 @@ describe('EventTrack and mapView (the player)', () => {
     const tr = new EventTrack([
       [100, 'u', 'open', 'toolPopover', 0],
       [200, 'u', 'preset', 0, 'flat'], [200, 'u', 'size', 0, 20], [200, 'u', 'opacity', 0, 100], [200, 'u', 'pressureSize', 0, 50],
-      [200, 'u', 'blending', 2.5], [200, 'u', 'clean'],
+      [200, 'u', 'blending', 52.5], [200, 'u', 'clean'],
       [300, 'u', 'blending', 25], [360, 'u', 'autoClean', true],
-      [400, 'u', 'presetReset', 0, 'flat'], [400, 'u', 'size', 0, 32], [400, 'u', 'blending', 2.5], [400, 'u', 'autoClean', false],
+      [400, 'u', 'presetReset', 0, 'flat'], [400, 'u', 'size', 0, 32], [400, 'u', 'blending', 52.5], [400, 'u', 'autoClean', false],
       [500, 'u', 'preset', 1, '2b'], [500, 'u', 'size', 1, 4],
       [600, 'u', 'pressureSize', 1, 25],
       [700, 'u', 'size', 0, 11],
@@ -302,7 +302,7 @@ describe('EventTrack and mapView (the player)', () => {
     expect(tr.sizes[0]).toBe(20);
     const v = tr.presets.version;
     tr.advance(350);
-    expect(state()).toEqual(['flat', 'hb', true, false, { text: 'Blending 25%' }]);
+    expect(state()).toEqual(['flat', 'hb', true, false, { text: 'Blending 25' }]);
     expect([tr.presets.edits[0].flat, tr.presets.version > v]).toEqual([{ size: 20, blending: 25 }, true]);
     tr.advance(380);
     expect(state()).toEqual(['flat', 'hb', true, false, { text: 'Auto clean on' }]);

@@ -295,10 +295,10 @@
                         <span class="toolPopover-unit">%</span>
                         <div id="toolPopover-details" class="toolPopover-attrs-more" hidden>
                             <div id="toolPopover-blending-row" class="toolPopover-attrs-more">
-                                <span class="toolPopover-label" title="How much paint the brush picks up">Blending</span>
-                                <input id="toolPopover-blending-slider" type="range" min="0" max="25" step="0.5" aria-label="Blending">
-                                <input id="toolPopover-blending-value" class="inputtext" type="number" inputmode="decimal" min="0" max="25" step="0.5" aria-label="Blending in %">
-                                <span class="toolPopover-unit">%</span>
+                                <span class="toolPopover-label" title="How quickly the brush takes on the colours it crosses, for its size">Blending</span>
+                                <input id="toolPopover-blending-slider" type="range" min="0" max="100" step="0.5" aria-label="Blending">
+                                <input id="toolPopover-blending-value" class="inputtext" type="number" inputmode="decimal" min="0" max="100" step="0.5" aria-label="Blending, 0 to 100">
+                                <span class="toolPopover-unit"></span>
                             </div>
                             <span class="toolPopover-label" title="How much full pen pressure widens the line">Pressure</span>
                             <input id="toolPopover-pressure-slider" type="range" min="0" max="100" step="1" aria-label="Pressure">
@@ -351,7 +351,7 @@
                     </section>
                     <section id="help-painting" class="help-page" role="tabpanel" aria-labelledby="help-tab-painting" hidden>
 <ul>
-<li><span class="help-icon" data-icon="brushTool" role="img" aria-label="Brush"></span> <b>Brush:</b> paints, and picks up the wet paint it crosses, mixing it like real paint. Tap it again to pick a brush (Round, Flat, Filbert, Blender, Detail, Dry brush); each has its own <b>Blending</b>, how much paint it picks up, <b>Grain</b>, how much it catches the paper's grain (the Dry brush only where you press), <b>Edge</b>, how soft its edge is, and <b>Auto clean</b>: on, the brush still picks up paint along a stroke, and each stroke starts with a clean brush.</li>
+<li><span class="help-icon" data-icon="brushTool" role="img" aria-label="Brush"></span> <b>Brush:</b> paints, and picks up the wet paint it crosses, mixing it like real paint. Tap it again to pick a brush (Round, Flat, Filbert, Blender, Detail, Dry brush); each has its own <b>Blending</b>, how quickly it takes on the colours it crosses, for its size (a thin brush sooner than a wide one), <b>Grain</b>, how much it catches the paper's grain (the Dry brush only where you press), <b>Edge</b>, how soft its edge is, and <b>Auto clean</b>: on, the brush still picks up paint along a stroke, and each stroke starts with a clean brush.</li>
 <li><span class="help-icon" data-icon="pencilTool" role="img" aria-label="Pencil"></span> <b>Pencil:</b> graphite, in grey whatever the colour. Tap it again to pick a pencil: 2H is light and fine, 6B dark and broad, Side shades with a soft edge. Softer pencils catch more of the paper's grain; press harder to fill it.</li>
 <li><span class="help-icon" data-icon="eraserTool" role="img" aria-label="Eraser"></span> <b>Eraser.</b></li>
 <li><span class="help-icon" data-icon="paletteKnifeTool" role="img" aria-label="Palette knife"></span> <b>Palette knife:</b> blends and smears the paint that is already there, without adding any. Press harder with a pen to pull the paint further.</li>

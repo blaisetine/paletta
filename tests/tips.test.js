@@ -95,7 +95,7 @@ describe('shaped tips', () => {
     for (let i = 0; i <= 40; i++) { const a = Math.PI * i / 40; pts.push([100 - 60 * Math.cos(a), 140 - 60 * Math.sin(a)]); }
     const { device, layer } = makeDevice(1, W, H);
     layer.colorBuffer.fill(GROUND);
-    device.setBlending(10);
+    device.setBlending(66);                                // about 10 % per pixel for this 20 px brush
     device.setBrushColor(0x203080);
     device.setTip(PaintTool.BRUSH, Tip.FLAT); device.setPaintTool(PaintTool.BRUSH); device.opacity = 100;
     stroke(device, PaintTool.BRUSH, 20, [[20, 20], [60, 20], [100, 25]], () => 0, 'mouse');     // the brush rests at an angle

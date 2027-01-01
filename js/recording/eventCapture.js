@@ -7,7 +7,7 @@
 //        window (CSS px), the transform's own translation and whether it is the automatic fit (1) or the painter's (0)
 //   [t, 'u', action, …values]        the toolbar and the brush:
 //        'tool' paintTool · 'color' rgb · 'size' paintTool size · 'opacity' paintTool opacity · 'mixing' mode ·
-//        'blending' percent · 'autoClean' on · 'pressureSize' paintTool percent · 'grain' paintTool percent · 'edge' paintTool percent ·
+//        'blending' 0…100 · 'autoClean' on · 'pressureSize' paintTool percent · 'grain' paintTool percent · 'edge' paintTool percent ·
 //        'clean' · 'preset' paintTool id: a brush or pencil
 //        preset picked · 'presetReset' paintTool id: a preset back to its defaults · 'presetsReset': every preset
 //        (Reset settings). The values a preset sets (size, opacity…) follow its event, at the same time. · 'layer' index · 'tap' buttonId · 'open' buttonId · 'close' buttonId ·
@@ -68,7 +68,7 @@ export function uiState(app) {
         sizes: Array.from(d.toolSizes || [], (v) => (v === undefined ? null : v)),
         opacities: Array.from(d.toolOpacity || [], (v) => (v === undefined ? null : v)),
         mixing: d.mixing,
-        blending: Math.round((d.loading || 0) * 1000 / 0x10000) / 10,
+        blending: d.blending,
         autoClean: !!d.autoClean,
         presets: app.presets ? app.presets.toJSON() : null,    // what each preset holds, and the one picked per tool
         layer: active,

@@ -15,7 +15,7 @@ var Globals = {
     DEFAULT_ERASER_SIZE:    32,
     DEFAULT_KNIFE_SIZE:     32,
     DEFAULT_KNIFE_OPACITY:  60,     // the palette knife's strength (percent)
-    DEFAULT_BRUSH_LOAD:     1638, // in fixed-point 16.16 format: Blending 2.5% (the Round brush's)
+    DEFAULT_BLENDING:       48,   // the Round brush's Blending (rendering/blending.js)
     DEFAULT_BRUSH_COLOR:    0x000000, // black
     EYEDROPPER_TIMEOUT:     1000,  // 1 sec
     GALLERY_THUMBNAIL_SIZE: 150,

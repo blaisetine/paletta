@@ -28,7 +28,7 @@ describe('the presets', () => {
     const p = new Presets();
     expect([p.selected[BRUSH], p.selected[PENCIL]]).toEqual(['round', 'hb']);
     // Round is the brush as it always was: 24 px, 100 %, Blending Low, full pressure doubles the size, no grain, a hard edge
-    expect(p.values(BRUSH)).toEqual({ size: 24, opacity: 100, blending: 2.5, pressureSize: 100, grain: 0, edge: 0, autoClean: false });
+    expect(p.values(BRUSH)).toEqual({ size: 24, opacity: 100, blending: 48, pressureSize: 100, grain: 0, edge: 0, autoClean: false });
     expect(defaultValues(PENCIL)).toEqual(p.values(PENCIL));
   });
 
@@ -61,7 +61,7 @@ describe('the presets', () => {
     expect(p.values(BRUSH).size).toBe(20);                               // remembered
     p.setValue(BRUSH, 'size', 32);                                       // Flat's default again
     expect(p.edits[BRUSH].flat).toEqual({ blending: 25 });
-    p.setValue(BRUSH, 'blending', 2.5);
+    p.setValue(BRUSH, 'blending', 52.5);
     expect(p.isModified(BRUSH, 'flat')).toBe(false);
     expect(p.edits[BRUSH]).toEqual({});
   });
@@ -158,8 +158,8 @@ describe('presets driving the device', () => {
   it('picking a preset sets the tool\'s size, opacity, pressure size, blending and pencil grey, and edits nothing', () => {
     const { device, presets } = driven();
     presets.select(BRUSH, 'blender');
-    expect([device.getBrushSize(BRUSH), device.getBrushOpacity(BRUSH), device.getPressureSize(BRUSH), device.loading])
-      .toEqual([40, 35, 0, Math.round(25 * 0x10000 / 100)]);
+    expect([device.getBrushSize(BRUSH), device.getBrushOpacity(BRUSH), device.getPressureSize(BRUSH), device.blending])
+      .toEqual([40, 35, 0, 90.5]);
     presets.select(PENCIL, '2h');
     expect([device.getBrushSize(PENCIL), device.getBrushOpacity(PENCIL), device.getPressureSize(PENCIL), device.getPencilColor()])
       .toEqual([2, 60, 25, 0x76787e]);
@@ -177,8 +177,8 @@ describe('presets driving the device', () => {
     expect(presets.edits[BRUSH]).toEqual({ flat: { size: 12, opacity: 80, blending: 10, pressureSize: 75 } });
     expect(saved.at(-1)[BRUSH].edits.flat).toEqual({ size: 12, opacity: 80, blending: 10, pressureSize: 75 });
     presets.reset(BRUSH);
-    expect([device.getBrushSize(BRUSH), device.getBrushOpacity(BRUSH), device.getPressureSize(BRUSH), device.loading])
-      .toEqual([32, 100, 50, Math.round(2.5 * 0x10000 / 100)]);
+    expect([device.getBrushSize(BRUSH), device.getBrushOpacity(BRUSH), device.getPressureSize(BRUSH), device.blending])
+      .toEqual([32, 100, 50, 52.5]);
     expect(presets.isModified(BRUSH)).toBe(false);
   });
 
@@ -231,7 +231,7 @@ describe('replaying a recording\'s input (inputReplay.js)', () => {
     const recorded = { [BRUSH]: { selected: 'flat', edits: { flat: { blending: 25 } } }, [PENCIL]: { selected: '2b', edits: {} } };
     applyStartState(app, { sizes: [32, 4], opacities: [100, 80], presets: recorded });
     expect(presets.toJSON()).toEqual(recorded);
-    expect([device.getBrushSize(BRUSH), device.loading, device.getPencilColor()]).toEqual([32, Math.round(25 * 0x10000 / 100), 0x36373b]);
+    expect([device.getBrushSize(BRUSH), device.blending, device.getPencilColor()]).toEqual([32, 25, 0x36373b]);
     applyStartState(app, { sizes: [24, 3], opacities: [100, 70] });
     expect(presets.toJSON()).toEqual(new Presets().toJSON());
   });

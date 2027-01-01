@@ -10,7 +10,7 @@ import { EventLog } from '../js/recording/eventLog.js';
 const PROJECT = new Blob([new Uint8Array([0x50, 0x4c, 0x54, 0x50, 1, 0, 0, 0, 9, 8, 7, 6, 5])]);
 const AUDIO = new Blob([new Uint8Array(Array.from({ length: 777 }, (_, i) => (i * 31) & 0xff))], { type: 'audio/webm;codecs=opus' });
 const FOOTPRINT = new Float32Array([0, 1.5, -0, 255, 3.25, 7, 1e-7, 128, 64, 32, 16, 8]);      // brushSize 1: 2² cells × 3
-const STATE = { tool: 0, color: 0x203040, pencilColor: 0x524d4c, mixing: 0, loading: 1638, grain: 0, edge: 0, knifePickup: 0.05,
+const STATE = { tool: 0, color: 0x203040, pencilColor: 0x524d4c, mixing: 0, blending: 48, grain: 0, edge: 0, knifePickup: 0.05,
                 dabSpacing: true, brushSize: 1 };
 const OPS = [
   { kind: 'mark', id: 'h:0', seq: 1 },
