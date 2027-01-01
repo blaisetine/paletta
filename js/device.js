@@ -43,6 +43,12 @@ function pickUp(c, i, to, t, mixF) {
     c[i + 2] = Math.min(255, Math.max(0, MIXED[2] + (b - b8) * keep));
 }
 
+// Whether the brush colour c[i..i+2] deposits another colour than the clean brush's (24-bit `clean`).
+function soiled(c, i, clean) {
+    return ((c[i] + 0.5) | 0) != (clean & 0xff) || ((c[i + 1] + 0.5) | 0) != ((clean >> 8) & 0xff) ||
+           ((c[i + 2] + 0.5) | 0) != ((clean >> 16) & 0xff);
+}
+
 // The brush footprint grown from sw² to dw² cells (nearest), N values per cell, rows `stride` cells
 // apart.
 function resizeNearestN(dst, dw, src, sw, stride, N) {
@@ -246,7 +252,7 @@ var TIP_SMOOTH = 6;
 var CONTEXT_FIELDS = ['paintTool', '__draw', 'brushColor', 'pencilColor', 'texture', 'mixing', '__mix', 'loading', 'knifePickup', 'dabSpacing',
                       'maxBrushSize', 'brushBuffers', 'brushSpans', 'cbrushBuffer', 'cbrushBufferP', 'knifeBuffer',
                       'knifeBufferP', 'cbrushSize', 'knifeSize', 'last_x', 'last_y', 'last_frac', 'last_brushSize',
-                      'resetBrushColor', 'pickup', 'prevCoords', 'prevBrushSize', 'prevOpacity', 'dabCarry',
+                      'resetBrushColor', 'strokePicked', 'pickup', 'prevCoords', 'prevBrushSize', 'prevOpacity', 'dabCarry',
                       'dabDirection', 'isStrokeStart', 'recorder', 'stencilBuffer', 'stagingBuffer', 'aaBuffer',
                       'strokePen', 'penPressure'];
 
@@ -290,6 +296,7 @@ var Device = function () {
     this.knifeSize = 0;
     this.knifePickup = KNIFE_PICKUP;
     this.pickup = null;     // brush pickup state at beginStroke, restored by cancelStroke
+    this.strokePicked = false;  // the brush stroke has picked up paint that changes the brush's colour
     this.sampleQueue = [];  // pointer samples waiting for the next animation frame
     this.frameRequest = 0;
     this.frameTiles = [];   // 32×32 tiles drawn since the last flush, as tile indices
@@ -1315,6 +1322,8 @@ Device.prototype.__dabTextured = function (cx, cy, brushSize, opacity) {
     var aaBuffer      = this.aaBuffer;
     var loading       = this.loading;
     var mix           = this.__mix;
+    var picked        = this.strokePicked;
+    var clean         = this.brushColor & 0xffffff;     // the clean brush's colour (see __cleanBrush)
     var S             = 3;   // values per footprint cell
 
     //--
@@ -1559,6 +1568,9 @@ Device.prototype.__dabTextured = function (cx, cy, brushSize, opacity) {
                     if (dstColorA != 0) {
                         var under = (dstColorA == 255) ? (dstColor & 0xffffff) : unpremultiply(dstColor, dstColorA);
                         pickUp(cbrushBuffer, ci, under, dstColorA * loading / 16711680, mix);
+                        if (!picked && soiled(cbrushBuffer, ci, clean)) {
+                            picked = this.strokePicked = true;
+                        }
                     }
                 }
 
@@ -1621,6 +1633,8 @@ Device.prototype.__dab = function (cx, cy, brushSize, opacity, knife) {
     var aaBuffer      = this.aaBuffer;
     var loading       = this.loading;
     var mix           = this.__mix;
+    var picked        = this.strokePicked;
+    var clean         = this.brushColor & 0xffffff;     // the clean brush's colour (see __cleanBrush)
     var pk            = this.knifePickup;
     var S             = knife ? 4 : 3;   // values per footprint cell
 
@@ -1850,6 +1864,9 @@ Device.prototype.__dab = function (cx, cy, brushSize, opacity, knife) {
                         cbrushBuffer[ci + 3] = m;
                     } else if (dstColorA != 0) {
                         pickUp(cbrushBuffer, ci, under, dstColorA * loading / 16711680, mix);
+                        if (!picked && soiled(cbrushBuffer, ci, clean)) {
+                            picked = this.strokePicked = true;
+                        }
                     }
                 }
 
@@ -2402,6 +2419,7 @@ Device.prototype.__beginAt = function (x, y, brushSize, opacity, layer) {
 
     //--
     this.isStrokeStart = true;
+    this.strokePicked = false;
     this.dabCarry = Infinity;                           // the first segment starts with a dab
     this.dabDirection = null;
     this.prevCoords.tip.angle = -1;
@@ -2513,7 +2531,8 @@ Device.prototype.endStroke = function () {
     this.__commitStroke();
 
     //--
-    if (this.paintTool == PaintTool.BRUSH) {
+    // only Clean brush (or a new brush colour) turns the button off: a stroke's reload never cleans the brush
+    if (this.paintTool == PaintTool.BRUSH && this.strokePicked) {
         app.cleanBrushTool.isDirty(true);
     }
 };
@@ -2783,6 +2802,7 @@ Device.prototype.createStrokeContext = function (maxBrushSize) {
     ctx.last_frac = 0;
     ctx.last_brushSize = 0;
     ctx.resetBrushColor = false;
+    ctx.strokePicked = false;
     ctx.prevCoords = {x: 0, y: 0, tip: { ax: 0, ay: 0, angle: -1, last: null }};
     ctx.prevBrushSize = 0;
     ctx.prevOpacity = 0;
