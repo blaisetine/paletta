@@ -8,8 +8,9 @@ export default defineConfig({
     { name: 'chromium', testIgnore: /replay\.spec\.js/, use: { ...devices['Desktop Chrome'],
       // voice and camera tests (collab.spec.js): a fake microphone and camera, no permission prompt
       launchOptions: { args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'] } } },
-    // the engine of Safari on iPad: what must match across engines (collaborative painting replays strokes)
-    { name: 'webkit', use: { ...devices['Desktop Safari'] }, testMatch: /determinism\.spec\.js/ },
+    // the engine of Safari on iPad: what must match across engines (collaborative painting replays strokes), and
+    // videos (its canvas must stay clean to be recorded)
+    { name: 'webkit', use: { ...devices['Desktop Safari'] }, testMatch: /(determinism|video)\.spec\.js/ },
     // recorded paintings replayed through the app (replay.spec.js): long, so only on request (npm run test:replay)
     ...(process.env.PALETTA_REPLAY ? [{ name: 'replay', use: { ...devices['Desktop Chrome'] }, testMatch: /replay\.spec\.js/,
                                         timeout: 2 * 60 * 60 * 1000 }] : []),

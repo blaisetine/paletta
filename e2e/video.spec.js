@@ -1,0 +1,225 @@
+// An exported video shows what the player shows: the painting, and the toolbar and the panels the painter
+// used, painted from the page into the video's frames (js/recording/domPaint.js). Each panel painted is
+// compared with a screenshot of the page at the same moment.
+//   The panels painted from the page: Chromium and WebKit (the engine of Safari on iPad, where the canvas must
+//   also stay clean for a video to be recorded from it).
+//   A recording's video: Chromium (Playwright's WebKit on Linux records no video: it has no MediaRecorder).
+import { test, expect } from '@playwright/test';
+import { writeFileSync } from 'fs';
+
+test.setTimeout(120000);
+test.use({ viewport: { width: 1100, height: 760 } });
+
+// the largest mean difference per channel (0–255) between a panel painted and on the screen: up to about 4 when
+// this was written (the browsers' own sliders are drawn alike, not the same), against 100 to 150 with no panels
+const MAX_DIFF = 6;
+
+async function openPainting(page) {
+  await page.goto('index.html');
+  await page.waitForFunction(() => window.app && window.app.started);
+  await page.evaluate(() => { app.gallery.open(); app.gallery.__newProject(); });
+  await page.waitForFunction(() => document.getElementById('mainframe').style.display === 'block');
+  await page.evaluate(() => { if (!app.toolbar.__visible) app.toolbar.toggle(); });
+}
+
+const tap = async (page, id) => {
+  await page.evaluate((id) => { const s = app.toolbar.pageSlider; s.scrollIntoView(s.items.indexOf(document.getElementById(id))); }, id);
+  await page.locator('#' + id).click();
+};
+
+async function drag(page, selector, from, to, steps = 12) {
+  const r = await page.locator(selector).boundingBox();
+  const at = ([fx, fy]) => [r.x + fx * r.width, r.y + fy * r.height];
+  await page.mouse.move(...at(from));
+  await page.mouse.down();
+  for (let i = 1; i <= steps; i++) {
+    const u = i / steps;
+    await page.mouse.move(...at([from[0] + (to[0] - from[0]) * u, from[1] + (to[1] - from[1]) * u]));
+    await page.waitForTimeout(20);
+  }
+  await page.mouse.up();
+}
+
+// The mean difference per channel over each of `ids`' boxes between the screen (a PNG) and a frame (a data URL),
+// leaving out what is on the screen only: the player's bar, its caption (the video draws its own) and toasts.
+const compare = (page, screen, frame, ids) => page.evaluate(async ({ screen, frame, ids }) => {
+  const load = (src) => new Promise((ok, err) => { const i = new Image(); i.onload = () => ok(i); i.onerror = err; i.src = src; });
+  const [a, b] = await Promise.all([load('data:image/png;base64,' + screen), load(frame)]);
+  const k = devicePixelRatio, W = Math.round(innerWidth * k), H = Math.round(innerHeight * k);      // device pixels
+  const pixels = (img) => {
+    const c = document.createElement('canvas');
+    c.width = W; c.height = H;
+    const x = c.getContext('2d');
+    x.drawImage(img, 0, 0, W, H);
+    return x.getImageData(0, 0, W, H).data;
+  };
+  const pa = pixels(a), pb = pixels(b);
+  const box = (r) => ({ left: r.left * k, top: r.top * k, right: r.right * k, bottom: r.bottom * k });
+  const skip = [...document.querySelectorAll('#player-bar, #player-caption, .toast')].map(e => box(e.getBoundingClientRect()));
+  const out = {};
+  for (const id of ids) {
+    const r = box(document.getElementById(id).getBoundingClientRect());
+    let sum = 0, n = 0;
+    for (let y = Math.max(0, Math.floor(r.top)); y < Math.min(H, Math.ceil(r.bottom)); y++) {
+      for (let x = Math.max(0, Math.floor(r.left)); x < Math.min(W, Math.ceil(r.right)); x++) {
+        if (skip.some(s => x >= s.left && x < s.right && y >= s.top && y < s.bottom)) continue;
+        const i = (x + y * W) * 4;
+        sum += Math.abs(pa[i] - pb[i]) + Math.abs(pa[i + 1] - pb[i + 1]) + Math.abs(pa[i + 2] - pb[i + 2]);
+        n += 3;
+      }
+    }
+    out[id] = n ? sum / n : Infinity;
+  }
+  return out;
+}, { screen, frame, ids });
+
+// The frame the video would have now (the player's own frame drawing); `bare`: without the toolbar and panels.
+const frameNow = (page, bare = false) => page.evaluate(async (bare) => {
+  const pl = app.gallery.player, out = document.createElement('canvas'), track = pl.track, hasUI = track.hasUI;
+  if (bare) track.hasUI = false;
+  const f = pl._videoFrame(out, app.device.getCanvas());
+  track.hasUI = hasUI;
+  await f.ready;
+  f(pl.time);
+  f(pl.time);                           // a second frame: the layers painted once are reused
+  f.dispose();
+  return out.toDataURL('image/png');
+}, bare);
+
+// The screen with the toolbar and the open panels painted by DomPainter over `ground` (a screenshot without
+// them), as a data URL; the canvas must read back (a tainted one throws).
+const paintedOver = (page, ground) => page.evaluate(async (ground) => {
+  const { DomPainter } = await import('/js/recording/domPaint.js');
+  const img = await new Promise((ok, err) => { const i = new Image(); i.onload = () => ok(i); i.onerror = err; i.src = 'data:image/png;base64,' + ground; });
+  const k = devicePixelRatio, out = document.createElement('canvas');
+  out.width = Math.round(innerWidth * k); out.height = Math.round(innerHeight * k);
+  const ctx = out.getContext('2d');
+  ctx.drawImage(img, 0, 0, out.width, out.height);
+  const roots = [...app.panels.panels.filter(p => p.isOpen).map(p => p.el), document.getElementById('toolbar')];
+  const painter = new DomPainter();
+  await painter.preload(roots);
+  for (const el of roots) painter.paint(ctx, el, { s: k, x: 0, y: 0 });
+  ctx.getImageData(0, 0, 1, 1);
+  return out.toDataURL('image/png');
+}, ground);
+
+test('the toolbar and the panels painted from the page look as on the screen', async ({ page }, info) => {
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  await openPainting(page);
+  const results = {};
+  const check = async (name, ids, open, close) => {
+    const toolbar = (v) => page.evaluate((v) => { document.getElementById('toolbar').style.visibility = v; }, v);
+    await toolbar('hidden');                                            // the ground: the page without the toolbar
+    const ground = (await page.screenshot()).toString('base64');
+    await toolbar('');
+    await open();
+    await page.waitForTimeout(400);
+    const screen = (await page.screenshot()).toString('base64');
+    const painted = await paintedOver(page, ground);
+    writeFileSync(info.outputPath(name + '-screen.png'), Buffer.from(screen, 'base64'));            // to look at when it fails
+    writeFileSync(info.outputPath(name + '-painted.png'), Buffer.from(painted.split(',')[1], 'base64'));
+    results[name] = await compare(page, screen, painted, ids);
+    await close();
+    await page.waitForTimeout(300);
+  };
+  await check('wheel', ['colorPicker', 'toolbar'], async () => {
+    await tap(page, 'toolbar-colorPicker');
+    await drag(page, '#colorPicker-valuePanel', [0.2, 0.2], [0.85, 0.6]);
+  }, () => tap(page, 'toolbar-colorPicker'));
+  await check('brush', ['toolPopover', 'toolbar'], async () => {
+    await tap(page, 'toolbar-brushTool');
+    await page.locator('#toolPopover .toolPopover-kind', { hasText: 'Flat' }).click();
+  }, () => tap(page, 'toolbar-brushTool'));
+  await check('blend', ['layers', 'toolbar'], async () => {
+    await tap(page, 'toolbar-layers');
+    await page.locator('#layers-add').click();
+    await page.locator('#layers .layer.is-active .layer-blendMode').click();
+    await expect(page.locator('#layers-blend')).toBeVisible();
+  }, () => page.keyboard.press('Escape'));
+  console.log(JSON.stringify(results));
+  for (const name in results) for (const id in results[name]) expect(results[name][id], name + ' ' + id).toBeLessThan(MAX_DIFF);
+  expect(errors).toEqual([]);
+});
+
+test('a video shows the toolbar and the panels as the player shows them', async ({ page, browserName }, info) => {
+  test.skip(browserName === 'webkit', 'no MediaRecorder in Playwright\'s WebKit on Linux');
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  await openPainting(page);
+  await tap(page, 'toolbar-record');
+  await page.locator('#collab-rec-start').click();
+  await expect(page.locator('#collab-canvas-status')).toHaveText('Recording your canvas');
+
+  // a colour dragged on the wheel; the Flat brush picked in the brush panel; a layer's blend menu
+  await tap(page, 'toolbar-colorPicker');
+  await drag(page, '#colorPicker-valuePanel', [0.2, 0.2], [0.85, 0.6]);
+  await tap(page, 'toolbar-colorPicker');
+  await tap(page, 'toolbar-brushTool');
+  await page.locator('#toolPopover .toolPopover-kind', { hasText: 'Flat' }).click();
+  await page.waitForTimeout(300);
+  await tap(page, 'toolbar-brushTool');
+  await tap(page, 'toolbar-layers');
+  await page.locator('#layers-add').click();
+  await page.locator('#layers .layer.is-active .layer-blendMode').click();
+  await expect(page.locator('#layers-blend')).toBeVisible();
+  await page.waitForTimeout(300);
+  await page.locator('#layers-blend .layers-blend-item[data-mode="1"]').click();
+  await tap(page, 'toolbar-layers');
+  await tap(page, 'toolbar-record');
+  await expect.poll(() => page.evaluate(() => !!document.querySelector('.toast button')), { timeout: 20000 }).toBe(true);
+
+  const ui = await page.evaluate(async () => {
+    const { readRecording } = await import('/js/recording/recordingFile.js');
+    const newest = (await app.storage.list()).filter(e => e.kind === 'recording')[0];
+    const rec = await readRecording((await app.storage.loadRecording(newest))[0]);
+    return rec.events.filter(e => e[1] === 'u').map(e => [e[0], ...e.slice(2)]);
+  });
+  const touches = ui.filter(e => e[1] === 'touch' && e[2] === 'colorPicker');
+  const moments = [
+    { name: 'wheel', t: touches[Math.floor(touches.length / 2)][0] + 1, ids: ['colorPicker', 'toolbar'] },
+    { name: 'brush', t: ui.find(e => e[1] === 'preset')[0] + 150, ids: ['toolPopover', 'toolbar'] },
+    { name: 'blend', t: ui.find(e => e[1] === 'popup' && e[2] === 'blend')[0] + 150, ids: ['layers', 'toolbar'] },
+  ];
+
+  await page.locator('.toast button', { hasText: 'Open' }).click();
+  await expect.poll(() => page.evaluate(() => !!(app.gallery.player && app.gallery.player.isOpen)), { timeout: 20000 }).toBe(true);
+  const results = {};
+  for (const m of moments) {
+    await page.evaluate((t) => app.gallery.player.seek(t), m.t);
+    await expect.poll(() => page.evaluate((id) => getComputedStyle(document.getElementById(id)).display !== 'none', m.ids[0])).toBe(true);
+    await page.waitForTimeout(600);                                     // transitions and the touch's fade settle
+    const screen = (await page.screenshot()).toString('base64');
+    const frame = await frameNow(page);
+    writeFileSync(info.outputPath(m.name + '-screen.png'), Buffer.from(screen, 'base64'));          // to look at when it fails
+    writeFileSync(info.outputPath(m.name + '-frame.png'), Buffer.from(frame.split(',')[1], 'base64'));
+    results[m.name] = await compare(page, screen, frame, m.ids);
+    if (m.name === 'wheel') results.bare = await compare(page, screen, await frameNow(page, true), m.ids);    // the measure tells
+  }
+  console.log(JSON.stringify(results));
+  for (const m of moments) for (const id of m.ids) expect(results[m.name][id], m.name + ' ' + id).toBeLessThan(MAX_DIFF);
+  expect(Math.min(results.bare.colorPicker, results.bare.toolbar)).toBeGreaterThan(4 * MAX_DIFF);
+
+  // the export itself: a video, recorded from frames with the brush panel in them
+  const exported = await page.evaluate(async (t) => {
+    const pl = app.gallery.player, orig = pl._videoFrame.bind(pl);
+    let shot = null;
+    pl._videoFrame = (out, canvas) => {
+      const f = orig(out, canvas);
+      const g = (time) => { f(time); if (!shot && time >= t) shot = out.toDataURL('image/png'); };
+      g.ready = f.ready;
+      g.dispose = f.dispose;
+      return g;
+    };
+    const blob = await pl.exportVideo(() => {});
+    pl._videoFrame = orig;
+    return { size: blob.size, shot };
+  }, moments[1].t);
+  expect(exported.size).toBeGreaterThan(1000);
+  await page.evaluate((t) => app.gallery.player.seek(t), moments[1].t);
+  await page.waitForTimeout(600);
+  const screen = (await page.screenshot()).toString('base64');
+  const during = await compare(page, screen, exported.shot, ['toolPopover']);
+  expect(during.toolPopover).toBeLessThan(MAX_DIFF);
+  expect(errors).toEqual([]);
+});
