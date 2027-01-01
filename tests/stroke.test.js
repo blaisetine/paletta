@@ -235,3 +235,53 @@ describe('brush transport at the top and left edges (3.1b)', () => {
     });
   }
 });
+
+describe('the Clean brush button', () => {
+  // the button's state as the device last set it (off until a stroke lights it)
+  const setup = (textured) => {
+    const W = 120, H = 40;
+    const { device, layer } = makeDevice(1, W, H);
+    const button = { lit: false };
+    globalThis.app.cleanBrushTool = { isDirty: (dirty) => { button.lit = dirty; } };
+    if (textured) device.setGrain(PaintTool.BRUSH, 100);
+    device.setBrushColor(0x3366cc); device.cleanBrush(); device.opacity = 100;
+    const drag = () => stroke(device, PaintTool.BRUSH, 16, [[20, 20], [60, 20], [100, 20]], null, 'mouse');
+    return { device, layer, button, drag };
+  };
+
+  for (const textured of [false, true]) {
+    const kind = textured ? 'a grained brush' : 'a plain brush';
+
+    it(`${kind}: no stroke lights it when its pickup leaves the brush colour as it was`, () => {
+      const blank = setup(textured);
+      blank.drag();                                                     // blank paper: nothing to pick up
+      expect(blank.button.lit).toBe(false);
+
+      const own = setup(textured);
+      own.layer.colorBuffer.fill((own.device.brushColor | 0xff000000) >>> 0);   // paint of the brush's own colour
+      own.drag();
+      expect(own.button.lit).toBe(false);
+
+      const still = setup(textured);
+      still.layer.colorBuffer.fill(0xff0000ff);                         // red paint, at Blending 0
+      still.device.setBlending(0);
+      still.drag();
+      expect(still.button.lit).toBe(false);
+    });
+
+    it(`${kind}: a stroke that picks up another colour lights it, and it stays lit until Clean brush`, () => {
+      const { device, layer, button, drag } = setup(textured);
+      layer.colorBuffer.fill(0xff0000ff);                               // red paint, at the default Blending
+      drag();
+      expect(button.lit).toBe(true);
+      for (let i = 0; i < 3; i++) {                                     // strokes on blank paper: each one's
+        layer.colorBuffer.fill(0);                                      // reload moves the brush back, never
+        drag();                                                         // to clean
+      }
+      expect(button.lit).toBe(true);
+      layer.colorBuffer.fill(0);
+      device.cleanBrush(); drag();
+      expect(button.lit).toBe(false);
+    });
+  }
+});
