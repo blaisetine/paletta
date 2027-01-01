@@ -127,9 +127,12 @@ test('the toolbar and the panels painted from the page look as on the screen', a
     await tap(page, 'toolbar-colorPicker');
     await drag(page, '#colorPicker-valuePanel', [0.2, 0.2], [0.85, 0.6]);
   }, () => tap(page, 'toolbar-colorPicker'));
-  await check('brush', ['toolPopover', 'toolbar'], async () => {
+  // the checkbox on its own too: it is too small to tell in the whole panel's mean
+  await check('brush', ['toolPopover', 'toolPopover-autoClean', 'toolbar'], async () => {
     await tap(page, 'toolbar-brushTool');
     await page.locator('#toolPopover .toolPopover-kind', { hasText: 'Flat' }).click();
+    await page.locator('#toolPopover-autoClean').check();
+    await page.mouse.move(1000, 700);                                   // off it: not the browser's hover look
   }, () => tap(page, 'toolbar-brushTool'));
   await check('blend', ['layers', 'toolbar'], async () => {
     await tap(page, 'toolbar-layers');

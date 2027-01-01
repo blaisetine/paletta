@@ -28,8 +28,13 @@ describe('the presets', () => {
     const p = new Presets();
     expect([p.selected[BRUSH], p.selected[PENCIL]]).toEqual(['round', 'hb']);
     // Round is the brush as it always was: 24 px, 100 %, Blending Low, full pressure doubles the size, no grain, a hard edge
-    expect(p.values(BRUSH)).toEqual({ size: 24, opacity: 100, blending: 2.5, pressureSize: 100, grain: 0, edge: 0 });
+    expect(p.values(BRUSH)).toEqual({ size: 24, opacity: 100, blending: 2.5, pressureSize: 100, grain: 0, edge: 0, autoClean: false });
     expect(defaultValues(PENCIL)).toEqual(p.values(PENCIL));
+  });
+
+  it('every brush keeps its paint between strokes (Auto clean off); a pencil picks up none to clean', () => {
+    expect(PRESETS[BRUSH].map((p) => p.values.autoClean)).toEqual(PRESETS[BRUSH].map(() => false));
+    expect(PRESETS[PENCIL].every((p) => !('autoClean' in p.values))).toBe(true);
   });
 
   it('pencils are graphite greys, lighter for harder leads; no brush has a grey', () => {
@@ -48,7 +53,7 @@ describe('the presets', () => {
     p.select(BRUSH, 'flat');
     expect(p.setValue(BRUSH, 'size', 20)).toBe(true);
     expect(p.setValue(BRUSH, 'blending', 25)).toBe(true);
-    expect(p.values(BRUSH)).toEqual({ size: 20, opacity: 100, blending: 25, pressureSize: 50, grain: 0, edge: 0 });
+    expect(p.values(BRUSH)).toEqual({ size: 20, opacity: 100, blending: 25, pressureSize: 50, grain: 0, edge: 0, autoClean: false });
     expect([p.isModified(BRUSH, 'flat'), p.isModified(BRUSH, 'round')]).toEqual([true, false]);
     p.select(BRUSH, 'round');
     expect(p.values(BRUSH).size).toBe(24);
@@ -66,6 +71,8 @@ describe('the presets', () => {
     expect(p.select(BRUSH, 'glaze')).toBe(false);
     expect(p.select(PaintTool.ERASER, 'round')).toBe(false);
     expect(p.setValue(PENCIL, 'blending', 10)).toBe(false);             // a pencil picks up no paint
+    expect(p.setValue(PENCIL, 'autoClean', true)).toBe(false);
+    expect(p.setValue(BRUSH, 'autoClean', 1)).toBe(false);              // on or off, not a number
     expect(p.setValue(BRUSH, 'size', 0)).toBe(false);
     expect(p.setValue(BRUSH, 'size', 65)).toBe(false);
     expect(p.setValue(BRUSH, 'opacity', 101)).toBe(false);
@@ -89,14 +96,14 @@ describe('the presets', () => {
 });
 
 describe('the remembered presets (tool.presets)', () => {
-  const good = () => ({ [BRUSH]: { selected: 'flat', edits: { flat: { size: 20, blending: 25 }, dry: { opacity: 40 } } },
+  const good = () => ({ [BRUSH]: { selected: 'flat', edits: { flat: { size: 20, blending: 25, autoClean: true }, dry: { opacity: 40 } } },
                          [PENCIL]: { selected: '6b', edits: { hb: { pressureSize: 0 } } } });
 
   it('round-trip through toJSON and load, and are what is saved after each change', () => {
     const p = new Presets();
     p.load(good());
     expect(p.toJSON()).toEqual(good());
-    expect(p.values(BRUSH)).toEqual({ size: 20, opacity: 100, blending: 25, pressureSize: 50, grain: 0, edge: 0 });
+    expect(p.values(BRUSH)).toEqual({ size: 20, opacity: 100, blending: 25, pressureSize: 50, grain: 0, edge: 0, autoClean: true });
     const saved = [];
     const q = new Presets({ save: (j) => saved.push(j) });
     q.load(good());
@@ -118,6 +125,9 @@ describe('the remembered presets (tool.presets)', () => {
       { ...good(), [PENCIL]: { selected: 'hb', edits: { hb: { edge: 101 } } } },
       { ...good(), [PENCIL]: { selected: 'hb', edits: { hb: { grain: -25 } } } },
       { ...good(), [PENCIL]: { selected: 'hb', edits: { hb: { blending: 10 } } } },            // not a pencil's
+      { ...good(), [PENCIL]: { selected: 'hb', edits: { hb: { autoClean: true } } } },
+      { ...good(), [BRUSH]: { selected: 'round', edits: { round: { autoClean: 1 } } } },       // on or off
+      { ...good(), [BRUSH]: { selected: 'round', edits: { round: { autoClean: 'true' } } } },
       { ...good(), [BRUSH]: { selected: 'round', edits: { round: { size: 0 } } } },
       { ...good(), [BRUSH]: { selected: 'round', edits: { round: { size: '20' } } } },
       { ...good(), [BRUSH]: { selected: 'round', edits: { round: { opacity: 140 } } } },
@@ -172,6 +182,20 @@ describe('presets driving the device', () => {
     expect(presets.isModified(BRUSH)).toBe(false);
   });
 
+  it('Auto clean set on the device is an edit of the brush picked; picking a brush sets its own', () => {
+    const { device, presets, saved } = driven();
+    presets.select(BRUSH, 'flat');
+    expect(device.autoClean).toBe(false);
+    device.setAutoClean(true);
+    expect([presets.edits[BRUSH], saved.at(-1)[BRUSH].edits.flat]).toEqual([{ flat: { autoClean: true } }, { autoClean: true }]);
+    presets.select(BRUSH, 'round');
+    expect(device.autoClean).toBe(false);
+    presets.select(BRUSH, 'flat');
+    expect(device.autoClean).toBe(true);
+    presets.reset(BRUSH);
+    expect([device.autoClean, presets.isModified(BRUSH)]).toEqual([false, false]);
+  });
+
   it('switching brush cleans it; picking the same one again, or a pencil, does not', () => {
     const { device, presets } = driven();
     device.resetBrushColor = false;
@@ -212,13 +236,16 @@ describe('replaying a recording\'s input (inputReplay.js)', () => {
     expect(presets.toJSON()).toEqual(new Presets().toJSON());
   });
 
-  it('sets the recorded preset choices, resets and pressure sizes again', () => {
+  it('sets the recorded preset choices, resets, pressure sizes and auto clean again', () => {
     const { device, presets } = driven();
     const app = globalThis.app;
     applyUI(app, [0, 'u', 'preset', BRUSH, 'blender']);
     applyUI(app, [0, 'u', 'pressureSize', BRUSH, 75]);
     expect([presets.selected[BRUSH], presets.edits[BRUSH], device.getBrushSize(BRUSH)]).toEqual(['blender', { blender: { pressureSize: 75 } }, 40]);
+    applyUI(app, [0, 'u', 'autoClean', true]);
+    expect([device.autoClean, presets.edits[BRUSH].blender.autoClean]).toEqual([true, true]);
     applyUI(app, [0, 'u', 'presetReset', BRUSH, 'blender']);
+    expect(device.autoClean).toBe(false);
     expect([presets.isModified(BRUSH, 'blender'), device.getPressureSize(BRUSH)]).toEqual([false, 0]);
     applyUI(app, [0, 'u', 'preset', PENCIL, 'side']);
     applyUI(app, [0, 'u', 'presetsReset']);
