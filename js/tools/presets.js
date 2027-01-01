@@ -2,7 +2,8 @@
 /* Copyright 2012, Blaise Tine. */
 
 // Brush and pencil presets: each is a set of values for the brush engine (size, opacity, blending, how
-// much pen pressure widens the line, how much of the paper's tooth it catches, how soft its edge is), its
+// much pen pressure widens the line, how much of the paper's tooth it catches, how soft its edge is, and
+// for a brush whether each stroke starts clean), its
 // tip (a flat, a filbert, the side of a lead; round when it has none) and, for a pencil, its graphite grey.
 // The tip and the grey are what the preset is: they are not values to edit.
 // The painter picks one per tool; editing a value edits the preset picked, which remembers it until
@@ -17,23 +18,24 @@ import { PaintTool } from './paintTools.js';
 import { Globals } from '../settings.js';
 import { Tip } from '../rendering/brushMask.js';
 
-/** @typedef {{size: number, opacity: number, blending?: number, pressureSize: number, grain: number, edge: number}} PresetValues */
+/** @typedef {{size: number, opacity: number, blending?: number, pressureSize: number, grain: number, edge: number, autoClean?: boolean}} PresetValues */
 /** @typedef {{id: string, name: string, label: string, grey?: number, tip?: number, values: PresetValues}} Preset */
 /** @typedef {Record<string, {selected: string, edits: Record<string, Partial<PresetValues>>}>} PresetsJSON */
 
 // All in percent: blending, of the paint under the brush picked up per newly covered pixel; pressureSize,
 // how much full pen pressure widens the line; grain, how much of the tone goes onto the paper's tooth
-// (rendering/grain.js); edge, how much of the radius fades out (0: the hard disc).
+// (rendering/grain.js); edge, how much of the radius fades out (0: the hard disc). autoClean: the brush
+// still picks up paint along a stroke, and is clean again when the stroke ends (off: it stays soiled).
 /** @type {Record<number, Preset[]>} */
 const PRESETS = {
     [PaintTool.BRUSH]: [
-        { id: 'round',   name: 'Round',     label: 'Round',   values: { size: Globals.DEFAULT_BRUSH_SIZE, opacity: 100, blending: 2.5, pressureSize: 100, grain: 0, edge: 0 } },
-        { id: 'flat',    name: 'Flat',      label: 'Flat',    tip: Tip.FLAT, values: { size: 32, opacity: 100, blending: 2.5, pressureSize: 50, grain: 0, edge: 0 } },
-        { id: 'filbert', name: 'Filbert',   label: 'Filbert', tip: Tip.FILBERT, values: { size: 28, opacity: 100, blending: 2.5, pressureSize: 50, grain: 0, edge: 25 } },
-        { id: 'blender', name: 'Blender',   label: 'Blender', values: { size: 40, opacity: 35,  blending: 25,  pressureSize: 0,  grain: 0, edge: 25 } },
-        { id: 'detail',  name: 'Detail',    label: 'Detail',  values: { size: 3,  opacity: 100, blending: 0,   pressureSize: 50, grain: 0, edge: 0 } },
+        { id: 'round',   name: 'Round',     label: 'Round',   values: { size: Globals.DEFAULT_BRUSH_SIZE, opacity: 100, blending: 2.5, pressureSize: 100, grain: 0, edge: 0, autoClean: false } },
+        { id: 'flat',    name: 'Flat',      label: 'Flat',    tip: Tip.FLAT, values: { size: 32, opacity: 100, blending: 2.5, pressureSize: 50, grain: 0, edge: 0, autoClean: false } },
+        { id: 'filbert', name: 'Filbert',   label: 'Filbert', tip: Tip.FILBERT, values: { size: 28, opacity: 100, blending: 2.5, pressureSize: 50, grain: 0, edge: 25, autoClean: false } },
+        { id: 'blender', name: 'Blender',   label: 'Blender', values: { size: 40, opacity: 35,  blending: 25,  pressureSize: 0,  grain: 0, edge: 25, autoClean: false } },
+        { id: 'detail',  name: 'Detail',    label: 'Detail',  values: { size: 3,  opacity: 100, blending: 0,   pressureSize: 50, grain: 0, edge: 0, autoClean: false } },
         // dry: the paint catches only the tooth; opacity is how much of it a light touch fills, pressure fills more
-        { id: 'dry',     name: 'Dry brush', label: 'Dry',     values: { size: 32, opacity: 50,  blending: 2.5, pressureSize: 50, grain: 100, edge: 0 } },
+        { id: 'dry',     name: 'Dry brush', label: 'Dry',     values: { size: 32, opacity: 50,  blending: 2.5, pressureSize: 50, grain: 100, edge: 0, autoClean: false } },
     ],
     // graphite: the harder the lead, the lighter its grey, so overlapping strokes never get darker than it;
     // softer leads lie more on the paper's tooth, and fill more of it at the same pressure (higher opacity)
@@ -63,6 +65,7 @@ const VALID_VALUE = {
     pressureSize: (v) => inRange(v, 0, 100),
     grain: percent,
     edge: percent,
+    autoClean: (v) => typeof v === 'boolean',
 };
 
 const isObject = (/** @type {any} */ v) => v !== null && typeof v === 'object' && !Array.isArray(v);
@@ -168,7 +171,7 @@ class Presets {
 
     /**
      * The picked preset's `key` is now `value`: an edit, or none when it is the default again. A value out
-     * of range is not kept. @param {number} tool @param {string} key @param {number} value
+     * of range is not kept. @param {number} tool @param {string} key @param {number | boolean} value
      */
     setValue(tool, key, value) {
         if (!hasPresets(tool) || presetKeys(tool).indexOf(key) < 0 || !VALID_VALUE[key](value)) return false;
@@ -187,7 +190,7 @@ class Presets {
         return true;
     }
 
-    /** The device reports a value it was given (see Device.setBrushSize…). @param {number} tool @param {string} key @param {number} value */
+    /** The device reports a value it was given (see Device.setBrushSize…). @param {number} tool @param {string} key @param {number | boolean} value */
     edited(tool, key, value) {
         if (!this.applying) this.setValue(tool, key, value);
     }
@@ -235,7 +238,7 @@ class Presets {
                 this.selected[tool] = s.selected;
                 for (const id of Object.keys(s.edits)) {
                     const def = /** @type {Preset} */ (findPreset(tool, id)).values;
-                    /** @type {Record<string, number>} */
+                    /** @type {Record<string, number | boolean>} */
                     const e = {};
                     for (const k of Object.keys(s.edits[id])) if (s.edits[id][k] !== def[k]) e[k] = s.edits[id][k];
                     if (Object.keys(e).length) this.edits[tool][id] = e;
@@ -262,6 +265,7 @@ class Presets {
             d.setEdge(tool, v.edge);
             d.setTip(tool, p.tip || Tip.ROUND);
             if (v.blending !== undefined) d.setBlending(v.blending);
+            if (v.autoClean !== undefined) d.setAutoClean(v.autoClean);
             if (p.grey !== undefined) d.setPencilColor(p.grey);
         } finally {
             this.applying = false;

@@ -18,7 +18,7 @@ import { PaintTool } from '../tools/paintTools.js';
 
 const POINTER_TYPES = ['mouse', 'pen', 'touch'];
 const POINTER_EVENTS = ['pointerdown', 'pointermove', 'pointerup', 'pointercancel'];
-const UI_SETTERS = new Set(['tool', 'color', 'size', 'opacity', 'mixing', 'blending', 'pressureSize', 'grain', 'edge', 'clean',
+const UI_SETTERS = new Set(['tool', 'color', 'size', 'opacity', 'mixing', 'blending', 'autoClean', 'pressureSize', 'grain', 'edge', 'clean',
                             'preset', 'presetReset', 'presetsReset', 'layer', 'scroll', 'popoverScroll']);
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -40,6 +40,7 @@ export function applyStartState(app, start) {
     (start.opacities || []).forEach((v, i) => { if (v !== null && v !== undefined) d.setBrushOpacity(v, i); });
     if (start.mixing) d.setMixing(start.mixing);
     if (typeof start.blending === 'number') d.setBlending(start.blending);
+    if (typeof start.autoClean === 'boolean') d.setAutoClean(start.autoClean);
     if (Number.isInteger(start.tool) && start.tool >= 0 && start.tool < PaintTool.MAXVALUE) tb.selectPaintTool(start.tool);
     if (Number.isInteger(start.color)) d.setBrushColor(start.color);
     if (Number.isInteger(start.layer) && start.layer >= 0 && start.layer < d.layers.length) d.layerPanel.setActiveLayer(start.layer);
@@ -55,6 +56,7 @@ export function applyUI(app, e) {
     case 'opacity':  d.setBrushOpacity(b, a); break;
     case 'mixing':   d.setMixing(a); break;
     case 'blending': d.setBlending(a); break;
+    case 'autoClean': d.setAutoClean(a === true); break;
     case 'pressureSize': d.setPressureSize(a, b); break;
     case 'grain':    d.setGrain(a, b); break;
     case 'edge':     d.setEdge(a, b); break;

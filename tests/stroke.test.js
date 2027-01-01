@@ -283,5 +283,25 @@ describe('the Clean brush button', () => {
       device.cleanBrush(); drag();
       expect(button.lit).toBe(false);
     });
+
+    it(`${kind}: with Auto clean, a stroke still picks up paint, the next one starts clean, and it stays off`, () => {
+      // whether every cell of the brush is the brush colour (what Clean brush makes it)
+      const clean = (device) => {
+        const c = device.brushColor, rgb = [c & 0xff, (c >> 8) & 0xff, (c >> 16) & 0xff];
+        return device.cbrushBufferP.every((v, i) => Math.round(v) === rgb[i % 3]);
+      };
+      const run = (auto) => {
+        const { device, layer, button, drag } = setup(textured);
+        device.setAutoClean(auto);
+        layer.colorBuffer.fill(0xff0000ff);                             // red paint, at the default Blending
+        drag();
+        const picked = device.strokePicked, afterRed = button.lit;
+        layer.colorBuffer.fill(0);                                      // blank paper: nothing more to pick up
+        drag();
+        return { picked, afterRed, lit: button.lit, clean: clean(device) };
+      };
+      expect(run(true)).toEqual({ picked: true, afterRed: false, lit: false, clean: true });
+      expect(run(false)).toEqual({ picked: true, afterRed: true, lit: true, clean: false });     // the same check sees a soiled brush
+    });
   }
 });

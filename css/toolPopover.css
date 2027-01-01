@@ -121,9 +121,7 @@
 }
 
 .toolPopover-reset {
-    grid-column: 1 / -1;
-    justify-self: end;
-    margin: 4px 0;
+    margin: 4px 0 4px auto;
     height: 36px;
     padding: 0 12px;
     border: 1px solid #6a6a6a;
@@ -137,6 +135,33 @@
 .toolPopover-reset:disabled {
     opacity: 0.4;
     cursor: default;
+}
+
+/* the last row: the brush's Auto clean switch, then Reset at the end */
+.toolPopover-foot {
+    grid-column: 1 / -1;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.toolPopover-check {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 40px;
+    font-size: 13px;
+    cursor: pointer;
+}
+
+.toolPopover-check[hidden] {
+    display: none;
+}
+
+.toolPopover-check input {
+    width: 20px;
+    height: 20px;
+    margin: 0;
 }
 
 /* a dab on a checkerboard, centred, cut at the edge when larger */

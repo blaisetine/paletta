@@ -311,6 +311,7 @@ export class EventTrack {
         case 'opacity':  return { text: tool(a) + ' opacity ' + b + '%' };
         case 'mixing':   return { text: a === 'light' ? 'Mixing like light' : 'Mixing like paint' };
         case 'blending': return { text: 'Blending ' + a + '%' };
+        case 'autoClean': return { text: a ? 'Auto clean on' : 'Auto clean off' };
         case 'pressureSize': return { text: tool(a) + ' pressure size ×' + (1 + b / 100) };
         case 'grain':    return { text: tool(a) + ' grain ' + (b ? b + '%' : 'off') };
         case 'edge':     return { text: tool(a) + ' edge ' + (b ? b + '% soft' : 'hard') };
@@ -365,6 +366,10 @@ export class EventTrack {
         case 'blending':
             this.blending = a;
             this.presets.setValue(0, 'blending', Math.max(0, Math.min(a, 100)));
+            if (quiet) return;
+            break;
+        case 'autoClean':
+            this.presets.setValue(0, 'autoClean', a === true);
             if (quiet) return;
             break;
         case 'pressureSize':

@@ -20,6 +20,7 @@ class FakeDevice {
   setBrushOpacity(o, tool) { this.calls.push(['opacity', o, tool]); }
   setMixing(m) { this.calls.push(['mixing', m]); }
   setBlending(p) { this.calls.push(['blending', p]); }
+  setAutoClean(on) { this.calls.push(['autoClean', on]); }
   setPressureSize(tool, p) { this.calls.push(['pressureSize', tool, p]); }
   setGrain(tool, p) { this.calls.push(['grain', tool, p]); }
   setEdge(tool, p) { this.calls.push(['edge', tool, p]); }
@@ -88,7 +89,7 @@ describe('EventCapture', () => {
     const app = fakeApp(), d = app.device, tb = app.toolbar;
     const cap = new EventCapture(app);
     cap.start();
-    expect(cap.state).toMatchObject({ tool: 0, color: 0x112233, sizes: [10, 4], blending: 2.5, layer: 1, toolbar: true,
+    expect(cap.state).toMatchObject({ tool: 0, color: 0x112233, sizes: [10, 4], blending: 2.5, autoClean: false, layer: 1, toolbar: true,
                                       order: ['brushTool', 'layers'] });
     expect(cap.viewport).toEqual({ w: 1024, h: 600, dpr: 1 });
 
@@ -98,7 +99,7 @@ describe('EventCapture', () => {
     clock = 1101; tb.selectPaintTool(1);                            // no change, no event
     clock = 1200; tb.onWidgetClick({ target: tb.widgets[1].button });
     clock = 1300; tb.onWidgetClick({ target: tb.widgets[1].button });
-    clock = 1400; d.setBrushSize(1, 7); d.setBrushOpacity(50); d.setMixing('light'); d.setBlending(10); d.cleanBrush();
+    clock = 1400; d.setBrushSize(1, 7); d.setBrushOpacity(50); d.setMixing('light'); d.setBlending(10); d.setAutoClean(1); d.cleanBrush();
     d.layerPanel.setActiveLayer(0);
     tb.toggle();
     tb.pageSlider.__setScroll(40); tb.pageSlider.__setScroll(80); tb.pageSlider.__setScroll(80);
@@ -122,7 +123,7 @@ describe('EventCapture', () => {
     expect(ev.map(e => e.slice(1)).filter(e => e[0] === 'u')).toEqual([
       ['u', 'color', 0x00ff00], ['u', 'tool', 1], ['u', 'tap', 'layers'], ['u', 'open', 'layers'], ['u', 'tap', 'layers'],
       ['u', 'close', 'layers'], ['u', 'size', 1, 7], ['u', 'opacity', 0, 50], ['u', 'mixing', 'light'], ['u', 'blending', 10],
-      ['u', 'clean'], ['u', 'layer', 0], ['u', 'toolbar', false], ['u', 'scroll', 80]]);
+      ['u', 'autoClean', true], ['u', 'clean'], ['u', 'layer', 0], ['u', 'toolbar', false], ['u', 'scroll', 80]]);
     expect(ev.filter(e => e[1] === 'p')).toEqual([
       [500, 'p', 0, 3, 1, 10.123, 20, 0.1, 5, -3, 1], [504, 'p', 1, 3, 1, 11, 21, 0.2, 0, 0, 1],
       [508, 'p', 1, 3, 1, 12, 22, 0.3, 0, 0, 1], [512, 'p', 1, 3, 1, 13, 23, 0.25, 0, 0, 1], [520, 'p', 2, 3, 1, 13, 23, 0, 0, 0, 0]]);
@@ -225,16 +226,16 @@ describe('EventCapture', () => {
     expect(ui).toEqual([
       [100, 'size', 0, 30],
       [110, 'preset', 0, 'flat'], [110, 'size', 0, 32], [110, 'opacity', 0, 100], [110, 'pressureSize', 0, 50], [110, 'grain', 0, 0],
-      [110, 'edge', 0, 0], [110, 'blending', 2.5], [110, 'clean'],
+      [110, 'edge', 0, 0], [110, 'blending', 2.5], [110, 'autoClean', false], [110, 'clean'],
       [120, 'size', 0, 20],
       [200, 'pressureSize', 0, 25],
       [220, 'grain', 0, 75], [240, 'edge', 1, 25], [245, 'edge', 0, 50],
       [300, 'presetReset', 0, 'flat'], [300, 'size', 0, 32], [300, 'opacity', 0, 100], [300, 'pressureSize', 0, 50], [300, 'grain', 0, 0],
-      [300, 'edge', 0, 0], [300, 'blending', 2.5],
+      [300, 'edge', 0, 0], [300, 'blending', 2.5], [300, 'autoClean', false],
       [400, 'preset', 1, '6b'], [400, 'size', 1, 6], [400, 'opacity', 1, 85], [400, 'pressureSize', 1, 100], [400, 'grain', 1, 100],
       [400, 'edge', 1, 0],
       [500, 'presetsReset'], [500, 'size', 0, 24], [500, 'opacity', 0, 100], [500, 'pressureSize', 0, 100], [500, 'grain', 0, 0],
-      [500, 'edge', 0, 0], [500, 'blending', 2.5],
+      [500, 'edge', 0, 0], [500, 'blending', 2.5], [500, 'autoClean', false],
       [500, 'size', 1, 3], [500, 'opacity', 1, 70], [500, 'pressureSize', 1, 50], [500, 'grain', 1, 50], [500, 'edge', 1, 0], [500, 'clean']]);
     expect(d.calls.filter(c => c[0] === 'pencil')).toEqual([['pencil', 0x1e1e22], ['pencil', 0x4c4d52]]);   // not an event: the preset sets it
     for (const m of ['select', 'reset', 'resetAll']) expect(Object.hasOwn(app.presets, m), m).toBe(false);
@@ -288,8 +289,8 @@ describe('EventTrack and mapView (the player)', () => {
       [100, 'u', 'open', 'toolPopover', 0],
       [200, 'u', 'preset', 0, 'flat'], [200, 'u', 'size', 0, 20], [200, 'u', 'opacity', 0, 100], [200, 'u', 'pressureSize', 0, 50],
       [200, 'u', 'blending', 2.5], [200, 'u', 'clean'],
-      [300, 'u', 'blending', 25],
-      [400, 'u', 'presetReset', 0, 'flat'], [400, 'u', 'size', 0, 32], [400, 'u', 'blending', 2.5],
+      [300, 'u', 'blending', 25], [360, 'u', 'autoClean', true],
+      [400, 'u', 'presetReset', 0, 'flat'], [400, 'u', 'size', 0, 32], [400, 'u', 'blending', 2.5], [400, 'u', 'autoClean', false],
       [500, 'u', 'preset', 1, '2b'], [500, 'u', 'size', 1, 4],
       [600, 'u', 'pressureSize', 1, 25],
       [700, 'u', 'size', 0, 11],
@@ -303,6 +304,9 @@ describe('EventTrack and mapView (the player)', () => {
     tr.advance(350);
     expect(state()).toEqual(['flat', 'hb', true, false, { text: 'Blending 25%' }]);
     expect([tr.presets.edits[0].flat, tr.presets.version > v]).toEqual([{ size: 20, blending: 25 }, true]);
+    tr.advance(380);
+    expect(state()).toEqual(['flat', 'hb', true, false, { text: 'Auto clean on' }]);
+    expect(tr.presets.edits[0].flat).toEqual({ size: 20, blending: 25, autoClean: true });
     tr.advance(450);
     expect(state()).toEqual(['flat', 'hb', false, false, { text: 'Brush: Flat, reset' }]);
     tr.advance(550);

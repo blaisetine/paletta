@@ -174,6 +174,58 @@ test.describe('presets', () => {
     await expect(page.locator('#toolPopover-blending-slider')).toHaveValue('25');
   });
 
+  test('auto clean is the brush preset\'s: off by default; on, a stroke through red leaves the brush clean and Clean brush off; Reset, a reload', async ({ page }) => {
+    // a yellow stroke through a red band laid straight into the layer; then the brush's state
+    const throughRed = () => page.evaluate(() => {
+      const d = app.device, canvas = d.canvas, r = canvas.getBoundingClientRect(), s = d.cvTransform.s;
+      const send = (type, x, y) => canvas.dispatchEvent(new PointerEvent(type, {
+        pointerId: 3, pointerType: 'mouse', isPrimary: true, clientX: r.left + x * s, clientY: r.top + y * s,
+        buttons: type === 'pointerup' ? 0 : 1, bubbles: true, cancelable: true, composed: true }));
+      const band = d.layers[d.activeLayerIndex], W = d.canvasWidth;
+      for (let y = 230; y < 370; y++) for (let x = 220; x < 580; x++) band.colorBuffer[x + y * W] = 0xff0000ff;
+      band.tiles.fill(1); d.backBufferValid = false;
+      d.setPaintTool(0); d.setBrushColor(0xffff00); d.cleanBrush();
+      send('pointerdown', 150, 300); for (let x = 155; x <= 520; x += 5) send('pointermove', x, 300); send('pointerup', 520, 300);
+      return { picked: d.strokePicked, clean: d.resetBrushColor, cleanButtonOff: app.cleanBrushTool.widget.disabled };
+    });
+    const box = page.locator('#toolPopover-autoClean');
+    await tap(page, 'toolbar-brushTool');
+    await expect(box).toBeVisible();
+    await expect(box).not.toBeChecked();
+    await page.locator('#toolPopover-close').click();
+    expect(await throughRed()).toEqual({ picked: true, clean: false, cleanButtonOff: false });
+
+    await tap(page, 'toolbar-brushTool');
+    await box.check();
+    await expect(chip(page, 'Round')).toHaveAttribute('data-modified', 'true');
+    await expect(page.locator('#toolPopover-reset')).toBeEnabled();
+    await page.locator('#toolPopover-close').click();
+    expect(await throughRed()).toEqual({ picked: true, clean: true, cleanButtonOff: true });
+
+    // another brush has its own (off); Round keeps it
+    await tap(page, 'toolbar-brushTool');
+    await chip(page, 'Flat').click();
+    await expect(box).not.toBeChecked();
+    await chip(page, 'Round').click();
+    await expect(box).toBeChecked();
+
+    // the pencil has none
+    await tap(page, 'toolbar-pencilTool');
+    await tap(page, 'toolbar-pencilTool');
+    await expect(box).toBeHidden();
+
+    // remembered across a reload; Reset turns it off
+    await page.waitForTimeout(800);                          // writes are debounced
+    await openPainting(page);
+    expect(await page.evaluate(() => [app.device.autoClean, app.presets.toJSON()[0]]))
+      .toEqual([true, { selected: 'round', edits: { round: { autoClean: true } } }]);
+    await tap(page, 'toolbar-brushTool');
+    await expect(box).toBeChecked();
+    await page.locator('#toolPopover-reset').click();
+    await expect(box).not.toBeChecked();
+    expect(await page.evaluate(() => app.device.autoClean)).toBe(false);
+  });
+
   test('on a phone the presets fit one row of the sheet, and the sheet fits the window', async ({ page }) => {
     for (const [w, h] of [[390, 844], [844, 390], [820, 1180]]) {
       await page.setViewportSize({ width: w, height: h });
@@ -338,7 +390,7 @@ test.describe('presets', () => {
     expect(picked).toEqual([expect.any(Number), 'preset', 0, 'detail']);
     const atPick = ui.ui.filter(e => e[0] === picked[0] && e[1] !== 'touch').map(e => e.slice(1));
     expect(atPick).toEqual([['preset', 0, 'detail'], ['size', 0, 3], ['opacity', 0, 100], ['pressureSize', 0, 50], ['grain', 0, 0], ['edge', 0, 0],
-                            ['blending', 0], ['clean']]);
+                            ['blending', 0], ['autoClean', false], ['clean']]);
     const edited = ui.ui.find(e => e[1] === 'blending' && e[2] === 10);
     expect(edited[0]).toBeGreaterThan(picked[0]);
     const opened = ui.ui.find(e => e[1] === 'open' && e[2] === 'toolPopover');

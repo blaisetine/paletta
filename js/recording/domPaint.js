@@ -3,7 +3,8 @@
 // be drawn into a canvas as it is (an SVG <foreignObject> image taints the canvas in WebKit, and the video
 // is recorded from it), so this covers what the toolbar and the panels use:
 //   boxes: background colour, linear gradients and images (size, position, repeat), borders, rounded
-//   corners, outer and spread shadows, outlines; text; <canvas> and <img> children; range and text fields;
+//   corners, outer and spread shadows, outlines; text; <canvas> and <img> children; range and text fields,
+//   checkboxes and radio buttons;
 //   ::before and ::after placed absolutely; transforms, opacity, visibility, overflow clips; a
 //   linear-gradient mask.
 // Anything else is painted as its box. An image not loaded yet is left out and loaded: onLoad() is called
@@ -12,6 +13,10 @@
 const px = (v) => parseFloat(v) || 0;
 const IDENTITY = [1, 0, 0, 1];
 const APPLE = typeof navigator !== 'undefined' && /Apple/.test(navigator.vendor || '');      // WebKit: Safari's fields
+// a checkbox's tick, over the box as 1 × 1: the short arm, the inner corner, the long arm, the point; WebKit's
+// long arm reaches the box's edge
+const TICK = APPLE ? [[0.175, 0.4625], [0.3375, 0.3375], [0.5375, 0.5125], [0.9875, 0.0875], [1, 0.0875], [1, 0.35], [0.5375, 0.8125]]
+                   : [[0.165, 0.6], [0.27, 0.495], [0.415, 0.62], [0.725, 0.185], [0.84, 0.29], [0.41, 0.835]];
 
 /** Splits `s` at the commas (or `sep`) outside parentheses. */
 function splitTop(s, sep = ',') {
@@ -508,6 +513,8 @@ export class DomPainter {
             if (el.complete && el.naturalWidth) ctx.drawImage(el, l, t, cw, ch);
         } else if (el.type === 'range') {
             this._range(ctx, el, cs, l, t, cw, ch);
+        } else if ((el.type === 'checkbox' || el.type === 'radio') && cs.appearance !== 'none') {
+            this._check(ctx, el, cs, l, t, cw, ch);
         } else if (!/^(checkbox|radio|button|submit|reset|color|file|hidden)$/.test(el.type)) {
             const value = el.value;
             if (!value) return;
@@ -554,6 +561,36 @@ export class DomPainter {
         }
         ctx.fillStyle = look.thumb || accent;
         ctx.fill();
+        ctx.restore();
+    }
+
+    /** A checkbox or a radio button, as the browser draws one: a box or a circle, filled with a tick or a dot when checked. */
+    _check(ctx, el, cs, l, t, cw, ch) {
+        const look = APPLE ? { fill: '#3484e4', edge: 'rgba(0, 0, 0, 0.3)', r: 0.22 } : { fill: '#0075ff', edge: '#767676', r: 0.1 };
+        const accent = cs.accentColor && cs.accentColor !== 'auto' ? cs.accentColor : look.fill;
+        const d = Math.min(cw, ch), x = l + (cw - d) / 2, y = t + (ch - d) / 2, on = el.checked;
+        const lw = Math.max(1, d / 13);
+        ctx.save();
+        ctx.beginPath();
+        if (el.type === 'radio') ctx.arc(x + d / 2, y + d / 2, d / 2 - lw / 2, 0, 2 * Math.PI);
+        else roundRect(ctx, x + lw / 2, y + lw / 2, d - lw, d - lw, Array(4).fill(Math.max(0, d * look.r - lw / 2)));
+        ctx.fillStyle = (on && el.type === 'checkbox') ? accent : '#ffffff';
+        ctx.fill();
+        ctx.lineWidth = lw;
+        ctx.strokeStyle = on ? accent : look.edge;
+        ctx.stroke();
+        if (on && el.type === 'checkbox') {
+            ctx.beginPath();
+            for (const [u, v] of TICK) ctx.lineTo(x + d * u, y + d * v);
+            ctx.closePath();
+            ctx.fillStyle = '#ffffff';
+            ctx.fill();
+        } else if (on) {
+            ctx.beginPath();
+            ctx.arc(x + d / 2, y + d / 2, d * 0.27, 0, 2 * Math.PI);
+            ctx.fillStyle = accent;
+            ctx.fill();
+        }
         ctx.restore();
     }
 

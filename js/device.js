@@ -319,6 +319,7 @@ var Device = function () {
     this.pencilColor = 0x0; // the pencil's graphite, apart from the brush colour (internal byte order)
     this.texture = null;    // the current tool's {grain, edge, tip} when any is not 0, else null
     this.loading = Globals.DEFAULT_BRUSH_LOAD;
+    this.autoClean = false; // the brush is cleaned as each of its strokes ends (its preset's)
     this.maxBrushSize = utils.ceilE(Globals.MAX_BRUSH_SIZE * window.devicePixelRatio);
     //--
     this.isStrokeStart = false;
@@ -872,6 +873,16 @@ Device.prototype.setBlending = function (percent) {
     this.__sinkState();
     if (app.presets) {
         app.presets.edited(PaintTool.BRUSH, 'blending', percent);
+    }
+};
+
+// Whether the brush is cleaned as each of its strokes ends: it picks up paint along a stroke, and the next
+// one starts from the brush colour.
+Device.prototype.setAutoClean = function (on) {
+    //--
+    this.autoClean = !!on;
+    if (app.presets) {
+        app.presets.edited(PaintTool.BRUSH, 'autoClean', this.autoClean);
     }
 };
 
@@ -2531,9 +2542,16 @@ Device.prototype.endStroke = function () {
     this.__commitStroke();
 
     //--
-    // only Clean brush (or a new brush colour) turns the button off: a stroke's reload never cleans the brush
-    if (this.paintTool == PaintTool.BRUSH && this.strokePicked) {
-        app.cleanBrushTool.isDirty(true);
+    // only a clean (Clean brush, a new brush colour, auto clean) turns the button off: a stroke's reload
+    // never cleans the brush. Auto clean cleans it at the next stroke's first dab, like Clean brush, without
+    // being a Clean brush of the painter's (a recording does not show one after each stroke).
+    if (this.paintTool == PaintTool.BRUSH) {
+        if (this.autoClean) {
+            this.resetBrushColor = true;
+            app.cleanBrushTool.isDirty(false);
+        } else if (this.strokePicked) {
+            app.cleanBrushTool.isDirty(true);
+        }
     }
 };
 

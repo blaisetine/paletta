@@ -118,8 +118,8 @@ for (const [name, viewport] of SIZES) {
         }, tool);
         expect(out.scroll, 'tool ' + tool).toBeLessThanOrEqual(1);
         expect(out.bad, 'tool ' + tool).toEqual([]);
-        // the preset chips, the close button and Reset, and a slider and a number per value
-        expect(out.controls, 'tool ' + tool).toBe(tool === 0 ? 1 + 6 + 1 + 6 * 2 : 1 + 5 + 1 + 5 * 2);
+        // the preset chips, the close button and Reset, and a slider and a number per value; the brush's Auto clean
+        expect(out.controls, 'tool ' + tool).toBe(tool === 0 ? 1 + 6 + 1 + 6 * 2 + 1 : 1 + 5 + 1 + 5 * 2);
       }
     });
 

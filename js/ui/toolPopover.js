@@ -34,7 +34,7 @@ function isTyping(event) {
 // logarithmic) and opacity, with a preview of the dab. A tap on the selected tool's button opens it;
 // it closes like the other panels (×, Escape, a tap outside, the button).
 // For the brush and the pencil, a row of presets (tools/presets.js) comes first: the values below edit
-// the one picked, and its own rows (Blending, pressure, grain, edge, Reset) come last.
+// the one picked, and its own rows (Blending, pressure, grain, edge, Auto clean and Reset) come last.
 //
 // Shortcuts, for the current tool (the brush while the eyedropper or the hand is selected):
 // [ and ] a size step, Shift+[ and Shift+] opacity -10 / +10 %, 1 to 9 opacity 10 to 90 %, 0 100 %.
@@ -56,7 +56,7 @@ ToolPopover.prototype.init = function () {
     var el = this.el;
     this.panel = document.getElementById('toolPopover');
     this.body = this.panel.querySelector('.panel-body');
-    ['title', 'dab', 'kinds', 'kinds-legend', 'kind-chips', 'details', 'blending-row', 'reset']
+    ['title', 'dab', 'kinds', 'kinds-legend', 'kind-chips', 'details', 'blending-row', 'autoClean-row', 'autoClean', 'reset']
         .forEach(function (id) { el[id] = document.getElementById('toolPopover-' + id); });
 
     //--
@@ -71,6 +71,10 @@ ToolPopover.prototype.init = function () {
         this.__bindAttr('grain', 0, 100, setter(function (v) { app.device.setGrain(that.paintTool, v); })),
         this.__bindAttr('edge', 0, 100, setter(function (v) { app.device.setEdge(that.paintTool, v); })),
     ];
+    el.autoClean.addEventListener('change', function () {
+        app.device.setAutoClean(el.autoClean.checked);
+        that.render();
+    }, false);
     el.reset.addEventListener('click', function () {
         app.presets.reset(that.paintTool);
         that.render(true);
@@ -133,7 +137,7 @@ ToolPopover.prototype.__buildKinds = function (paintTool) {
         return;
     }
     el['kinds-legend'].textContent = KIND_NAMES[paintTool];
-    el['blending-row'].hidden = (paintTool != PaintTool.BRUSH);
+    el['blending-row'].hidden = el['autoClean-row'].hidden = (paintTool != PaintTool.BRUSH);
     presetsOf(paintTool).forEach(function (p) {
         var chip = document.createElement('button');
         chip.type = 'button';
@@ -245,6 +249,9 @@ ToolPopover.prototype.__renderValues = function (size, opacity, fields, presets)
         });
         if (values.blending !== undefined) {
             attrs[2].show(values.blending, fields);
+        }
+        if (values.autoClean !== undefined) {
+            el.autoClean.checked = values.autoClean;
         }
         attrs[3].show(values.pressureSize, fields);
         attrs[4].show(values.grain, fields);
