@@ -22,6 +22,7 @@ import * as utils from '../utils.js';
 import { toast, describeError } from '../ui/toast.js';
 import { track } from '../analytics.js';
 import { Presets, hasPresets, findPreset, KIND_NAMES } from '../tools/presets.js';
+import { DomPainter } from './domPaint.js';
 
 export const PLAYER_AUTHOR = 'p';      // no recorded operation is the player's own
 const NO_HISTORY = new Proxy({}, { get: () => () => {} });
@@ -32,6 +33,8 @@ const INERT_IDS = ['toolbar', 'startButton', 'collab-session-bar'];
 const CAPTION_MS = 2500;            // a caption stays this long after what it names
 const TAP_MS = 450;                 // a tapped button glows this long, a touch on a panel fades in this long
 const VIDEO_MAX_SIDE = 1920;
+const LAYER_THUMBS_EVERY = 6;       // video frames: the layer panel's thumbnails follow the painting at 5 per second
+const REPAINT_EVERY = 2;            // video frames: a drag on a panel or a tap's glow is painted at 15 per second
 const TOOL_NAMES = ['Brush', 'Pencil', 'Eraser', 'Eyedropper', 'Hand', 'Palette knife'];
 const BUTTON_NAMES = {
     gallery: 'Gallery', colorPicker: 'Colours', brushTool: 'Brush', pencilTool: 'Pencil',
@@ -640,8 +643,8 @@ export class RecordingPlayer {
     }
 
     /**
-     * Plays the recording from the start in real time into a video (the canvas at 30 fps, with the
-     * audio). Cancelled by cancelExport() (rejects with an AbortError).
+     * Plays the recording from the start in real time into a video: what the player shows (the painting, and the
+     * painter's toolbar and panels), at 30 fps, with the audio. Cancelled by cancelExport() (rejects with an AbortError).
      * @param {(fraction: number) => void} [onProgress]
      * @returns {Promise<Blob>}
      */
@@ -658,6 +661,7 @@ export class RecordingPlayer {
         await this._queue;
 
         const frame = this._videoFrame(out, canvas);
+        await frame.ready;
         frame(0);
         const stream = out.captureStream(VIDEO_FPS);
         let actx = null, dst = null;
@@ -731,6 +735,7 @@ export class RecordingPlayer {
                 rec.stop();
             });
         } finally {
+            frame.dispose();
             if (rec && rec.state !== 'inactive') rec.stop();
             for (const track of stream.getTracks()) track.stop();
             for (const e of els) if (e) e.pause();
@@ -759,35 +764,34 @@ export class RecordingPlayer {
     // ── internals ────────────────────────────────────────────────────────────
 
     /**
-     * Draws a video frame of the painting into `out` (sized here): the painter's view as it was on their
-     * screen when it follows it, else the whole canvas; with the caption. @returns fn(t)
+     * Draws a video frame into `out` (sized here): what the player shows on this screen, the painting as placed
+     * there and, for a recording with the painter's toolbar and panels, those (VideoOverlay); with the caption.
+     * @returns fn(t), with .ready (a promise: the panels' images are loaded) and .dispose()
      */
     _videoFrame(out, canvas) {
-        const track = this.track, follow = this.follow, vp = this.recording.header.viewport;
-        const dpr = vp ? vp.dpr : 1;
-        let W = follow && vp ? vp.w * dpr : canvas.width, H = follow && vp ? vp.h * dpr : canvas.height;
-        const c = Math.min(1, VIDEO_MAX_SIDE / Math.max(W, H));
-        W = Math.max(2, Math.round(W * c / 2) * 2);
-        H = Math.max(2, Math.round(H * c / 2) * 2);
+        const track = this.track, device = this.app.device, dpr = window.devicePixelRatio || 1;
+        const k = dpr * Math.min(1, VIDEO_MAX_SIDE / (Math.max(window.innerWidth, window.innerHeight) * dpr));
+        const W = Math.max(2, Math.round(window.innerWidth * k / 2) * 2), H = Math.max(2, Math.round(window.innerHeight * k / 2) * 2);
         out.width = W;
         out.height = H;
         const ctx = out.getContext('2d');
-        return (t) => {
+        const ground = getComputedStyle(document.getElementById('mainframe') || document.body).backgroundColor || '#151515';
+        const overlay = track && track.hasUI ? new VideoOverlay(this, W, H, k) : null;
+        const frame = (t) => {
             ctx.setTransform(1, 0, 0, 1, 0, 0);
-            ctx.fillStyle = '#3c3c3c';
+            ctx.globalAlpha = 1;
+            ctx.fillStyle = ground;
             ctx.fillRect(0, 0, W, H);
-            if (follow && track && track.view) {
-                const m = mapView(track.view, W, H, canvas.width, canvas.height);
-                ctx.translate(m.tx + canvas.width / 2, m.ty + canvas.height / 2);
-                ctx.rotate(m.r);
-                ctx.scale(m.s, m.s);
-                ctx.drawImage(canvas, -canvas.width / 2, -canvas.height / 2);
-                ctx.setTransform(1, 0, 0, 1, 0, 0);
-            } else {
-                const k = Math.min(W / canvas.width, H / canvas.height);
-                const w = canvas.width * k, h = canvas.height * k;
-                ctx.drawImage(canvas, (W - w) / 2, (H - h) / 2, w, h);
-            }
+            // the painting where the screen has it: its box's centre, turned and scaled about it (updateTransform)
+            const r = canvas.getBoundingClientRect(), tf = device.cvTransform || { s: 1, r: 0 };
+            const cw = canvas.offsetWidth || canvas.width, ch = canvas.offsetHeight || canvas.height;
+            ctx.setTransform(k, 0, 0, k, 0, 0);
+            ctx.translate(r.left + r.width / 2, r.top + r.height / 2);
+            ctx.scale(tf.s, tf.s);
+            ctx.rotate(tf.r);
+            ctx.drawImage(canvas, -cw / 2, -ch / 2, cw, ch);
+            ctx.setTransform(1, 0, 0, 1, 0, 0);
+            if (overlay) overlay.draw(ctx);
             const cap = track && track.caption(t);
             if (cap) {
                 const fs = Math.max(14, Math.round(H / 28)), pad = Math.round(fs * 0.6), sw = cap.color ? fs : 0;
@@ -805,6 +809,10 @@ export class RecordingPlayer {
                 ctx.fillText(cap.text, x + pad + (sw ? sw + pad : 0), y + bh / 2);
             }
         };
+        frame.ready = overlay ? overlay.prepare() : Promise.resolve();
+        frame.dispose = () => { if (overlay) overlay.dispose(); };
+        frame.stats = () => (overlay ? { frames: overlay.frames, paints: overlay.paints, ms: overlay.time, worst: overlay.worst } : null);
+        return frame;
     }
 
     /** The painter's view and toolbar at the time shown. */
@@ -940,6 +948,13 @@ export class RecordingPlayer {
             } else {
                 hide(pop);
             }
+        }
+        // what a video frame's panels show changed (a value set in a field, a scroll: no DOM mutation tells)
+        const sig = [...track.open].join() + '|' + [...shown.values()].join() + '|' + track.layerScroll + '|' + track.popup +
+                    '|' + track.slide + '|' + track.popoverScroll;
+        if (sig !== this._panelsSig) {
+            this._panelsSig = sig;
+            this._overlayDirty = true;
         }
         this._showTouch(track);
     }
@@ -1241,5 +1256,123 @@ export class RecordingPlayer {
         el.view.title = el.view.getAttribute('aria-label');
         el.view.disabled = exporting;
         this._teach();
+    }
+}
+
+/**
+ * The toolbar and the panels the player shows, in a video frame: painted from the page (DomPainter) into two
+ * layers the size of the frame, again only when they changed; a frame otherwise copies the part of each that
+ * was painted. A DOM mutation or the player (_overlayDirty: a field's value, a scroll) tells; a tap's glow
+ * repaints the toolbar while it fades, and the layer panel's thumbnails, which follow the painting, repaint
+ * the panels 5 times a second. A change is painted at most 15 times a second, a panel opening or closing at once.
+ */
+class VideoOverlay {
+    constructor(player, W, H, k) {
+        this.player = player;
+        this.base = { s: k, x: 0, y: 0 };
+        this.painter = new DomPainter(() => { this.toolbarDirty = this.panelsDirty = true; });
+        const layer = () => {
+            const c = document.createElement('canvas');
+            c.width = W;
+            c.height = H;
+            return c;
+        };
+        this.toolbarLayer = layer();
+        this.panelsLayer = layer();
+        this.toolbarDirty = this.panelsDirty = true;
+        this.toolbarBox = this.panelsBox = null;      // the part of each layer painted (device px)
+        this.glowing = false;
+        this.frames = 0;
+        this.painted = { panels: -REPAINT_EVERY, toolbar: -REPAINT_EVERY };    // the frame each layer was last painted in
+        this.openShown = '';        // the panels open in the panels layer
+        this.toolbar = document.getElementById('toolbar');
+        const pm = player.app.panels;
+        this.panels = pm && pm.panels ? pm.panels : [];
+        this.observer = new MutationObserver((records) => this._mutated(records));
+        const options = { attributes: true, childList: true, subtree: true, characterData: true };
+        for (const el of [this.toolbar, ...this.panels.map(p => p.el)]) if (el) this.observer.observe(el, options);
+        this.time = 0;              // ms spent painting the layers and the longest frame's, for a measure
+        this.worst = 0;
+        this.paints = 0;
+    }
+
+    /** Loads the images, then paints the toolbar once (its icons are scaled for the frame then, not in the video). */
+    async prepare() {
+        await this.painter.preload([this.toolbar, ...this.panels.map(p => p.el), this.player.el && this.player.el.touch]);
+        if (this.toolbar) this.painter.paint(this.toolbarLayer.getContext('2d'), this.toolbar, this.base);
+    }
+
+    dispose() {
+        this.observer.disconnect();
+    }
+
+    /** The device px box of `bounds` (CSS px) on `layer`, or null when nothing was painted. */
+    _box(bounds, layer) {
+        if (!bounds) return null;
+        const s = this.base.s;
+        const x = Math.max(0, Math.floor(bounds.l * s)), y = Math.max(0, Math.floor(bounds.t * s));
+        const w = Math.min(layer.width, Math.ceil(bounds.r * s)) - x, h = Math.min(layer.height, Math.ceil(bounds.b * s)) - y;
+        return w > 0 && h > 0 ? { x, y, w, h } : null;
+    }
+
+    _mutated(records) {
+        for (const r of records) {
+            if (this.toolbar && this.toolbar.contains(r.target)) this.toolbarDirty = true;
+            else this.panelsDirty = true;
+        }
+    }
+
+    draw(ctx) {
+        const player = this.player, track = player.track, painter = this.painter, base = this.base;
+        this._mutated(this.observer.takeRecords());          // what the player changed for this frame
+        if (player._overlayDirty) {
+            player._overlayDirty = false;
+            this.toolbarDirty = this.panelsDirty = true;
+        }
+        const glowing = !!track && track.taps.some(([at]) => track.t - at <= TAP_MS);
+        if (glowing || this.glowing) this.toolbarDirty = true;             // and once more when it ends
+        this.glowing = glowing;
+        const layers = player.app.device.layerPanel;
+        const open = this.panels.filter(p => p.isOpen);
+        if (open.some(p => p.owner === layers) && this.frames % LAYER_THUMBS_EVERY === 0) this.panelsDirty = true;
+        const frame = this.frames++;
+        // a change is painted at most every REPAINT_EVERY frames (a drag, a glow), but a panel opened or closed at once
+        const openNow = open.map(p => p.el.id).join();
+        const due = (layer) => frame - this.painted[layer] >= REPAINT_EVERY;
+        const start = now();
+        if (this.panelsDirty && (due('panels') || openNow !== this.openShown)) {
+            this.panelsDirty = false;
+            this.painted.panels = frame;
+            this.openShown = openNow;
+            const c = this.panelsLayer.getContext('2d');
+            c.setTransform(1, 0, 0, 1, 0, 0);
+            c.clearRect(0, 0, this.panelsLayer.width, this.panelsLayer.height);
+            const z = (p) => parseInt(getComputedStyle(p.el).zIndex, 10) || 0;
+            painter.resetBounds();
+            for (const p of open.sort((a, b) => z(a) - z(b))) painter.paint(c, p.el, base);
+            this.panelsBox = this._box(painter.bounds, this.panelsLayer);
+            this.paints++;
+        }
+        if (this.toolbarDirty && due('toolbar')) {
+            this.toolbarDirty = false;
+            this.painted.toolbar = frame;
+            const c = this.toolbarLayer.getContext('2d');
+            c.setTransform(1, 0, 0, 1, 0, 0);
+            c.clearRect(0, 0, this.toolbarLayer.width, this.toolbarLayer.height);
+            painter.resetBounds();
+            if (this.toolbar) painter.paint(c, this.toolbar, base);
+            this.toolbarBox = this._box(painter.bounds, this.toolbarLayer);
+            this.paints++;
+        }
+        ctx.setTransform(1, 0, 0, 1, 0, 0);
+        ctx.globalAlpha = 1;
+        for (const [layer, box] of [[this.panelsLayer, this.panelsBox], [this.toolbarLayer, this.toolbarBox]]) {    // the toolbar above every panel
+            if (box) ctx.drawImage(layer, box.x, box.y, box.w, box.h, box.x, box.y, box.w, box.h);
+        }
+        const touch = player.el && player.el.touch;
+        if (touch && !touch.hidden) painter.paint(ctx, touch, base);
+        const spent = now() - start;
+        this.time += spent;
+        this.worst = Math.max(this.worst, spent);
     }
 }
