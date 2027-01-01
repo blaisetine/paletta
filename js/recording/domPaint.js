@@ -134,6 +134,8 @@ export class DomPainter {
         this.pseudos = null;            // the selectors with a ::before or ::after rule (_pseudoSelectors)
         this.withPseudo = null;         // the elements they match, in the paint under way
         this.bounds = null;             // what the paints since resetBounds() covered, in CSS px (about: a margin for shadows)
+        this.root = null;               // the element being painted (paint)
+        this.cull = null;               // the part to paint, in CSS px: elements clear of it are left out (paint)
     }
 
     /** The loaded image at `url`, or null (it loads, then onLoad()). */
@@ -234,16 +236,38 @@ export class DomPainter {
         this.bounds = null;
     }
 
-    paint(ctx, el, base) {
+    /**
+     * Paints `el` and what it contains. With `cull` ({l, t, r, b}, CSS px), only what lies within it is painted,
+     * the descendants clear of it (by more than a shadow's margin) left out: the caller clips to it.
+     */
+    paint(ctx, el, base, cull = null) {
         // the elements with a ::before or ::after rule, found once for the paint
         const sel = this._pseudoSelectors(), has = (s) => new Set(s ? [...(el.matches(s) ? [el] : []), ...el.querySelectorAll(s)] : []);
         this.withPseudo = { '::before': has(sel['::before']), '::after': has(sel['::after']) };
+        this.root = el;
+        this.cull = cull;
         ctx.save();
         this._element(ctx, el, base, IDENTITY, 1);
         ctx.restore();
+        this.cull = null;
+    }
+
+    /**
+     * Whether `el` and what it holds lie clear of the cull box: its box does, and it has no children, or clips
+     * them (children placed outside their parent's box, or an element with none, display: contents, still count).
+     */
+    _culled(el) {
+        const c = this.cull;
+        if (!c || el === this.root) return false;
+        const r = el.getBoundingClientRect(), M = 24;
+        if ((r.width <= 0 && r.height <= 0) || !(r.right + M < c.l || r.left - M > c.r || r.bottom + M < c.t || r.top - M > c.b)) return false;
+        if (!el.firstElementChild) return true;
+        const cs = getComputedStyle(el);
+        return cs.overflowX !== 'visible' && cs.overflowY !== 'visible';
     }
 
     _element(ctx, el, base, parentL, alpha, unmasked = false) {
+        if (this._culled(el)) return;
         const cs = getComputedStyle(el);
         if (cs.display === 'none') return;
         if (cs.display === 'contents') {

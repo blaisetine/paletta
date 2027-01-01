@@ -818,6 +818,7 @@ export class RecordingPlayer {
         frame.ready = overlay ? overlay.prepare() : Promise.resolve();
         frame.dispose = () => { if (overlay) overlay.dispose(); };
         frame.stats = () => (overlay ? { frames: overlay.frames, paints: overlay.paints, ms: overlay.time, worst: overlay.worst } : null);
+        frame.overlay = overlay;   // (for a test)
         return frame;
     }
 
@@ -1276,7 +1277,7 @@ class VideoOverlay {
     constructor(player, W, H, k) {
         this.player = player;
         this.base = { s: k, x: 0, y: 0 };
-        this.painter = new DomPainter(() => { this.toolbarDirty = this.panelsDirty = true; });
+        this.painter = new DomPainter(() => { this.toolbarDirty = this.toolbarAll = this.panelsDirty = true; });
         const layer = () => {
             const c = document.createElement('canvas');
             c.width = W;
@@ -1286,8 +1287,10 @@ class VideoOverlay {
         this.toolbarLayer = layer();
         this.panelsLayer = layer();
         this.toolbarDirty = this.panelsDirty = true;
+        this.toolbarAll = true;     // the whole toolbar to paint again, else only its buttons in toolbarButtons
+        this.toolbarButtons = new Set();
         this.toolbarBox = this.panelsBox = null;      // the part of each layer painted (device px)
-        this.glowing = false;
+        this.glowing = [];         // the buttons glowing in the last frame
         this.frames = 0;
         this.painted = { panels: -REPAINT_EVERY, toolbar: -REPAINT_EVERY };    // the frame each layer was last painted in
         this.openShown = '';        // the panels open in the panels layer
@@ -1321,22 +1324,43 @@ class VideoOverlay {
         return w > 0 && h > 0 ? { x, y, w, h } : null;
     }
 
+    // a change within a toolbar button repaints that button; any other change in the toolbar, all of it
     _mutated(records) {
         for (const r of records) {
-            if (this.toolbar && this.toolbar.contains(r.target)) this.toolbarDirty = true;
-            else this.panelsDirty = true;
+            if (this.toolbar && this.toolbar.contains(r.target)) {
+                const t = r.target.nodeType === 1 ? r.target : r.target.parentElement;
+                const button = t && t.closest('.widget');
+                this.toolbarDirty = true;
+                if (button && this.toolbar.contains(button)) this.toolbarButtons.add(button);
+                else this.toolbarAll = true;
+            } else {
+                this.panelsDirty = true;
+            }
         }
+    }
+
+    /** The union of two device px boxes (either may be null). */
+    static _union(a, b) {
+        if (!a || !b) return a || b;
+        const x = Math.min(a.x, b.x), y = Math.min(a.y, b.y);
+        return { x, y, w: Math.max(a.x + a.w, b.x + b.w) - x, h: Math.max(a.y + a.h, b.y + b.h) - y };
     }
 
     draw(ctx) {
         const player = this.player, track = player.track, painter = this.painter, base = this.base;
         this._mutated(this.observer.takeRecords());          // what the player changed for this frame
-        if (player._overlayDirty) {
+        if (player._overlayDirty) {                     // a panel's value or scroll: the toolbar's changes are mutations
             player._overlayDirty = false;
-            this.toolbarDirty = this.panelsDirty = true;
+            this.panelsDirty = true;
         }
-        const glowing = !!track && track.taps.some(([at]) => track.t - at <= TAP_MS);
-        if (glowing || this.glowing) this.toolbarDirty = true;             // and once more when it ends
+        // the buttons glowing from a tap, and once more when it ends
+        const widgets = player.app.toolbar && player.app.toolbar.widgets || [];
+        const glowing = track ? track.taps.filter(([at]) => track.t - at <= TAP_MS).map(([, id]) => widgets.find(w => w.buttonId === id))
+            .filter(w => w && w.button).map(w => w.button) : [];
+        for (const b of [...glowing, ...this.glowing]) {
+            this.toolbarDirty = true;
+            this.toolbarButtons.add(b);
+        }
         this.glowing = glowing;
         const layers = player.app.device.layerPanel;
         const open = this.panels.filter(p => p.isOpen);
@@ -1364,10 +1388,33 @@ class VideoOverlay {
             this.painted.toolbar = frame;
             const c = this.toolbarLayer.getContext('2d');
             c.setTransform(1, 0, 0, 1, 0, 0);
-            c.clearRect(0, 0, this.toolbarLayer.width, this.toolbarLayer.height);
             painter.resetBounds();
-            if (this.toolbar) painter.paint(c, this.toolbar, base);
-            this.toolbarBox = this._box(painter.bounds, this.toolbarLayer);
+            // only the buttons that changed (a tap's glow, a tool picked) when nothing else did: the rest is as painted
+            let cull = null;
+            if (!this.toolbarAll) {
+                for (const b of this.toolbarButtons) {
+                    const r = b.getBoundingClientRect(), M = 24;
+                    const l = r.left - M, t = r.top - M, rr = r.right + M, bb = r.bottom + M;
+                    cull = cull ? { l: Math.min(cull.l, l), t: Math.min(cull.t, t), r: Math.max(cull.r, rr), b: Math.max(cull.b, bb) } : { l, t, r: rr, b: bb };
+                }
+            }
+            const part = cull && this._box(cull, this.toolbarLayer);
+            if (part) {
+                c.save();
+                c.beginPath();
+                c.rect(part.x, part.y, part.w, part.h);
+                c.clip();
+                c.clearRect(part.x, part.y, part.w, part.h);
+                if (this.toolbar) painter.paint(c, this.toolbar, base, { l: part.x / base.s, t: part.y / base.s, r: (part.x + part.w) / base.s, b: (part.y + part.h) / base.s });
+                c.restore();
+                this.toolbarBox = VideoOverlay._union(this.toolbarBox, this._box(painter.bounds, this.toolbarLayer));
+            } else if (this.toolbarAll || !this.toolbarButtons.size) {
+                c.clearRect(0, 0, this.toolbarLayer.width, this.toolbarLayer.height);
+                if (this.toolbar) painter.paint(c, this.toolbar, base);
+                this.toolbarBox = this._box(painter.bounds, this.toolbarLayer);
+            }
+            this.toolbarAll = false;
+            this.toolbarButtons.clear();
             this.paints++;
         }
         ctx.setTransform(1, 0, 0, 1, 0, 0);
