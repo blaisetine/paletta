@@ -265,3 +265,44 @@ body:has(#player-bar) #toasts {
 .player-touch[hidden] {
     display: none;
 }
+
+/* the video's options, over the bar (Export video) */
+.player-video-options {
+    position: fixed;
+    left: 50%;
+    bottom: calc(max(12px, env(safe-area-inset-bottom)) + 72px);
+    transform: translateX(-50%);
+    width: min(360px, calc(100vw - 16px));
+    box-sizing: border-box;
+    z-index: 21;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 12px 14px;
+    border-radius: 12px;
+    background: rgba(30, 30, 30, 0.96);
+    box-shadow: 0 2px 10px rgba(0, 0, 0, 0.45);
+    color: #e0e0e0;
+    font: 14px/1.3 sans-serif;
+}
+
+.player-video-options label {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 32px;
+    cursor: pointer;
+}
+
+.player-video-options input[type="checkbox"] {
+    width: 20px;
+    height: 20px;
+    margin: 0;
+    accent-color: #6ab0ff;
+}
+
+.player-video-options-row {
+    display: flex;
+    justify-content: flex-end;
+    gap: 8px;
+}
