@@ -260,8 +260,9 @@ var CONTEXT_FIELDS = ['paintTool', '__draw', 'brushColor', 'pencilColor', 'textu
                       'strokePen', 'penPressure'];
 
 // Stroke events, as a stroke sink receives them and replayStroke takes them (flat numbers):
-//   SAMPLE x y size opacity   a pointer sample in canvas Q16, dab size in px, opacity in Q15; the first
-//                             of a stroke places the brush, later ones draw a segment to it
+//   SAMPLE x y size opacity depth   a pointer sample in canvas Q16, dab size in px, opacity and depth (how far
+//                             into the paper's tooth the brush reaches, see calcDepth) in Q15; the first of a
+//                             stroke places the brush, later ones draw a segment to it
 //   CLEAN size                the brush was cleaned (to the brush colour) for a dab of this size
 //   STATE tool color mixing blending pencilColor grain edge tip   the painter changed tool, colour, mixing,
 //                             blending, pencil, grain, edge or tip during the stroke (mixing: 0 paint, 1 light;
@@ -328,10 +329,11 @@ var Device = function () {
     //--
     this.isStrokeStart = false;
     this.eyeDropperTimeoutID = null;
-    // the last sample (Q16), and a shaped tip's steering from the samples (see __steerTip): its axis (a doubled
-    // angle), its angle (-1: not known yet) and the last dab's mask entry. Not device fields of their own: a few
-    // more of those make V8 compile the dab loops measurably slower (bench/stroke.mjs).
-    this.prevCoords = {x: 0, y: 0, tip: { ax: 0, ay: 0, angle: -1, last: null }};
+    // the last sample (Q16) and its depth (Q15, see calcDepth); a shaped tip's steering from the samples (see
+    // __steerTip): its axis (a doubled angle), its angle (-1: not known yet) and the last dab's mask entry; the
+    // last textured brush dab's grain (see __dabTextured). Not device fields of their own: a few more of those make
+    // V8 compile the dab loops measurably slower (bench/stroke.mjs).
+    this.prevCoords = {x: 0, y: 0, depth: 0x8000, tip: { ax: 0, ay: 0, angle: -1, last: null }, grain: newDabGrain()};
     this.prevOpacity = 0;
     this.prevBrushSize = 0;
     this.last_x = 0;            // top-left of the last brush dab, in canvas px (may be negative)
@@ -780,7 +782,7 @@ Device.prototype.getPicture = function (size) {
     canvas.height = H;
     var context = canvas.getContext('2d'), image = context.createImageData(W, H), px = new Uint32Array(image.data.buffer);
     composite(this.layers, this.activeLayerIndex, this.layers.length, px, this.backBuffer, W, 0, 0, W, H);
-    var table = texture ? reliefTable(this.doc.paper.surface, texture) : null;
+    var table = texture ? reliefTable(this.doc.paper.surface, texture, this.doc.bgColor) : null;
     if (table !== null) {
         lightRect(px, W, 0, 0, W, H, table, surfaceOf(this.doc.paper.surface).stagger);
     }
@@ -844,6 +846,7 @@ Device.prototype.__useTool = function (tool, texture) {
     var t = ((tool == PaintTool.BRUSH || tool == PaintTool.PENCIL) && (grain || edge || tip || tooth)) ?
             { grain: grain, edge: edge, tip: tip, tooth: tooth, surface: surface } : null;
     this.texture = t;
+    this.prevCoords.grain = newDabGrain();              // the next dab's interior cannot lean on one of another tool
     this.__draw = (tool == PaintTool.PENCIL) ? (t ? this.__drawGraphite : this.__drawPencil) :
                   (tool == PaintTool.ERASER) ? this.__erase :
                   (tool == PaintTool.KNIFE) ? this.__drawKnife :
@@ -1041,7 +1044,7 @@ Device.prototype.setBrushSize = function (paintTool, size) {
     }
 };
 
-Device.prototype.drawLine = function (cx, cy, brushSize, opacity) {
+Device.prototype.drawLine = function (cx, cy, brushSize, opacity, depth) {
     //--
     var tip = (this.texture !== null) ? this.texture.tip : 0;
     if (tip && !this.__steerTip(cx, cy, brushSize)) {
@@ -1055,8 +1058,10 @@ Device.prototype.drawLine = function (cx, cy, brushSize, opacity) {
     //--
     var pBrushSize = this.prevBrushSize;
     var pOpacity   = this.prevOpacity;
+    var pDepth     = this.prevCoords.depth;
     this.prevBrushSize = brushSize;
     this.prevOpacity   = opacity;
+    this.prevCoords.depth = depth;
 
     //--
     // same footprint as the dab rasterizers: [floor(c - w/2), floor(c - w/2) + w)
@@ -1082,44 +1087,48 @@ Device.prototype.drawLine = function (cx, cy, brushSize, opacity) {
     var spaced = this.paintTool != PaintTool.BRUSH && this.paintTool != PaintTool.KNIFE;     // the brush and knife carry paint pixel by pixel
     var spacing = (this.dabSpacing && spaced) ? dabSpacing(tip ? 2 * tipHalves(tip, Math.min(brushSize, pBrushSize)).b : Math.min(brushSize, pBrushSize)) : 1;
     if (spacing > 1) {
-        this.__drawSpaced(px, py, cx, cy, pBrushSize, pOpacity, brushSize, opacity, spacing);
+        this.__drawSpaced(px, py, cx, cy, pBrushSize, pOpacity, pDepth, brushSize, opacity, depth, spacing);
     } else if (__deltaXY == 0x10000 || __deltaXY == 0) {
-        this.__draw(px, py, pBrushSize, pOpacity);
+        this.__draw(px, py, pBrushSize, pOpacity, pDepth);
     } else {
         if (__deltaX > __deltaY) {
             //--
             var s  = pBrushSize * 0x10000;
             var o  = pOpacity << 15;
+            var d  = pDepth << 15;
             var G  = 0x10000 / __deltaX;
             var dS = Math.round((brushSize - pBrushSize) * 0x10000 * G);
             var dO = Math.round(((opacity - pOpacity) << 15) * G);
+            var dD = Math.round(((depth - pDepth) << 15) * G);
             var dy = Math.round((deltaY * 0x10000) / deltaX);
             //--
             if (deltaX > 0) {
-                for (var x = px, y = py; x < cx; x += 0x10000, y += dy, s += dS, o += dO) {
-                    this.__draw(x, y, (s + 0x8000) >> 16, (o + 0x4000) >> 15);
+                for (var x = px, y = py; x < cx; x += 0x10000, y += dy, s += dS, o += dO, d += dD) {
+                    this.__draw(x, y, (s + 0x8000) >> 16, (o + 0x4000) >> 15, (d + 0x4000) >> 15);
                 }
             } else {
-                for (var x = px, y = py; x > cx; x -= 0x10000, y -= dy, s += dS, o += dO) {
-                    this.__draw(x, y, (s + 0x8000) >> 16, (o + 0x4000) >> 15);
+                for (var x = px, y = py; x > cx; x -= 0x10000, y -= dy, s += dS, o += dO, d += dD) {
+                    this.__draw(x, y, (s + 0x8000) >> 16, (o + 0x4000) >> 15, (d + 0x4000) >> 15);
                 }
             }
         } else {
             //--
             var s  = pBrushSize * 0x10000;
             var o  = pOpacity << 15;
+            var d  = pDepth << 15;
             var G  = 0x10000 / __deltaY;
             var dS = Math.round((brushSize - pBrushSize) * 0x10000 * G);
             var dO = Math.round(((opacity - pOpacity) << 15) * G);
+            var dD = Math.round(((depth - pDepth) << 15) * G);
             var dx = Math.round((deltaX * 0x10000) / deltaY);
             //--
             if (deltaY > 0) {
-                for (var y = py, x = px; y < cy; y += 0x10000, x += dx, s += dS, o += dO) {
-                    this.__draw(x, y, (s + 0x8000) >> 16, (o + 0x4000) >> 15);
+                for (var y = py, x = px; y < cy; y += 0x10000, x += dx, s += dS, o += dO, d += dD) {
+                    this.__draw(x, y, (s + 0x8000) >> 16, (o + 0x4000) >> 15, (d + 0x4000) >> 15);
                 }
             } else {
-                for (var y = py, x = px; y > cy; y -= 0x10000, x -= dx, s += dS, o += dO) {
-                    this.__draw(x, y, (s + 0x8000) >> 16, (o + 0x4000) >> 15);
+                for (var y = py, x = px; y > cy; y -= 0x10000, x -= dx, s += dS, o += dO, d += dD) {
+                    this.__draw(x, y, (s + 0x8000) >> 16, (o + 0x4000) >> 15, (d + 0x4000) >> 15);
                 }
             }
         }
@@ -1167,8 +1176,8 @@ Device.prototype.__steerTip = function (cx, cy, brushSize) {
 };
 
 // Pencil and eraser dabs every `spacing` px along the segment (Q16 ends), continuing the spacing of
-// the previous segment; size and opacity are interpolated per dab.
-Device.prototype.__drawSpaced = function (px, py, cx, cy, pBrushSize, pOpacity, brushSize, opacity, spacing) {
+// the previous segment; size, opacity and depth are interpolated per dab.
+Device.prototype.__drawSpaced = function (px, py, cx, cy, pBrushSize, pOpacity, pDepth, brushSize, opacity, depth, spacing) {
     //--
     var dx = cx - px, dy = cy - py;
     var length = Math.sqrt(dx * dx + dy * dy) / 0x10000;
@@ -1185,7 +1194,7 @@ Device.prototype.__drawSpaced = function (px, py, cx, cy, pBrushSize, pOpacity, 
     }
     if (length == 0) {
         if (d == 0) {
-            this.__draw(px, py, pBrushSize, pOpacity);
+            this.__draw(px, py, pBrushSize, pOpacity, pDepth);
             this.dabCarry = 0;
         }
         return;
@@ -1194,13 +1203,14 @@ Device.prototype.__drawSpaced = function (px, py, cx, cy, pBrushSize, pOpacity, 
     for (; d < length; d += spacing) {
         var t = d / length;
         this.__draw(Math.round(px + dx * t), Math.round(py + dy * t),
-                    Math.round(pBrushSize + (brushSize - pBrushSize) * t), Math.round(pOpacity + (opacity - pOpacity) * t));
+                    Math.round(pBrushSize + (brushSize - pBrushSize) * t), Math.round(pOpacity + (opacity - pOpacity) * t),
+                    Math.round(pDepth + (depth - pDepth) * t));
         last = d;
     }
     this.dabCarry = (last >= 0) ? length - last : this.dabCarry + length;
 };
 
-Device.prototype.drawPoint = function (x, y, brushSize, opacity) {
+Device.prototype.drawPoint = function (x, y, brushSize, opacity, depth) {
     //--
     var brushWidth  = brushSize+1;
     var brushWidthH = brushWidth << (16 - 1);
@@ -1216,7 +1226,7 @@ Device.prototype.drawPoint = function (x, y, brushSize, opacity) {
     }
 
     //--
-    this.__draw(x, y, brushSize, opacity);
+    this.__draw(x, y, brushSize, opacity, depth);
 
     //--
     if (!inside) {
@@ -1230,6 +1240,9 @@ Device.prototype.drawPoint = function (x, y, brushSize, opacity) {
 // Pencil gives about 0.24 for an average touch (force 1 of 4.17), so painting pressure lies near the
 // bottom of the range. With full at twice an average touch, an average stroke is half-way.
 var PEN_FULL_PRESSURE = 0.5;
+
+// The part of the tooth the lightest touch of a pen reaches (see calcDepth): its peaks.
+var DEPTH_FLOOR = 0.25;
 
 function penPressure(force) {
     //--
@@ -1258,6 +1271,13 @@ Device.prototype.calcOpacity = function (f) {
         opacity += (100 - opacity) * f;
     }
     return Math.round(opacity * 0x8000 / 100);
+};
+
+// How far into the paper's tooth a paint brush reaches, in Q15 for a curve output f in [0, 1]: a light touch
+// the tooth's peaks only (DEPTH_FLOOR of it), full pressure all of it. Input without pressure (mouse, touch) is full.
+Device.prototype.calcDepth = function (f) {
+    //--
+    return this.strokePen ? Math.round((DEPTH_FLOOR + (1 - DEPTH_FLOOR) * f) * 0x8000) : 0x8000;
 };
 
 // Dab size in canvas px for a curve output f in [0, 1]. The stated size is the least: pressure grows
@@ -1341,32 +1361,48 @@ Device.prototype.__drawKnife = function (cx, cy, brushSize, opacity) {
     this.__dab(cx, cy, brushSize, opacity, true);
 };
 
-Device.prototype.__drawBrushTextured = function (cx, cy, brushSize, opacity) {
-    this.__dabTextured(cx, cy, brushSize, opacity);
+Device.prototype.__drawBrushTextured = function (cx, cy, brushSize, opacity, depth) {
+    this.__dabTextured(cx, cy, brushSize, opacity, depth);
 };
 
 // A dab's grain and soft edge (this.texture), as __dabTextured (paint) and __drawGraphite use them: per
 // pixel, the opacity is `base + rows[row + tile[…]]` where the dab catches the surface's tooth
 // (rendering/grain.js: its tile, each band of 256 rows shifted by stagger; rows null: no grain), then faded
 // by the soft edge (soft: from core2, the squared fraction of the radius kept at full strength, smoothly to
-// nothing at the rim). The grain amount is the tool's, or the surface's tooth when that is more. A dab at full
-// opacity fills the whole tooth, whatever the amount (base + rows[…] is then the opacity, exactly), and one of
-// none lays nothing: both skip the tile, as the paint brushes' dabs at their stated 100 % do on a textured
-// surface.
+// nothing at the rim). The grain amount is the tool's, or the surface's tooth when that is more. On a surface
+// with a tooth, a paint brush fills it to its opacity times its depth (Q15, the pen's pressure, see calcDepth):
+// a light touch catches the peaks only. A dab that fills the whole tooth (full opacity and depth), whatever the
+// amount (base + rows[…] is then the opacity, exactly), and one of no opacity skip the tile, as the paint
+// brushes' dabs at their stated 100 % do on a textured surface with a mouse.
 var DAB_TEXTURE = { rows: null, tile: null, stagger: 0, row: 0, base: 0, soft: false, core2: 1, invFade: 1 };
 
-function dabTexture(texture, opacity, paint) {
+// A painter's last textured brush dab (see __dabTextured's interior): its grain's rows, tile, fill row and base,
+// its soft edge (soft, core2), its size (0: none yet) and, a soft disc's, its centre in its footprint.
+function newDabGrain() {
+    //--
+    return { rows: null, tile: null, row: 0, base: 0, soft: false, core2: 1, size: 0, disc: false, cx: 0, cy: 0 };
+}
+
+// How much farther (q, squared radii) from a soft dab's centre than from the previous one's an interior pixel must
+// be for the dab to leave it as it is without its edge worked out: far more than the rounding of q, so that the edge
+// is surely no stronger there (see __dabTextured).
+var TRAIL_MARGIN = 1e-6;
+
+function dabTexture(texture, opacity, depth, paint) {
     //--
     var t = DAB_TEXTURE;
-    var amount = texture.grain;
-    if (texture.tooth > amount) {
-        amount = texture.tooth;
+    var amount = texture.grain, fill = opacity;
+    if (texture.tooth > 0) {
+        fill = (opacity * depth + 0x4000) >> 15;
+        if (texture.tooth > amount) {
+            amount = texture.tooth;
+        }
     }
-    if (amount && opacity > 0 && opacity < 0x8000) {
+    if (amount && opacity > 0 && fill < 0x8000) {
         t.tile = grainTile(texture.surface);
         t.stagger = grainStagger(texture.surface);
         t.rows = grainRows(amount, paint);
-        t.row = grainFill(opacity, paint) * 256;
+        t.row = grainFill(fill, paint) * 256;
         t.base = opacity - Math.round(opacity * amount / 100);
     } else {
         t.rows = null;
@@ -1414,7 +1450,7 @@ function softMean(fdx, fdy, invR2, tco, tsi, invA2, invB2, rect, tipped, core2, 
 // The brush's dab with grain or a soft edge (see dabTexture): __dab's brush, with the opacity varying per
 // pixel as the knife's does. The highest opacity per pixel within a stroke still wins, so a stroke never
 // builds up on itself, grain and soft edge included.
-Device.prototype.__dabTextured = function (cx, cy, brushSize, opacity) {
+Device.prototype.__dabTextured = function (cx, cy, brushSize, opacity, depth) {
     //--
     var colorBuffer   = this.colorBuffer;
     var stencilBuffer = this.stencilBuffer;
@@ -1545,7 +1581,7 @@ Device.prototype.__dabTextured = function (cx, cy, brushSize, opacity) {
     var ymax = srcY + srcHeight;
 
     //--
-    var tex = dabTexture(this.texture, opacity, true);
+    var tex = dabTexture(this.texture, opacity, depth, true);
     var rows = tex.rows, tile = tex.tile, stagger = tex.stagger, row = tex.row, base = tex.base;
     var soft = tex.soft, core2 = tex.core2, invFade = tex.invFade;
     // the disc's centre in footprint pixels (where its coverage mask is centred), and 1 / its radius squared
@@ -1557,6 +1593,20 @@ Device.prototype.__dabTextured = function (cx, cy, brushSize, opacity) {
         tco = entry.co; tsi = entry.si; invA2 = entry.invA2; invB2 = entry.invB2; rect = entry.rect;
     }
     var meanSoft = soft && brushSize <= SOFT_MEAN_MAX;
+    // The interior (below) is where the previous dab covered each pixel fully too, so it left at least its own
+    // opacity there. Where this dab lays no more, the interior keeps what is there: its brush colours are the
+    // previous dab's, a run at a time. With hard edges, all of it when the grain is no stronger: the same tooth
+    // and table, a fill level and base no higher (the rows rise with the fill level). A soft disc's (the same disc
+    // and edge as the previous dab, the grain no stronger), where the previous dab was at full strength, in its
+    // core, or was as near to the pixel as this one or nearer, so its edge as strong (the edge falls with q, the
+    // squared distance in radii): per row, a run of each, a pixel inside.
+    var pg = this.prevCoords.grain;
+    var same = rows === pg.rows && tile === pg.tile && row <= pg.row && base <= pg.base && soft === pg.soft && pg.size > 0;
+    var weaker = same && !soft;
+    var trail = same && soft && !meanSoft && entry === null && pg.disc && brushSize === pg.size && core2 === pg.core2;
+    var R2 = brushSize * brushSize / 4, bx = pg.cx - deltaX, by = pg.cy - deltaY, D = bx - cxF;
+    pg.rows = rows; pg.tile = tile; pg.row = row; pg.base = base; pg.soft = soft; pg.core2 = core2; pg.size = brushSize;
+    pg.disc = entry === null && !meanSoft; pg.cx = cxF; pg.cy = cyF;
 
     //--
     for (var y = srcY; y < ymax; ++y) {
@@ -1579,9 +1629,61 @@ Device.prototype.__dabTextured = function (cx, cy, brushSize, opacity) {
             ie = Math.min(xe, spans[y * 4 + 3], pspans[py * 4 + 3] - deltaX);
             pRow = py * maxBrushSize + deltaX;
         }
+        // the interior's runs it keeps, [r0, r1) then [r2, r3) (none: at xe)
+        var r0 = xe, r1 = xe, r2 = xe, r3 = xe;
+        if (weaker && is < ie) {
+            r0 = is;
+            r1 = ie;
+        } else if (trail && is < ie) {
+            // the previous dab's core, q ≤ core2 − margin: [k0, k1)
+            var Yc = y + 0.5, ey = Yc - by, rc = (core2 - TRAIL_MARGIN) * R2 - ey * ey, k0 = ie, k1 = ie;
+            if (rc > 0) {
+                var hw = Math.sqrt(rc);
+                k0 = Math.max(is, Math.ceil(bx - hw - 0.5) + 1);
+                k1 = Math.min(ie, Math.floor(bx + hw - 0.5));
+            }
+            // at least as near to its centre, q − its q ≥ margin, a half-plane D (2X − cxF − bx) ≥ T: [h0, h1)
+            var T = TRAIL_MARGIN * R2 - (by - cyF) * (2 * Yc - cyF - by), h0 = ie, h1 = ie;
+            if (D > 0) {
+                h0 = Math.max(is, Math.ceil((T / D + cxF + bx) / 2 - 0.5) + 1);
+            } else if (D < 0) {
+                h0 = is;
+                h1 = Math.min(ie, Math.floor((T / D + cxF + bx) / 2 - 0.5));
+            } else if (T <= -TRAIL_MARGIN * R2) {
+                h0 = is;
+            }
+            if (k0 >= k1) {
+                k0 = k1 = ie;
+            }
+            if (h0 >= h1) {
+                h0 = h1 = ie;
+            }
+            // in order, as one run when they touch
+            if (h0 < k0) {
+                var t0 = h0, t1 = h1;
+                h0 = k0; h1 = k1; k0 = t0; k1 = t1;
+            }
+            if (k0 < ie) {
+                r0 = k0;
+                r1 = k1;
+                if (h0 <= k1) {
+                    r1 = Math.max(k1, h1);
+                } else if (h0 < ie) {
+                    r2 = h0;
+                    r3 = h1;
+                }
+            }
+        }
         //--
         for (var x = xs; x < xe; ++x) {
             //--
+            if (x === r0) {
+                cbrushBuffer.set(cbrushBufferP.subarray((r0 + pRow) * S, (r1 + pRow) * S), (r0 + srcRow) * S);
+                x = r1 - 1;
+                r0 = r2;
+                r1 = r3;
+                continue;
+            }
             var srcIndex = x + srcRow;
             var dstIndex = x + dstRow;
             var stcIndex = x + stcRow;
@@ -2238,7 +2340,7 @@ Device.prototype.__drawGraphite = function (cx, cy, brushSize, opacity) {
     var ymax = srcY + srcHeight;
 
     //--
-    var tex = dabTexture(this.texture, opacity, false);
+    var tex = dabTexture(this.texture, opacity, 0x8000, false);
     var rows = tex.rows, tile = tex.tile, stagger = tex.stagger, row = tex.row, base = tex.base;
     var soft = tex.soft, core2 = tex.core2, invFade = tex.invFade;
     var cxF = brushSize / 2 + xfrac / 65536, cyF = brushSize / 2 + yfrac / 65536;
@@ -2539,7 +2641,7 @@ Device.prototype.__reliefTexture = function (zoom) {
 Device.prototype.__reliefTable = function () {
     //--
     var s = LIGHTING.get(this);
-    return (s && !s.on) ? null : reliefTable(this.doc.paper.surface, this.__reliefTexture());
+    return (s && !s.on) ? null : reliefTable(this.doc.paper.surface, this.__reliefTexture(), this.doc.bgColor);
 };
 
 // Lights the rect of displayBuffer just composited.
@@ -2878,19 +2980,20 @@ Device.prototype.beginStroke = function (pageX, pageY, pressure, pointerType) {
     this.strokePen = (pointerType == 'pen');
     this.penPressure = (pressure > 0) ? penPressure(pressure) : 0;     // some pens report 0 at touch-down: the stated values
     var f = this.__pressure(pressure);
-    var brushSize = this.calcBrushSize(f), opacity = this.calcOpacity(f);
+    var brushSize = this.calcBrushSize(f), opacity = this.calcOpacity(f), depth = this.calcDepth(f);
     if (this.painters.sinking) {
-        this.painters.sink.events([StrokeEvent.SAMPLE, x, y, brushSize, opacity]);
+        this.painters.sink.events([StrokeEvent.SAMPLE, x, y, brushSize, opacity, depth]);
     }
-    this.__beginAt(x, y, brushSize, opacity, this.doc.activeLayer);
+    this.__beginAt(x, y, brushSize, opacity, depth, this.doc.activeLayer);
 };
 
 // Places the brush for a stroke on `layer` (its first sample, Q16) and saves the brush pickup state
 // for cancelStroke.
-Device.prototype.__beginAt = function (x, y, brushSize, opacity, layer) {
+Device.prototype.__beginAt = function (x, y, brushSize, opacity, depth, layer) {
     //--
     this.prevCoords.x = x;
     this.prevCoords.y = y;
+    this.prevCoords.depth = depth;
     this.prevBrushSize = brushSize;
     this.prevOpacity = opacity;
 
@@ -2928,11 +3031,11 @@ Device.prototype.__moveTo = function (canvasX, canvasY, pressure) {
     //--
     var f = this.__pressure(pressure);
     var x = Math.round(canvasX * 0x10000), y = Math.round(canvasY * 0x10000);
-    var brushSize = this.calcBrushSize(f), opacity = this.calcOpacity(f);
+    var brushSize = this.calcBrushSize(f), opacity = this.calcOpacity(f), depth = this.calcDepth(f);
     if (this.painters.sinking) {
-        this.painters.sink.events([StrokeEvent.SAMPLE, x, y, brushSize, opacity]);
+        this.painters.sink.events([StrokeEvent.SAMPLE, x, y, brushSize, opacity, depth]);
     }
-    this.drawLine(x, y, brushSize, opacity);
+    this.drawLine(x, y, brushSize, opacity, depth);
 };
 
 // Marks the 32×32 tiles of a drawn rect for the next flush.
@@ -3015,7 +3118,7 @@ Device.prototype.endStroke = function () {
         return;
     }
     this.__drawQueued();                                // the last frame and the end dab upload together
-    this.drawPoint(this.prevCoords.x, this.prevCoords.y, this.prevBrushSize, this.prevOpacity);
+    this.drawPoint(this.prevCoords.x, this.prevCoords.y, this.prevBrushSize, this.prevOpacity, this.prevCoords.depth);
     this.__flushFrame();
 
     //--
@@ -3303,7 +3406,7 @@ Device.prototype.createStrokeContext = function (maxBrushSize) {
     ctx.last_brushSize = 0;
     ctx.resetBrushColor = false;
     ctx.strokePicked = false;
-    ctx.prevCoords = {x: 0, y: 0, tip: { ax: 0, ay: 0, angle: -1, last: null }};
+    ctx.prevCoords = {x: 0, y: 0, depth: 0x8000, tip: { ax: 0, ay: 0, angle: -1, last: null }, grain: newDabGrain()};
     ctx.prevBrushSize = 0;
     ctx.prevOpacity = 0;
     ctx.dabCarry = 0;
@@ -3409,12 +3512,12 @@ Device.prototype.remoteEvents = function (ctx, events) {
             switch (events[i]) {
             case StrokeEvent.SAMPLE:
                 if (ctx.remoteLayer) {
-                    this.__beginAt(events[i+1], events[i+2], events[i+3], events[i+4], ctx.remoteLayer);
+                    this.__beginAt(events[i+1], events[i+2], events[i+3], events[i+4], events[i+5], ctx.remoteLayer);
                     ctx.remoteLayer = null;
                 } else if (this.recorder.active) {
-                    this.drawLine(events[i+1], events[i+2], events[i+3], events[i+4]);
+                    this.drawLine(events[i+1], events[i+2], events[i+3], events[i+4], events[i+5]);
                 }
-                i += 5;
+                i += 6;
                 break;
             case StrokeEvent.CLEAN:
                 this.__cleanBrush(events[i+1]);
@@ -3445,7 +3548,7 @@ Device.prototype.remoteEnd = function (ctx, endDab) {
         }
         layer = this.recorder.layer;
         if (endDab) {
-            this.drawPoint(this.prevCoords.x, this.prevCoords.y, this.prevBrushSize, this.prevOpacity);
+            this.drawPoint(this.prevCoords.x, this.prevCoords.y, this.prevBrushSize, this.prevOpacity, this.prevCoords.depth);
         }
         return this.__commitStroke();
     });

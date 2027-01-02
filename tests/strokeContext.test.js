@@ -120,9 +120,9 @@ describe('stroke capture and replay', () => {
     expect(a.layer.colorBuffer[110 + 80 * W]).toBe(0xff7e7876);
     const got = replay();
     const tags = [];
-    for (let i = 0; i < got.events.length;) { tags.push(got.events[i]); i += got.events[i] === StrokeEvent.CLEAN ? 2 : got.events[i] === StrokeEvent.STATE ? 9 : 5; }
+    for (let i = 0; i < got.events.length;) { tags.push(got.events[i]); i += got.events[i] === StrokeEvent.CLEAN ? 2 : got.events[i] === StrokeEvent.STATE ? 9 : 6; }
     expect(tags).toEqual([StrokeEvent.SAMPLE, StrokeEvent.SAMPLE, StrokeEvent.STATE, StrokeEvent.SAMPLE]);
-    expect(got.events.slice(-14, -5)).toEqual([StrokeEvent.STATE, PaintTool.PENCIL, a.device.brushColor, 0, a.device.blending, 0x7e7876,
+    expect(got.events.slice(-15, -6)).toEqual([StrokeEvent.STATE, PaintTool.PENCIL, a.device.brushColor, 0, a.device.blending, 0x7e7876,
                                                50, 0, 0]);  // the HB pencil's grain, edge and (round) tip
     expect(same(a.layer.colorBuffer, b.layer.colorBuffer)).toBe(true);
   });
@@ -256,7 +256,7 @@ describe('stroke capture and replay', () => {
     a.device.endStroke();
     const ev = sink.strokes[0].events;
     const ops = [];
-    for (let i = 0; i < ev.length;) { ops.push(ev[i]); i += ev[i] === StrokeEvent.CLEAN ? 2 : ev[i] === StrokeEvent.STATE ? 9 : 5; }
+    for (let i = 0; i < ev.length;) { ops.push(ev[i]); i += ev[i] === StrokeEvent.CLEAN ? 2 : ev[i] === StrokeEvent.STATE ? 9 : 6; }
     // a colour change cleans the brush to the new colour at the next sample
     expect(ops).toEqual([StrokeEvent.CLEAN, StrokeEvent.SAMPLE, StrokeEvent.SAMPLE, StrokeEvent.STATE, StrokeEvent.CLEAN, StrokeEvent.SAMPLE]);
     expect(sink.strokes[0].endDab).toBe(true);
@@ -309,7 +309,7 @@ describe('two painters at once', () => {
       b.device.remoteBegin(ctx, got.state, bTop);
       b.device.beginStroke(s.pts[0][0], s.pts[0][1], pressure(0), 'pen');
       const chunks = [];
-      for (let i = 0; i < got.events.length;) { const n = got.events[i] === StrokeEvent.CLEAN ? 2 : 5; chunks.push(got.events.slice(i, i + n)); i += n; }
+      for (let i = 0; i < got.events.length;) { const n = got.events[i] === StrokeEvent.CLEAN ? 2 : 6; chunks.push(got.events.slice(i, i + n)); i += n; }
       const steps = Math.max(chunks.length, s.pts.length);
       for (let i = 0; i < steps; i++) {
         if (i < chunks.length) b.device.remoteEvents(ctx, chunks[i]);

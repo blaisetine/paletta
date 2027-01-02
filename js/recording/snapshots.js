@@ -49,7 +49,7 @@ export function strokeWork(op) {
             px = x;
             py = y;
             samples++;
-            i += 5;
+            i += 6;
         } else {
             i += tag === 1 ? 2 : 9;        // CLEAN v, STATE a b c d e f g h
         }

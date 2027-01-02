@@ -11,10 +11,15 @@
 // tooth that grainy strokes catch. Per tile pixel, from the height field's slopes lit from the top left, and
 // a little darker in the valleys; mean-centred, so that a flat colour keeps about its tone.
 //
-// Per pixel it is one table word and two multiplies for the three channels: c' = c · m / 256 + a, where
-// the shadows multiply (m < 256, a = 0) and the lights lift towards white (m = 256 (1 − t), a = 255 t), so
-// that dark paint shows the surface too. Neither can take a channel past 255. The word is m | a · 0x10101 << 9:
-// a already in the three channels.
+// A light moves a tone c up on a lit slope and down on a shadowed one by the same amount, c' = c + d · A(c),
+// d the slope's light (−1 … 1): so a flat colour keeps its tone, within a code, wherever both fit. A(c) gives
+// the tone the texture's strength, the mean |c' − c| that lifting the lights by d · (255 − c) / 2 and
+// multiplying the shadows by 1 + d would give it. Near white the lights have no room, so the bare paper keeps
+// its shadowed valleys and darkens a little (its colour is the colour of the lit peaks); near black the same
+// holds for the shadows.
+//
+// Per pixel it is a lookup per channel, by the tile pixel's light class and the channel's tone; one for the
+// whole pixel when it is the paper's colour.
 
 import { surfaceOf } from './surface.js';
 import { surfaceHeights } from './grain.js';
@@ -69,59 +74,122 @@ function surfaceRelief(surface) {
     return out;
 }
 
-/**
- * Fills `words` with the light of `surface` at `texture` percent, one word per tile pixel, m | a · 0x10101 << 9
- * (see above). False, and `words` untouched, when there is none to apply (texture 0, or a surface without relief).
- * @param {string} surface @param {number} texture @param {Uint32Array} words @returns {boolean}
- */
-function reliefWords(surface, texture, words) {
-    if (texture <= 0 || !surfaceOf(surface).relief) return false;
-    var rel = surfaceRelief(surface);
-    for (var i = 0; i < SIDE * SIDE; ++i) {
-        var d = rel[i] * texture / (100 * 128);                 // −1 … 1
-        if (d < 0) {
-            words[i] = Math.round(256 * (1 + d));
-        } else {
-            // 255 · m / 256 + a stays within 255: a ≤ 128 · d rounded, what m takes away from 255
-            words[i] = (256 - Math.round(128 * d)) | ((Math.floor(127.5 * d) * 0x10101) << 9);
-        }
+/** @type {Map<string, Uint16Array>} */
+var classes = new Map();
+
+// Per tile pixel of `surface`, its light class (surfaceRelief + 127) as a row of the light's LUT. Made on first use.
+function reliefClasses(surface) {
+    var out = classes.get(surface);
+    if (!out) {
+        var rel = surfaceRelief(surface);
+        out = new Uint16Array(SIDE * SIDE);
+        for (var i = 0; i < SIDE * SIDE; ++i) out[i] = (rel[i] + 127) << 8;
+        classes.set(surface, out);
     }
+    return out;
+}
+
+/**
+ * A light, for one surface, texture and paper colour: the tile's classes (reliefClasses), the tone lit per class
+ * and tone, and the paper's colour (A|B|G|R) lit per tile pixel.
+ * @returns {{surface: string, texture: number, bg: number, words: Uint16Array, lut: Uint8Array, lit: Uint32Array}}
+ */
+function newLight() {
+    return { surface: '', texture: -1, bg: -1, words: new Uint16Array(0), lut: new Uint8Array(255 * 256), lit: new Uint32Array(SIDE * SIDE) };
+}
+
+// Fills `lut` with the light of `surface` at `texture` percent: per class j and tone c, c + d · A(c) (see above).
+function fillLut(surface, texture, lut) {
+    var words = reliefClasses(surface), n = new Float64Array(255), d = new Float64Array(255);
+    for (var i = 0; i < SIDE * SIDE; ++i) n[words[i] >> 8] += 1;
+    // the classes' weight in the shadows and in the lights, and their steepest slopes
+    var sS = 0, sL = 0, dS = 0, dL = 0;
+    for (var j = 0; j < 255; ++j) {
+        d[j] = (j - 127) * texture / (100 * 128);
+        if (n[j] === 0) continue;
+        if (d[j] < 0) { sS -= n[j] * d[j]; dS = Math.max(dS, -d[j]); } else { sL += n[j] * d[j]; dL = Math.max(dL, d[j]); }
+    }
+    for (var c = 0; c < 256; ++c) {
+        // the texture's swing at tone c, and the light A that moves it as much
+        var swing = c * sS + (255 - c) / 2 * sL, A = swing / (sS + sL || 1);
+        if (A * dS > c || A * dL > 255 - c) {
+            // some slopes go past black or white, where a tone stops: the swing grows more slowly than A
+            var lo = A, hi = 256;
+            for (var it = 0; it < 20; ++it) {
+                A = (lo + hi) / 2;
+                var t = 0;
+                for (j = 0; j < 255; ++j) t += n[j] * (d[j] < 0 ? Math.min(-d[j] * A, c) : Math.min(d[j] * A, 255 - c));
+                if (t < swing) { lo = A; } else { hi = A; }
+            }
+            A = (lo + hi) / 2;
+        }
+        for (j = 0; j < 255; ++j) lut[(j << 8) | c] = Math.max(0, Math.min(255, Math.round(c + d[j] * A)));
+    }
+}
+
+/**
+ * Makes `light` (newLight) that of `surface` at `texture` percent on paper of colour `bg` (A|B|G|R, opaque),
+ * unless it already is. False when there is none to apply (texture 0, or a surface without relief).
+ * @param {string} surface @param {number} texture @param {number} bg @param {ReturnType<typeof newLight>} light
+ * @returns {boolean}
+ */
+function reliefLight(surface, texture, bg, light) {
+    if (texture <= 0 || !surfaceOf(surface).relief) return false;
+    bg >>>= 0;
+    if (light.surface === surface && light.texture === texture && light.bg === bg) return true;
+    var words = reliefClasses(surface), lut = light.lut, lit = light.lit;
+    if (light.surface !== surface || light.texture !== texture) {
+        fillLut(surface, texture, lut);
+    }
+    var r = bg & 0xff, g = (bg >>> 8) & 0xff, b = (bg >>> 16) & 0xff, a = bg & 0xff000000;
+    for (var k = 0; k < SIDE * SIDE; ++k) {
+        var w = words[k];
+        lit[k] = a | lut[w | r] | (lut[w | g] << 8) | (lut[w | b] << 16);
+    }
+    light.words = words;
+    light.surface = surface;
+    light.texture = texture;
+    light.bg = bg;
     return true;
 }
 
-var TABLE = { surface: '', texture: -1, words: new Uint32Array(SIDE * SIDE) };
+var TABLE = newLight();
 
 /**
- * The painting's light (reliefWords), made when its surface or texture changes; null when there is none.
- * @param {string} surface @param {number} texture @returns {Uint32Array | null}
+ * The painting's light (reliefLight), made when its surface, texture or colour changes; null when there is none.
+ * @param {string} surface @param {number} texture @param {number} bg @returns {ReturnType<typeof newLight> | null}
  */
-function reliefTable(surface, texture) {
-    var t = TABLE;
-    if (t.surface !== surface || t.texture !== texture) {
-        if (!reliefWords(surface, texture, t.words)) return null;
-        t.surface = surface;
-        t.texture = texture;
-    }
-    return t.words;
+function reliefTable(surface, texture, bg) {
+    return reliefLight(surface, texture, bg, TABLE) ? TABLE : null;
 }
 
 /**
  * Lights the rect [x0, x1) × [y0, y1) of `buf` (opaque display pixels, A|B|G|R, `width` a row) in place by
- * `table` (reliefTable), its tile shifted by `stagger` px a band of 256 rows. Alpha is kept.
+ * `light` (reliefTable), its tile shifted by `stagger` px a band of 256 rows. Alpha is kept.
  * @param {Uint32Array} buf @param {number} width @param {number} x0 @param {number} y0 @param {number} x1
- * @param {number} y1 @param {Uint32Array} table @param {number} stagger
+ * @param {number} y1 @param {ReturnType<typeof newLight>} light @param {number} stagger
  */
-function lightRect(buf, width, x0, y0, x1, y1, table, stagger) {
+function lightRect(buf, width, x0, y0, x1, y1, light, stagger) {
+    var words = light.words, lut = light.lut, lit = light.lit, bg = light.bg;
     for (var y = y0; y < y1; ++y) {
         // the row's run through the tile's row, from its shifted start, wrapping once per 256 px
         var gRow = (y & 255) << 8, u = (x0 + (y >> 8) * stagger) & 255;
         for (var i = y * width + x0, end = i + x1 - x0; i < end; u = 0) {
             for (var k = gRow + u, stop = Math.min(end, i + 256 - u); i < stop; ++i, ++k) {
-                var e = table[k], m = e & 0x1ff, p = buf[i];
-                buf[i] = (p & 0xff000000) | (((((p & 0xff00ff) * m) >>> 8) & 0xff00ff) + ((((p & 0xff00) * m) >>> 8) & 0xff00) + (e >>> 9));
+                var p = buf[i];
+                if (p === bg) {
+                    buf[i] = lit[k];
+                    continue;
+                }
+                var w = words[k], r = p & 0xff;
+                if (((p ^ (r * 0x10101)) & 0xffffff) === 0) {
+                    buf[i] = (p & 0xff000000) | (lut[w | r] * 0x10101);            // a grey
+                } else {
+                    buf[i] = (p & 0xff000000) | lut[w | r] | (lut[w | ((p >>> 8) & 0xff)] << 8) | (lut[w | ((p >>> 16) & 0xff)] << 16);
+                }
             }
         }
     }
 }
 
-export { surfaceRelief, reliefWords, reliefTable, lightRect };
+export { surfaceRelief, newLight, reliefLight, reliefTable, lightRect };

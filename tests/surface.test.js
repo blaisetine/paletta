@@ -7,7 +7,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { SURFACES, DEFAULT_PAPER, isPaper } from '../js/rendering/surface.js';
 import { grainTile, grainStagger, surfaceHeights, grainRows, grainFill } from '../js/rendering/grain.js';
-import { reliefTable, reliefWords, lightRect, surfaceRelief } from '../js/rendering/relief.js';
+import { reliefTable, newLight, reliefLight, lightRect, surfaceRelief } from '../js/rendering/relief.js';
 import { PaintTool } from '../js/tools/paintTools.js';
 import { Device } from '../js/device.js';
 import { PaintDocument } from '../js/document.js';
@@ -64,6 +64,19 @@ describe('the surfaces\' grain tiles', () => {
     expect(seam('smooth')).toBeGreaterThan(1.25);
   });
 
+  // The brush's dab leans on both to leave a pixel as it is (Device.__dabTextured's interior).
+  it('a paint brush\'s grain rises with the fill level and falls with the tooth\'s rank, at every amount', () => {
+    for (let amount = 0; amount <= 100; amount++) {
+      const rows = grainRows(amount, true);
+      for (let t = 0; t < rows.length / 256; t++) for (let g = 0; g < 256; g++) {
+        const v = rows[t * 256 + g];
+        if ((t > 0 && v < rows[(t - 1) * 256 + g]) || (g > 0 && v > rows[t * 256 + g - 1])) {
+          throw new Error(`amount ${amount}: fill ${t}, rank ${g}`);
+        }
+      }
+    }
+  });
+
   it('a painting\'s paper is a known surface and a whole texture percent; a new painting is on Canvas at 50 %', () => {
     expect(DEFAULT_PAPER).toEqual({ surface: 'canvas', texture: 50 });
     for (const p of [DEFAULT_PAPER, { surface: 'smooth', texture: 0 }, { surface: 'linen', texture: 100 }]) expect(isPaper(p)).toBe(true);
@@ -74,20 +87,27 @@ describe('the surfaces\' grain tiles', () => {
   });
 });
 
+// A flat colour `c` (grey, or A|B|G|R when above 255) over the whole tile, lit by `surface` at `texture` on paper
+// `bg`: the tile's pixels.
+function litTile(surface, texture, c, bg = 0xff010203) {
+  const light = newLight(), px = new Uint32Array(65536);
+  reliefLight(surface, texture, bg, light);
+  px.fill(c > 255 ? c : (0xff000000 | c * 0x10101) >>> 0);
+  lightRect(px, 256, 0, 0, 256, 256, light, grainStagger(surface));
+  return px;
+}
+
 describe('the relief', () => {
   it('none on Smooth or at texture 0', () => {
-    expect(reliefTable('smooth', 100)).toBe(null);
-    for (const s of NEW) expect(reliefTable(s.id, 0)).toBe(null);
+    expect(reliefTable('smooth', 100, 0xffffffff)).toBe(null);
+    for (const s of NEW) expect(reliefTable(s.id, 0, 0xffffffff)).toBe(null);
     expect(surfaceRelief('smooth').every((v) => v === 0)).toBe(true);
   });
 
   it('never takes a channel past 255 or below 0, nor into its neighbour: a grey stays a grey, alpha is kept', () => {
-    const words = new Uint32Array(65536), px = new Uint32Array(65536);
     for (const s of NEW) for (const texture of [1, 37, 50, 100]) {
-      expect(reliefWords(s.id, texture, words)).toBe(true);
       for (let c = 0; c < 256; c += 5) {
-        px.fill((0xff000000 | (c << 16) | (c << 8) | c) >>> 0);
-        lightRect(px, 256, 0, 0, 256, 256, words, s.stagger);
+        const px = litTile(s.id, texture, c);
         for (let i = 0; i < px.length; i++) {
           const p = px[i], r = p & 0xff;
           if ((p >>> 24) !== 0xff || ((p >>> 8) & 0xff) !== r || ((p >>> 16) & 0xff) !== r) {
@@ -98,24 +118,46 @@ describe('the relief', () => {
     }
   });
 
-  // The lights lift towards white and the shadows multiply: a flat colour keeps about its tone in the
-  // dark-to-middle greys, and white paper (which cannot get lighter) looks a little darker, more so at a
-  // stronger texture: measured, at 50 %, at most 4 / 255 up to mid grey and 11 / 255 on white.
-  it('moves light around, keeping about the tone of a flat colour; stronger with the texture', () => {
-    const words = new Uint32Array(65536), px = new Uint32Array(65536);
+  it('lights each channel by its own tone, the same way for a colour, a grey and the paper\'s colour', () => {
+    const chan = (px, i, k) => (px[i] >>> (8 * k)) & 0xff;
     for (const s of NEW) {
-      const spread = [];
+      for (const [r, g, b] of [[20, 128, 250], [255, 0, 77], [200, 201, 199]]) {
+        const colour = (0xff000000 | (b << 16) | (g << 8) | r) >>> 0;
+        const lit = litTile(s.id, 50, colour), asPaper = litTile(s.id, 50, colour, colour);
+        const greys = [r, g, b].map((c) => litTile(s.id, 50, c));
+        for (let i = 0; i < 65536; i++) {
+          for (let k = 0; k < 3; k++) {
+            if (chan(lit, i, k) !== chan(greys[k], i, 0)) throw new Error(`${s.id}: ${colour.toString(16)} channel ${k} at ${i}`);
+          }
+        }
+        expect(asPaper.every((v, i) => v === lit[i]), s.id).toBe(true);
+      }
+    }
+  });
+
+  // §13.3: a flat colour keeps its tone within a code wherever the light has room both ways; the bare white
+  // paper keeps its shadowed valleys, a little darker (its colour is the lit peaks'), and black its lit peaks.
+  // The texture's strength at each tone, the mean change, is that of lifting the lights by d · (255 − c) / 2
+  // and multiplying the shadows by 1 + d.
+  it('keeps the tone of a flat colour through the mid tones, darkens white a little, shows the texture as strong', () => {
+    for (const s of NEW) {
+      const rel = surfaceRelief(s.id), spread = [];
       for (const texture of [50, 100]) {
-        reliefWords(s.id, texture, words);
-        for (const c of [64, 128, 192, 255]) {
-          px.fill((0xff000000 | (c << 16) | (c << 8) | c) >>> 0);
-          lightRect(px, 256, 0, 0, 256, 256, words, s.stagger);
-          let sum = 0, sq = 0;
-          for (const p of px) { const r = p & 0xff; sum += r; sq += r * r; }
-          const mean = sum / px.length;
-          const bound = (c <= 128 ? 4 : c < 255 ? 7.5 : 11) * texture / 50;
-          expect(Math.abs(mean - c), `${s.id} @${texture}, grey ${c}: mean ${mean}`).toBeLessThan(bound);
-          if (c === 128) spread.push(Math.sqrt(sq / px.length - mean * mean));
+        const shift = (c) => { let sum = 0; for (const p of litTile(s.id, texture, c)) sum += p & 0xff; return sum / 65536 - c; };
+        for (let c = 48; c < 208; c++) {
+          expect(Math.abs(shift(c)), `${s.id} @${texture}, grey ${c}`).toBeLessThan(1);
+        }
+        const white = shift(255), black = shift(0);
+        expect(white, `${s.id} @${texture}`).toBeLessThan(-8 * texture / 50);
+        expect(white, `${s.id} @${texture}`).toBeGreaterThan(-11 * texture / 50);
+        expect(black, `${s.id} @${texture}`).toBeGreaterThan(3 * texture / 50);
+        for (const c of [0, 64, 128, 192, 255]) {
+          let want = 0, swing = 0, sq = 0;
+          for (const v of rel) { const d = v * texture / 12800; want += d < 0 ? -c * d : d * (255 - c) / 2; }
+          const px = litTile(s.id, texture, c);
+          for (const p of px) { const v = (p & 0xff) - c; swing += Math.abs(v); sq += v * v; }
+          expect(Math.abs(swing - want) / 65536, `${s.id} @${texture}, grey ${c}`).toBeLessThan(0.15);
+          if (c === 128) spread.push(Math.sqrt(sq / 65536));
         }
       }
       expect(spread[0], s.id).toBeGreaterThan(3);                          // visible at 50 %
@@ -146,7 +188,7 @@ function settled(made) {
   const twin = scene(1, undefined, false);
   twin.doc.setPaper(made.doc.paper, made.doc.bgColor);
   twin.device.present(0, 0, W2, H2);
-  const px = twin.device.displayBuffer.slice(), table = reliefTable(made.doc.paper.surface, made.device.__reliefTexture());
+  const px = twin.device.displayBuffer.slice(), table = reliefTable(made.doc.paper.surface, made.device.__reliefTexture(), made.doc.bgColor);
   if (table) lightRect(px, W2, 0, 0, W2, H2, table, grainStagger(made.doc.paper.surface));
   return { raw: twin.device.displayBuffer.slice(), lit: px };
 }
@@ -362,14 +404,14 @@ describe('the relief on the display', () => {
 
 // The layer after the same few strokes of `tool` (at a light pen pressure, from a stated opacity), on `surface`,
 // with `grain` set.
-function paint(surface, tool, grain, tip = 0, opacity = 60) {
+function paint(surface, tool, grain, tip = 0, opacity = 60, pressure = 0.35, pointer = 'pen') {
   const { device, layer, doc } = makeDevice(1, 96, 64);
   doc.setPaper({ surface, texture: 50 }, device.bgColor);
   layer.colorBuffer.fill(0xff3060c0);
   if (grain !== undefined) device.setGrain(tool, grain);
   if (tip) device.setTip(tool, tip);
   device.setBrushColor(0x20a040); device.setPencilColor(0x202020); device.setPaintTool(tool); device.opacity = opacity;
-  for (let k = 0; k < 4; k++) stroke(device, tool, 14 + 4 * k, [[6, 8 + 12 * k], [40, 14 + 12 * k], [90, 10 + 12 * k]], () => 0.35);
+  for (let k = 0; k < 4; k++) stroke(device, tool, 14 + 4 * k, [[6, 8 + 12 * k], [40, 14 + 12 * k], [90, 10 + 12 * k]], () => pressure, pointer);
   return { device, pixels: layer.colorBuffer.slice() };
 }
 const same = (a, b) => a.length === b.length && a.every((v, i) => v === b[i]);
@@ -389,11 +431,64 @@ describe('the surface\'s tooth', () => {
     expect(same(paint('canvas', BRUSH, 20).pixels, paint('smooth', BRUSH, 20).pixels)).toBe(false);
   });
 
-  it('a brush at 100 % opacity fills the whole tooth (pressure only adds opacity above the stated one): as on Smooth', () => {
+  // The tooth follows the pen's pressure (§13.1): the fill level is the opacity times the depth, from the peaks at
+  // the lightest touch to the whole tooth at full pressure; a mouse or a finger is full pressure.
+  it('a brush at 100 % opacity fills the whole tooth at full pressure, and without pressure (mouse): as on Smooth', () => {
     for (const s of NEW) {
-      expect(same(paint(s.id, BRUSH, 0, 0, 100).pixels, paint('smooth', BRUSH, 0, 0, 100).pixels), s.id).toBe(true);
-      expect(same(paint(s.id, BRUSH, 0, 1, 100).pixels, paint('smooth', BRUSH, 0, 1, 100).pixels), s.id).toBe(true);
+      for (const [pressure, pointer] of [[1, 'pen'], [0.5, 'mouse'], [0.5, 'touch']]) {
+        const at = `${s.id}, ${pointer} at ${pressure}`;
+        expect(same(paint(s.id, BRUSH, 0, 0, 100, pressure, pointer).pixels, paint('smooth', BRUSH, 0, 0, 100, pressure, pointer).pixels), at).toBe(true);
+        expect(same(paint(s.id, BRUSH, 0, 1, 100, pressure, pointer).pixels, paint('smooth', BRUSH, 0, 1, 100, pressure, pointer).pixels), at).toBe(true);
+      }
     }
+  });
+
+  it('a lighter touch of the pen catches the tooth\'s peaks only, and so lays less; the valleys take the rest of the tooth\'s share', () => {
+    const stats = [0.1, 0.35].map((pressure) => {                                // pen forces: the curve's 0.2 and 0.7
+      const { device, layer, doc } = makeDevice(1, 96, 64);
+      doc.setPaper({ surface: 'canvas', texture: 50 }, device.bgColor);
+      layer.colorBuffer.fill(0);                                                // bare: the alpha is what the dab laid
+      device.setGrain(BRUSH, 0); device.setBrushColor(0x20a040); device.setPaintTool(BRUSH); device.opacity = 100;
+      device.setPressureSize(BRUSH, 0);                                         // the same size at any pressure
+      stroke(device, BRUSH, 24, [[10, 32], [86, 32]], () => pressure);
+      let full = 0, n = 0, sum = 0, min = 255;
+      for (let y = 26; y < 38; y++) for (let x = 30; x < 66; x++) {             // well inside the stroke
+        const a = layer.colorBuffer[x + y * 96] >>> 24;
+        n++; if (a === 255) full++;
+        sum += a; min = Math.min(min, a);
+      }
+      return { full: full / n, mean: sum / n / 255, min };
+    });
+    const [light, firm] = stats;
+    expect(light.full).toBeGreaterThan(0.1);                                    // its peaks take the paint whole
+    expect(light.full).toBeLessThan(0.6);                                       // the valleys do not
+    expect(light.min).toBe(Math.round(255 * 0.8));                              // they keep the 80 % the 20 % tooth leaves
+    expect(firm.full).toBeGreaterThan(light.full + 0.15);                       // pressing harder fills more of it
+    expect(light.mean).toBeLessThan(firm.mean);                                 // and so lays more
+    expect(firm.mean).toBeLessThan(1);
+  });
+
+  it('the depth: full without pressure; from the peaks (a quarter of the tooth) at the lightest touch to all of it, linear in the curve\'s output', () => {
+    const { device } = makeDevice(1, 32, 32);
+    device.strokePen = false;
+    expect([0, 0.5, 1].map((f) => device.calcDepth(f))).toEqual([0x8000, 0x8000, 0x8000]);
+    device.strokePen = true;
+    expect([0, 0.5, 1].map((f) => device.calcDepth(f))).toEqual([0x2000, 0x5000, 0x8000]);
+  });
+
+  it('on Smooth, and for the pencils (they never catch a surface\'s tooth), the depth changes nothing', () => {
+    const dab = (surface, tool, depth) => {
+      const { device, layer, doc } = makeDevice(1, 64, 64);
+      doc.setPaper({ surface, texture: 50 }, device.bgColor);
+      layer.colorBuffer.fill(0xff3060c0);
+      device.setGrain(tool, 100); device.setPaintTool(tool); device.setBrushSize(tool, 30);
+      device.recorder.begin(layer);
+      device.__draw(32 << 16, 32 << 16, 30, 0x5000, depth);
+      return layer.colorBuffer;
+    };
+    expect(same(dab('smooth', BRUSH, 0x2000), dab('smooth', BRUSH, 0x8000))).toBe(true);
+    expect(same(dab('canvas', PENCIL, 0x2000), dab('canvas', PENCIL, 0x8000))).toBe(true);
+    expect(same(dab('canvas', BRUSH, 0x2000), dab('canvas', BRUSH, 0x8000))).toBe(false);          // a paint brush on Canvas
   });
 
   it('on Smooth, a paint brush without grain keeps the plain rasterizer; on a textured surface it takes the textured one', () => {
@@ -442,10 +537,11 @@ describe('the surface\'s tooth', () => {
     // the same first dab over the paint, and over nothing (no alpha: nothing to pick up)
     const over = dab(0xff3060c0), bare = dab(0);
     expect(over.first).toEqual(bare.first);
-    const [cx, cy, size, opacity] = over.first, w = size + 1, stride = over.device.maxBrushSize + 1;
+    const [cx, cy, size, opacity, depth] = over.first, w = size + 1, stride = over.device.maxBrushSize + 1;
     expect(opacity).toBeLessThan(0x8000);
     const x0 = (cx - (w << 15)) >> 16, y0 = (cy - (w << 15)) >> 16;
-    const rows = grainRows(100, true), row = grainFill(opacity, true) * 256;        // base: 0 at grain 100
+    // base: 0 at grain 100; the fill level, the opacity at the pen's depth
+    const rows = grainRows(100, true), row = grainFill((opacity * depth + 0x4000) >> 15, true) * 256;
     let skipped = 0, took = 0;
     for (let y = 0; y < w; y++) for (let x = 0; x < w; x++) {
       const i = (x + y * stride) * 3, grain = rows[row + heightAt('canvas', x0 + x, y0 + y)];
@@ -481,10 +577,11 @@ describe('the surface\'s tooth', () => {
     };
     a.device.setGrain(BRUSH, 0); a.device.setBrushColor(0x20a040); a.device.setPaintTool(BRUSH);
     stroke(a.device, BRUSH, 20, [[6, 20], [50, 30], [90, 24]], () => 0.3);
-    expect(strokes.length).toBe(1);
+    stroke(a.device, BRUSH, 16, [[4, 50], [30, 44], [60, 56], [92, 48]], (i) => 0.1 + 0.3 * i);     // the depth ramps
+    expect(strokes.length).toBe(2);
     expect(strokes[0].state.grain).toBe(0);                                             // not the tooth
     const ctx = b.device.createStrokeContext(b.device.maxBrushSize);
-    b.device.replayStroke(ctx, { state: strokes[0].state, layer: b.layer, events: strokes[0].events, endDab: strokes[0].endDab });
+    for (const s of strokes) b.device.replayStroke(ctx, { state: s.state, layer: b.layer, events: s.events, endDab: s.endDab });
     expect(same(b.layer.colorBuffer, a.layer.colorBuffer)).toBe(true);
     expect(same(a.layer.colorBuffer, paint('smooth', BRUSH, 0).pixels)).toBe(false);
   });

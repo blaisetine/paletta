@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { TouchEvent } from '../js/touch.js';
-import { setupPanel, consistent } from './helpers.js';
+import { setupPanel, consistent, noop } from './helpers.js';
 
 describe('layer panel and history (B1, B2, B6, B10, C1)', () => {
   it.each([['merge top layer down', (s) => s.lp.mergeLayer(s.lp.activeLayerIndex)],
@@ -124,6 +124,7 @@ describe('document model views (1.2)', () => {
       ['undo', () => history.prev()],
       ['redo', () => history.next()],
       ['newProject', () => device.newProject(16, 16, 0xff000000 | rnd(0xffffff), { surface: 'smooth', texture: 0 })],
+      ['paper', () => lp.paper.set({ surface: ['smooth', 'canvas', 'linen'][rnd(3)], texture: rnd(101), bgColor: (0xff000000 | rnd(0xffffff)) >>> 0 })],
     ];
     for (let t = 0; t < 400; t++) {
       const [name, op] = ops[rnd(ops.length)];
@@ -137,5 +138,92 @@ describe('document model views (1.2)', () => {
       expect(device.isLayerWriteEnabled).toBe(a.visible && !a.locked);
       expect(device.colorBuffer).toBe(a.colorBuffer);
     }
+  });
+});
+
+// Paper changes (ui/paper.js) are undo steps like the layers': one per change committed, not per preview.
+describe('paper changes and history', () => {
+  const WHITE = 0xffffffff, GREY = 0xff808080;
+  const paperOf = (doc) => ({ surface: doc.paper.surface, texture: doc.paper.texture, bgColor: doc.bgColor >>> 0 });
+  const slide = (lp, etype, pageX) => lp.paper.__onTextureSlide({ etype, touches: [{ pageX }], stopPropagation: noop });
+
+  it('a committed change is one step; undo puts the old paper back, redo the new; strokes around it undo as they were', () => {
+    const s = setupPanel(1, 32, 32), { lp, history, doc, device } = s;
+    device.reset(32, 32, WHITE, { surface: 'canvas', texture: 50 });
+    lp.addLayer(false);
+    const layer = doc.layers[0];
+    const draw = (color) => {                             // a stroke over the whole layer, as the recorder records it
+      const before = layer.colorBuffer.slice();
+      layer.colorBuffer.fill(color);
+      history.addLayerDraw({ layer, tiles: [{ x: 0, y: 0, w: 32, h: 32, pixels: before }] });
+    };
+    draw(0xff0000ff);
+    lp.paper.set({ surface: 'linen', texture: 30, bgColor: GREY });
+    draw(0xff00ff00);
+    expect(history.changes.length).toBe(3);
+    const states = [];
+    const look = () => ({ paper: paperOf(doc), pixel: layer.colorBuffer[0] >>> 0, draw: device.__draw, tooth: device.texture && device.texture.tooth });
+    device.setPaintTool(0);
+    states.push(look());
+    for (let k = 0; k < 3; k++) { history.prev(); states.push(look()); }
+    expect(states.map((t) => [t.paper, t.pixel])).toEqual([
+      [{ surface: 'linen', texture: 30, bgColor: GREY }, 0xff00ff00],
+      [{ surface: 'linen', texture: 30, bgColor: GREY }, 0xff0000ff],
+      [{ surface: 'canvas', texture: 50, bgColor: WHITE }, 0xff0000ff],
+      [{ surface: 'canvas', texture: 50, bgColor: WHITE }, 0],
+    ]);
+    expect([states[1].tooth, states[2].tooth]).toEqual([15, 20]);     // the brush catches the paper it is back on
+    expect(consistent(s)).toBe(true);
+    for (let k = 3; k > 0; k--) { history.next(); expect(look()).toEqual(states[k - 1]); }
+    expect(consistent(s)).toBe(true);
+    history.prev(); history.prev();                       // a new change after an undo drops the redo, as any step does
+    lp.paper.set({ surface: 'coldpress', texture: 50, bgColor: WHITE });
+    expect(history.changes.length).toBe(2);
+    history.prev();
+    expect(paperOf(doc)).toEqual({ surface: 'canvas', texture: 50, bgColor: WHITE });
+  });
+
+  it('a drag of the texture slider is one step, from where it began; a cancelled drag none, and the paper as it was', () => {
+    const { lp, history, doc, device } = setupPanel(1, 16, 16);
+    device.reset(16, 16, WHITE, { surface: 'canvas', texture: 50 });
+    lp.addLayer(false);
+    lp.paper.el.texture = { getBoundingClientRect: () => ({ left: 0, width: 100 }) };
+    slide(lp, TouchEvent.START, 40);
+    for (const x of [35, 30, 20, 10]) slide(lp, TouchEvent.MOVE, x);
+    expect(doc.paper.texture).toBe(10);                    // the drag shows as it goes
+    expect(history.changes.length).toBe(0);
+    slide(lp, TouchEvent.END, 12);
+    expect([doc.paper.texture, history.changes.length]).toEqual([12, 1]);
+    slide(lp, TouchEvent.START, 80);
+    slide(lp, TouchEvent.MOVE, 90);
+    slide(lp, TouchEvent.CANCEL, 90);
+    expect([doc.paper.texture, history.changes.length]).toEqual([12, 1]);
+    slide(lp, TouchEvent.START, 12);
+    slide(lp, TouchEvent.END, 12);                         // pressed and let go where it was: no step
+    expect(history.changes.length).toBe(1);
+    history.prev();
+    expect(doc.paper.texture).toBe(50);
+    history.next();
+    expect(doc.paper.texture).toBe(12);
+  });
+
+  it('a colour previewed as it is picked is one step once chosen, or as the popup closes without a choice', () => {
+    const { lp, history, doc, device } = setupPanel(1, 16, 16);
+    device.reset(16, 16, WHITE, { surface: 'canvas', texture: 50 });
+    lp.addLayer(false);
+    for (const c of [0xff102030, 0xff203040, 0xff304050]) lp.paper.__preview({ bgColor: c });
+    expect([doc.bgColor >>> 0, history.changes.length]).toEqual([0xff304050, 0]);
+    lp.paper.set(lp.paper.__with({ bgColor: 0xff405060 }), lp.paper.editFrom);
+    expect(history.changes.length).toBe(1);
+    lp.paper.__preview({ bgColor: 0xff000000 });
+    lp.popup = lp.paper.popup = {};                        // the popup open, then closed
+    lp.closePopup();
+    expect(history.changes.length).toBe(2);
+    history.prev();
+    expect(doc.bgColor >>> 0).toBe(0xff405060);
+    history.prev();
+    expect(doc.bgColor >>> 0).toBe(WHITE);
+    history.next(); history.next();
+    expect(doc.bgColor >>> 0).toBe(0xff000000);
   });
 });

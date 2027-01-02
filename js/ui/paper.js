@@ -6,17 +6,18 @@
 //
 // A change is display only but for the surface's tooth, which later grainy strokes catch: it is not yet
 // something a recording or a shared painting carries, so while either runs the popup shows the paper
-// without changing it.
+// without changing it. Each committed change is one undo step (History.addPaper): a surface picked, the
+// texture slider let go, a colour chosen; what shows while the slider or the colour is dragged is not.
 
 import * as utils from '../utils.js';
 import { SURFACES, surfaceOf } from '../rendering/surface.js';
-import { reliefWords, lightRect } from '../rendering/relief.js';
+import { newLight, reliefLight, lightRect } from '../rendering/relief.js';
 
 var TouchEvent = utils.TouchEvent;
 var SWATCH_SIZE = 40;               // CSS px
 var TEXTURE_KEY_STEP = 5;           // percent an arrow key moves the texture
 
-var swatchWords = null;
+var swatchLights = new Map();       // a light per surface
 
 /**
  * Draws `surface` on `canvas`, `size` CSS px square at the screen's resolution (a canvas pixel to a device
@@ -33,9 +34,10 @@ function renderSwatch(canvas, surface, bgColor, size) {
     var image = ctx.createImageData(n, n);
     var px = new Uint32Array(image.data.buffer);
     px.fill(0xff000000 | bgColor);
-    swatchWords = swatchWords || new Uint32Array(256 * 256);
-    if (reliefWords(surface, 100, swatchWords)) {
-        lightRect(px, n, 0, 0, n, n, swatchWords, surfaceOf(surface).stagger);
+    var light = swatchLights.get(surface) || newLight();
+    swatchLights.set(surface, light);
+    if (reliefLight(surface, 100, 0xff000000 | bgColor, light)) {
+        lightRect(px, n, 0, 0, n, n, light, surfaceOf(surface).stagger);
     }
     ctx.putImageData(image, 0, 0);
 }
@@ -88,7 +90,7 @@ var PaperControls = function (layerPanel) {
     this.row = null;
     this.popup = null;
     this.el = {};
-    this.slideFrom = 0;
+    this.editFrom = null;           // the paper before a preview moved it ({surface, texture, bgColor}), until committed
 };
 
 PaperControls.prototype.init = function () {
@@ -101,25 +103,25 @@ PaperControls.prototype.init = function () {
     });
     this.row.addEventListener('click', function () { that.layerPanel.openPaperPopup(); }, false);
     makeSwatchButtons(el.surfaces, 'paper-surface', function (id) {
-        if (that.__editable()) that.__change({ surface: id });
+        if (that.__editable()) that.set(that.__with({ surface: id }));
     });
     app.touch.attach(el.texture, TouchEvent.ALL, function (event) { that.__onTextureSlide(event); });
     el.texture.addEventListener('keydown', function (e) {
         var step = (e.key === 'ArrowRight' || e.key === 'ArrowUp') ? TEXTURE_KEY_STEP : (e.key === 'ArrowLeft' || e.key === 'ArrowDown') ? -TEXTURE_KEY_STEP : 0;
         if (step && that.__editable()) {
             e.preventDefault();
-            that.__change({ texture: Math.min(Math.max(that.doc.paper.texture + step, 0), 100) });
+            that.set(that.__with({ texture: Math.min(Math.max(that.doc.paper.texture + step, 0), 100) }));
         }
     }, false);
     // the colour previews as it is picked; the whole painting is redrawn once it is chosen
     el.color.addEventListener('input', function () {
-        if (that.__editable()) that.__change({ bgColor: hexToBg(el.color.value) }, true);
+        if (that.__editable()) that.__preview({ bgColor: hexToBg(el.color.value) });
     }, false);
     el.color.addEventListener('change', function () {
-        if (that.__editable()) that.__change({ bgColor: hexToBg(el.color.value) });
+        if (that.__editable()) that.set(that.__with({ bgColor: hexToBg(el.color.value) }), that.editFrom);
     }, false);
     var doc = this.doc;
-    doc.on('reset', function () { that.render(); });
+    doc.on('reset', function () { that.editFrom = null; that.render(); });
     doc.on('paper', function () { that.render(); });
     this.render();
 };
@@ -133,17 +135,59 @@ PaperControls.prototype.__editable = function () {
     return !(c && (c.isSessionActive || c.isRecording));
 };
 
-// Changes the paper by `change` ({surface, texture, bgColor}, any of them) and shows it: a new surface or
-// texture lights the painting again (what is on the screen first, see Device.relight); while the colour is
-// dragged (`preview`), only the part of the painting on the screen is redrawn.
-PaperControls.prototype.__change = function (change, preview) {
+// The paper as History.addPaper records it: {surface, texture, bgColor}.
+PaperControls.prototype.__state = function () {
     //--
-    var doc = this.doc, p = doc.paper;
-    doc.setPaper({ surface: change.surface !== undefined ? change.surface : p.surface,
-                   texture: change.texture !== undefined ? change.texture : p.texture },
-                 change.bgColor !== undefined ? change.bgColor : doc.bgColor);
-    var device = this.layerPanel.device;
-    if (change.bgColor === undefined) {
+    var doc = this.doc;
+    return { surface: doc.paper.surface, texture: doc.paper.texture, bgColor: doc.bgColor };
+};
+
+// The paper as it is, with `change` ({surface, texture, bgColor}, any of them).
+PaperControls.prototype.__with = function (change) {
+    //--
+    var p = this.__state();
+    return { surface: change.surface !== undefined ? change.surface : p.surface,
+             texture: change.texture !== undefined ? change.texture : p.texture,
+             bgColor: change.bgColor !== undefined ? change.bgColor : p.bgColor };
+};
+
+// Changes the paper to `to` ({surface, texture, bgColor}) as one undo step from `from` (by default what it was
+// before a preview moved it, else what it is), and shows it. Undo and redo call it too.
+PaperControls.prototype.set = function (to, from) {
+    //--
+    from = from || this.editFrom || this.__state();
+    this.editFrom = null;
+    if (from.surface !== to.surface || from.texture !== to.texture || from.bgColor !== to.bgColor) {
+        this.layerPanel.history.addPaper(from, to);
+    }
+    this.__show(to, from.bgColor !== to.bgColor, false);
+};
+
+// Shows the paper changed by `change` without committing it (the first preview remembers what it was).
+PaperControls.prototype.__preview = function (change) {
+    //--
+    var to = this.__with(change);
+    if (!this.editFrom) {
+        this.editFrom = this.__state();
+    }
+    this.__show(to, to.bgColor !== this.doc.bgColor, true);
+};
+
+// Commits what a preview left, as the popup closes (a colour picker that never said 'change').
+PaperControls.prototype.commit = function () {
+    //--
+    if (this.editFrom) {
+        this.set(this.__state(), this.editFrom);
+    }
+};
+
+// Puts `to` on the document and shows it: a new surface or texture lights the painting again (what is on the
+// screen first, see Device.relight); a new colour redraws it, only the part on the screen during a `preview`.
+PaperControls.prototype.__show = function (to, colored, preview) {
+    //--
+    var doc = this.doc, device = this.layerPanel.device;
+    doc.setPaper({ surface: to.surface, texture: to.texture }, to.bgColor);
+    if (!colored) {
         device.relight();                           // the lighting alone changed
     } else if (preview) {
         device.presentVisible();
@@ -152,7 +196,7 @@ PaperControls.prototype.__change = function (change, preview) {
     }
 };
 
-// A press or drag on the Texture slider shows the texture as it goes (see __change).
+// A press or drag on the Texture slider shows the texture as it goes; letting go commits it, one undo step.
 PaperControls.prototype.__onTextureSlide = function (event) {
     //--
     event.stopPropagation();
@@ -164,11 +208,17 @@ PaperControls.prototype.__onTextureSlide = function (event) {
     switch (event.etype) {
     case TouchEvent.START:
     case TouchEvent.MOVE:
-        this.__change({ texture: texture }, true);
+        this.__preview({ texture: texture });
         break;
     case TouchEvent.END:
+        this.set(this.__with({ texture: texture }), this.editFrom);
+        break;
     case TouchEvent.CANCEL:
-        this.__change({ texture: texture });
+        if (this.editFrom) {
+            var from = this.editFrom;
+            this.editFrom = null;
+            this.__show(from, from.bgColor !== this.doc.bgColor, false);
+        }
         break;
     }
 };

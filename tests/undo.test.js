@@ -58,22 +58,22 @@ describe('brush size (B5, B14)', () => {
     device.setPaintTool(PaintTool.PENCIL);
     device.dabSpacing = false;                              // the 1 px path; the spaced one is below
     device.__draw = function (x, y, s, o) { sizes.push(s); return orig.call(this, x, y, s, o); };
-    device.prevCoords = { x: 100 << 16, y: 100 << 16 }; device.prevBrushSize = 100; device.prevOpacity = 0x8000;
-    device.drawLine(300 << 16, 120 << 16, 192, 0x8000);
+    device.prevCoords = { x: 100 << 16, y: 100 << 16, depth: 0x8000 }; device.prevBrushSize = 100; device.prevOpacity = 0x8000;
+    device.drawLine(300 << 16, 120 << 16, 192, 0x8000, 0x8000);
     expect(sizes.length).toBeGreaterThan(0);
     expect(sizes.every((s, i) => s >= 100 && s <= 192 && (i === 0 || s >= sizes[i - 1]))).toBe(true);
     expect(sizes[sizes.length - 1]).toBe(192);
-    device.prevCoords = { x: 300 << 16, y: 120 << 16 }; device.prevBrushSize = 192;
-    expect(() => device.drawLine(100 << 16, 220 << 16, 64, 0x8000)).not.toThrow();
+    device.prevCoords = { x: 300 << 16, y: 120 << 16, depth: 0x8000 }; device.prevBrushSize = 192;
+    expect(() => device.drawLine(100 << 16, 220 << 16, 64, 0x8000, 0x8000)).not.toThrow();
   });
   it('spaced pencil dabs interpolate size monotonically and stay within the segment (3.1)', () => {
     const { device } = makeDevice(3, 512, 256);
     const dabs = [], orig = device.__drawPencil;
     device.setPaintTool(PaintTool.PENCIL);
     device.__draw = function (x, y, s, o) { dabs.push([x / 65536, s]); return orig.call(this, x, y, s, o); };
-    device.prevCoords = { x: 100 << 16, y: 100 << 16 }; device.prevBrushSize = 100; device.prevOpacity = 0x8000;
+    device.prevCoords = { x: 100 << 16, y: 100 << 16, depth: 0x8000 }; device.prevBrushSize = 100; device.prevOpacity = 0x8000;
     device.dabCarry = Infinity;
-    device.drawLine(300 << 16, 120 << 16, 192, 0x8000);
+    device.drawLine(300 << 16, 120 << 16, 192, 0x8000, 0x8000);
     expect(dabs.length).toBeGreaterThan(5);
     expect(dabs.length).toBeLessThan(200 / 5);             // spacing 7 at size 100
     expect(dabs[0]).toEqual([100, 100]);

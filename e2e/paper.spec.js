@@ -115,10 +115,21 @@ test.describe('the paper', () => {
     await page.mouse.up();
     expect((await paper(page)).texture).toBeGreaterThan(20);
     expect((await shown(page)).colors).toBeGreaterThan(20);
+    const dragged = await paper(page);
     // the colour: the paper under transparent paint
+    const bg = await page.evaluate(() => app.device.doc.bgColor >>> 0);
     await page.locator('#layers-paper-color').evaluate((e) => { e.value = '#203040'; e.dispatchEvent(new Event('change')); });
     expect(await page.evaluate(() => app.device.doc.bgColor >>> 0)).toBe(0xff403020);
     expect(await layerSums(page)).toEqual(sums);                                    // the paint never changed
+    // each change committed is one undo step: the colour, then the whole drag; redo takes them again
+    await page.evaluate(() => app.history.prev());
+    expect(await page.evaluate(() => app.device.doc.bgColor >>> 0)).toBe(bg);
+    await page.evaluate(() => app.history.prev());
+    expect(await paper(page)).toEqual({ surface: 'coldpress', texture: 0 });
+    await expect(page.locator('#layers-paper-texture-value')).toHaveText('0 %');
+    await page.evaluate(() => { app.history.next(); app.history.next(); });
+    expect([await paper(page), await page.evaluate(() => app.device.doc.bgColor >>> 0)]).toEqual([dragged, 0xff403020]);
+    expect(await layerSums(page)).toEqual(sums);
 
     // while recording, the popup shows the paper without changing it
     await page.evaluate(() => {

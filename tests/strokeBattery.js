@@ -98,6 +98,7 @@ for (const surface of ['canvas', 'linen', 'coldpress']) {
   }
 }
 CASES.push({ key: 'brushFlatTooth_canvas@1', tool: PaintTool.BRUSH, dpr: 1, surface: 'canvas', tip: Tip.FLAT, light: 0.5 });
+CASES.push({ key: 'brushSoftTooth_canvas@1', tool: PaintTool.BRUSH, dpr: 1, surface: 'canvas', texture: [0, 25], light: 0.5 });   // the Blender's edge
 
 // The fixture's hashes for one case, rendered on Devices made by `makeDevice(dpr, W, H)`.
 export const runCase = (makeDevice, c) =>
