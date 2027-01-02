@@ -15,12 +15,14 @@
 //     o · (1 − A) + A · k · s(f, g)
 // where s is 1 on the tooth the fill level f reaches (g below f · 256), 0 above it, ramping over a few
 // dozen heights; k is how strongly the tooth reached takes the medium:
-//   - paint (the brush) is opaque: f = o and k = 1. A dry brush covers the tooth it reaches fully and
-//     leaves the rest bare; pressing harder reaches more of it.
+//   - paint (the brush) is opaque: f = o · d and k = 1. A dry brush covers the tooth it reaches fully and
+//     leaves the rest bare; pressing harder reaches more of it. d is how deep the brush reaches into a
+//     surface's own tooth, by the pen's pressure (Device.calcDepth); 1 without a tooth, or pressure.
 //   - graphite (the pencil) builds up: f = √o and k = √o. A light touch leaves a light grey on the
 //     tooth's peaks only; pressing harder fills more of it, darker.
-// At full opacity everything is filled. Over the paper the mean stays o (k · f = o): grain moves the
-// tone onto the tooth without lightening or darkening the stroke. A = 0 is the plain dab.
+// At full opacity (and depth) everything is filled. Over the paper the mean stays o (k · f = o) at full
+// depth: grain moves the tone onto the tooth without lightening or darkening the stroke; a shallower touch
+// lays less, on the peaks. A = 0 is the plain dab.
 //
 // f is a rounded or an integer square root, and the A · k · s terms come from a table per amount and
 // medium (one row of 256 per fill level, made with + − × ÷ only), so a pixel costs a tile byte and a

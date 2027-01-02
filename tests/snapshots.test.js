@@ -9,7 +9,7 @@ let n = 0;
 // a straight stroke on layer 1 over `tiles`, `len` px long with a brush of `size`
 const stroke = (tiles, len, size = 10) => ({
   kind: 'stroke', id: 'h:' + (++n), layerId: 1, tiles, state: { brushSize: size },
-  events: [0, 0, 0, size, 100, 0, len * 65536, 0, size, 100],
+  events: [0, 0, 0, size, 100, 32768, 0, len * 65536, 0, size, 100, 32768],
 });
 
 describe('snapshot spacing', () => {

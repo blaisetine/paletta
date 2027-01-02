@@ -184,6 +184,9 @@ LayerPanel.prototype.openPaperPopup = function () {
 
 LayerPanel.prototype.closePopup = function () {
     //--
+    if (this.popup === this.paper.popup) {
+        this.paper.commit();
+    }
     if (this.popup) {
         this.popup.hidden = true;
         this.popup = null;

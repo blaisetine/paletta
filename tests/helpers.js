@@ -30,6 +30,7 @@ export function setupPanel(nLayers, W = 8, H = 8) {
   const build = device.updateBackBuffer;
   device.updateBackBuffer = function () { this.backBufferBuilds++; build.call(this); };
   device.updateTransform = noop;
+  device.toCanvasCoords = (x, y) => ({ x, y });          // the identity view, as makeDevice's
   globalThis.app.device = device;
   lp.device = device; lp.history = history;
   history.attachDocument(doc); device.attachDocument(doc); lp.attachDocument(doc);

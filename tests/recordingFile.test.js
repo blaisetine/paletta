@@ -15,7 +15,7 @@ const STATE = { tool: 0, color: 0x203040, pencilColor: 0x524d4c, mixing: 0, blen
 const OPS = [
   { kind: 'mark', id: 'h:0', seq: 1 },
   { kind: 'stroke', id: 'h:1', seq: 2, layerId: 7, tiles: [0, 1], state: { ...STATE, brushFootprint: FOOTPRINT },
-    events: [0, 65536, 65536, 1, 16384], endDab: true, cancelled: false },
+    events: [0, 65536, 65536, 1, 16384, 32768], endDab: true, cancelled: false },
   { kind: 'layer', id: 'g:0', seq: 3, action: 'add', newId: 1234 },
   { kind: 'undo', id: 'h:2', seq: 4, target: 'h:1' },
 ];
@@ -157,7 +157,7 @@ describe('round trip', () => {
 
 describe('the operations stream', () => {
   const stroke = (id, fields = {}, state = {}) => ({ kind: 'stroke', id, layerId: 7, tiles: [3, 1, 2], endDab: true, cancelled: false,
-    events: [0, 65536, 65536, 9, 32768], ...fields, state: { ...STATE, brushFootprint: null, ...state } });
+    events: [0, 65536, 65536, 9, 32768, 32768], ...fields, state: { ...STATE, brushFootprint: null, ...state } });
 
   it('a footprint is stored only where the stroke is not `carried`; each comes back bit for bit', async () => {
     const big = new Float32Array(3 * 3 * 3).map((_, i) => i * 0.37 - 3);
@@ -214,9 +214,9 @@ describe('the operations stream', () => {
   });
 
   it('a stroke\'s events go to their own stream and come back exactly; a stroke whose events do not fit stays JSON', async () => {
-    const s = stroke('h:7', { events: [1, 9, 0, 117309415, 34996216, 9, 32768, 0, 117355558, 34922012, 9, 32768, 2, -5, 0, 7, 1 << 40, 0x4c4d52,
-                                       50, 25, 2, 0, 117355000, 35000000, -3, 40000, 1, 0] });
-    const odd = stroke('h:8', { events: [0, 1.5, 2, 3, 4] });
+    const s = stroke('h:7', { events: [1, 9, 0, 117309415, 34996216, 9, 32768, 32768, 0, 117355558, 34922012, 9, 32768, 8192, 2, -5, 0, 7, 1 << 40,
+                                       0x4c4d52, 50, 25, 2, 0, 117355000, 35000000, -3, 40000, 20000, 1, 0] });
+    const odd = stroke('h:8', { events: [0, 1.5, 2, 3, 4, 5] });
     const blob = await make({ ops: [OPS[0], s, odd, OPS[3]] });
     const r = await readRecording(blob);
     expect(r.ops.map(e => e.op)).toEqual([OPS[0], { ...s, tiles: [1, 2, 3] }, { ...odd, tiles: [1, 2, 3] }, OPS[3]]);

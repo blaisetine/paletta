@@ -14,6 +14,7 @@ var RecordType = {
     LAYER_BLENDMODE:0x6,
     LAYER_MERGE:    0x7,
     LAYER_UNMERGE:  0x8,
+    PAPER:          0x9,
 };
 
 var History = function () {
@@ -155,6 +156,20 @@ History.prototype.__revertLayerMove = function (index, change) {
     //--
     this.replaceIndex = index;
     this.layerPanel.moveLayer(change.data.toIndex, change.data.fromIndex, true);
+    this.replaceIndex = -1;
+};
+
+// A committed change of the paper, from one {surface, texture, bgColor} to another (ui/paper.js): its surface,
+// texture or colour, whichever changed. No layer's pixels change, so the strokes around it undo as they are.
+History.prototype.addPaper = function (from, to) {
+    //--
+    this.__add(RecordType.PAPER, {from:from, to:to}, 2 * 3 * 8);
+};
+
+History.prototype.__revertPaper = function (index, change) {
+    //--
+    this.replaceIndex = index;
+    this.layerPanel.paper.set(change.data.from);        // records the change back to `to` in its place: the redo
     this.replaceIndex = -1;
 };
 
@@ -308,6 +323,9 @@ History.prototype.__move = function (index) {
         break;
     case RecordType.LAYER_MOVE:
        this.__revertLayerMove(index, change);
+        break;
+    case RecordType.PAPER:
+        this.__revertPaper(index, change);
         break;
     }
 };

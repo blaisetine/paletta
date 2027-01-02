@@ -2,12 +2,14 @@
 // (compositing and putImageData), per tool and brush size.
 //   node bench/stroke.mjs [WxH] [dpr] [--throttle N] [--ground layers|flat|noise] [--mixing paint|light] [--tools brush,pencil,eraser,knife]
 //                         [--texture grain,edge] [--tip 0|1|2|3] [--path zigzag|circle] [--surface smooth|canvas|linen|coldpress]
+//                         [--preset round|flat|filbert|blender|detail|dry] [--opacity N]
 // --throttle slows the CPU N times (Chrome DevTools emulation), a rough stand-in for a tablet.
 // --ground: 'layers' paints over three translucent layers; 'flat' and 'noise' over an opaque
 // ground of one colour or of random colours (every brush pickup is then a new colour pair).
 // --texture: the brush's and pencil's grain and edge (percent); their presets' own when left out.
 // --tip: the brush's and pencil's tip (rendering/brushMask.js Tip: 1 flat, 2 filbert, 3 side; 0 round).
 // --surface: the painting's paper (rendering/surface.js), at texture 50; Smooth at texture 0 by default.
+// --preset: the brush's preset (tools/presets.js), its values but the size; --opacity: the brush's stated opacity (percent).
 // --path: a zig-zag (nearly straight runs), or circles of 400 px radius (a shaped tip turns all the time).
 /* global app */
 import { chromium } from '@playwright/test';
@@ -23,6 +25,8 @@ const texture = opt('texture', '');
 const tip = Number(opt('tip', 0));
 const path = opt('path', 'zigzag');
 const surface = opt('surface', 'smooth');
+const preset = opt('preset', '');
+const opacity = Number(opt('opacity', 0));
 const [W, H] = (args[0] || '2048x1536').split('x').map(Number);
 const dpr = Number(args[1] || 2);
 const server = spawn(process.execPath, ['e2e/static-server.js', '4175'], { stdio: 'ignore' });
@@ -33,10 +37,12 @@ try {
     await page.goto('http://127.0.0.1:4175/index.html');
     await page.waitForFunction(() => window.app && window.app.started);
     if (throttle > 1) await (await page.context().newCDPSession(page)).send('Emulation.setCPUThrottlingRate', { rate: throttle });
-    const rows = await page.evaluate(([W, H, ground, mixing, tools, texture, tip, path, surface]) => {
+    const rows = await page.evaluate(([W, H, ground, mixing, tools, texture, tip, path, surface, preset, opacity]) => {
         const d = app.device;
         app.gallery.open();
         d.newProject(W, H, 0xffffff, { surface, texture: surface === 'smooth' ? 0 : 50 });
+        if (preset) app.presets.select(0, preset);
+        if (opacity) d.setBrushOpacity(opacity, 0);
         if (d.setMixing) d.setMixing(mixing);
         if (texture && d.setGrain) {
             const [grain, edge] = texture.split(',').map(Number);
@@ -104,8 +110,9 @@ try {
             }
         }
         return rows;
-    }, [W, H, ground, mixing, tools, texture, tip, path, surface]);
+    }, [W, H, ground, mixing, tools, texture, tip, path, surface, preset, opacity]);
     console.log(`canvas ${W}x${H}, dpr ${dpr}, ground ${ground}, mixing ${mixing}, cpu x${throttle}${texture ? ', texture ' + texture : ''}, ${surface}` +
+                `${preset ? ', preset ' + preset : ''}${opacity ? ', opacity ' + opacity : ''}` +
                 `${tip ? ', tip ' + tip : ''}, path ${path}; raster ms per frame of 24 px (median of 3 runs)`);
     for (const r of rows) {
         console.log(`${r.tool.padEnd(7)} ${String(r.px).padStart(4)} px  mean ${String(r.mean).padStart(8)}  p95 ${String(r.p95).padStart(8)}  max ${String(r.max).padStart(8)}  first ${String(r.first).padStart(8)}  flush ${String(r.flush).padStart(7)}`);
