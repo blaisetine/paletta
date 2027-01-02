@@ -7,7 +7,8 @@
 //
 // RecordingPlayer: the painting screen in player mode (painting and the gallery off) with a bar: play/pause,
 // a time slider, elapsed / total, the painter's view or the whole canvas, Make a painting from here, Export
-// video, Close. The audio element is the clock while it plays; otherwise the wall clock.
+// video (with or without the painter's toolbar and panels, with or without the pauses), Close. The audio element
+// is the clock while it plays; otherwise the wall clock.
 //
 // A recording with events (eventCapture.js) teaches the process: the view follows the painter's zoom,
 // rotation and panning (fitted to this window), and the toolbar (inert) shows the tool picked, the panels
@@ -45,6 +46,8 @@ const BUTTON_NAMES = {
 };
 
 const PRESET_ACTIONS = new Set(['preset', 'presetReset', 'presetsReset']);
+const SKIP_HOLD = 1000;              // a video skipping pauses: it shows this long after a change, then the next one
+const SKIP_HOLD_UI = 1500;           // after a tap or a value in a panel, with its caption (to read it)
 const SNAPSHOT_SKIP = 32;           // a snapshot ahead is restored rather than replaying more operations than this
 const now = () => (globalThis.performance ? performance.now() : Date.now());
 
@@ -421,6 +424,33 @@ export function formatTime(ms) {
     return h ? `${h}:${String(m).padStart(2, '0')}:${ss}` : `${m}:${ss}`;
 }
 
+/**
+ * A recording `end` ms long with its pauses left out: each moment something shows ([t, hold] in `activity`) is
+ * kept with `hold` ms after it, the time from there to the next one is cut. The end is always kept.
+ * @param {[number, number][]} activity @param {number} end
+ * @returns {{duration: number, at: (v: number) => number}} the length left, and the recording's time at time v of it
+ */
+export function skipPauses(activity, end) {
+    const kept = [];                // [from, to] of the recording, in order, apart
+    for (const [t, hold] of [...activity, [end, 0]].sort((a, b) => a[0] - b[0])) {
+        const from = Math.min(Math.max(0, t), end), to = Math.min(end, from + hold), last = kept[kept.length - 1];
+        if (last && from <= last[1]) last[1] = Math.max(last[1], to);
+        else kept.push([from, to]);
+    }
+    const starts = [];
+    let duration = 0;
+    for (const [from, to] of kept) {
+        starts.push(duration);
+        duration += to - from;
+    }
+    const at = (v) => {
+        let lo = 0, hi = kept.length - 1;             // the last part starting at or before v
+        while (lo < hi) { const m = (lo + hi + 1) >> 1; if (starts[m] <= v) lo = m; else hi = m - 1; }
+        return Math.min(kept[lo][1], kept[lo][0] + Math.max(0, v - starts[lo]));
+    };
+    return { duration, at };
+}
+
 function pickVideoType() {
     const MR = globalThis.MediaRecorder;
     if (!MR || !MR.isTypeSupported) return '';
@@ -448,6 +478,8 @@ export class RecordingPlayer {
         this._seekTarget = null;
         this._queue = Promise.resolve();
         this._export = null;        // {cancel}
+        this.exportChoice = { ui: true, skipPauses: false };  // the video options last chosen (exportAndSave)
+        this._options = null;       // the video options sheet, while it shows
         this._dragging = false;
         this._saved = null;         // what player mode replaced
         this.track = null;          // EventTrack: the painter's view and toolbar
@@ -650,10 +682,13 @@ export class RecordingPlayer {
     /**
      * Plays the recording from the start in real time into a video: what the player shows (the painting, and the
      * painter's toolbar and panels), at 30 fps, with the audio. Cancelled by cancelExport() (rejects with an AbortError).
+     * Options: `ui` false leaves out the toolbar, the panels and the captions; `skipPauses` shortens each time
+     * nothing shows to a moment (skipPauses()), and leaves out the voice (it would no longer match).
      * @param {(fraction: number) => void} [onProgress]
+     * @param {{ui?: boolean, skipPauses?: boolean}} [options]
      * @returns {Promise<Blob>}
      */
-    async exportVideo(onProgress) {
+    async exportVideo(onProgress, { ui = true, skipPauses: skip = false } = {}) {
         if (!this.engine) throw new Error('No recording is open.');
         if (this._export) throw new Error('A video is already being made.');
         const canvas = this.app.device.getCanvas();
@@ -665,7 +700,9 @@ export class RecordingPlayer {
         this._render();
         await this._queue;
 
-        const frame = this._videoFrame(out, canvas);
+        const frame = this._videoFrame(out, canvas, { ui });
+        const cut = skip ? skipPauses(this._activity(ui), this.duration) : null;
+        const length = cut ? cut.duration : this.duration;
         await frame.ready;
         frame(0);
         const stream = out.captureStream(VIDEO_FPS);
@@ -675,7 +712,7 @@ export class RecordingPlayer {
         const chunks = [];
         let rec = null;
         try {
-            if (this._audios && this._audios.some(Boolean)) {
+            if (!cut && this._audios && this._audios.some(Boolean)) {
                 actx = new (globalThis.AudioContext || globalThis.webkitAudioContext)();
                 dst = actx.createMediaStreamDestination();
                 for (const track of dst.stream.getAudioTracks()) stream.addTrack(track);
@@ -696,7 +733,7 @@ export class RecordingPlayer {
             this._render();
             frame(0);
             rec.start(1000);
-            let base = now(), seg = -1;
+            let base = now(), seg = -1, v = 0;   // v: the video's time (the recording's, but for skipped pauses)
             const enter = async () => {         // the segment on the canvas changed: its audio plays
                 if (el) el.pause();
                 seg = this.engine.seg;
@@ -705,31 +742,30 @@ export class RecordingPlayer {
                     el.currentTime = this._local() / 1000;
                     await el.play().catch(() => {});
                 }
-                base = now() - this.engine.time;
+                base = now() - (cut ? v : this.engine.time);
             };
             await enter();
-            const duration = this.duration;
             await new Promise((resolve, reject) => {
                 const step = async () => {
                     if (cancelled || !this.engine) { resolve(); return; }
-                    let t;
                     if (el && !el.paused && !el.ended) {
-                        t = this.engine.offset + el.currentTime * 1000;
-                        base = now() - t;
+                        v = this.engine.offset + el.currentTime * 1000;
+                        base = now() - v;
                     } else {
-                        t = now() - base;
+                        v = now() - base;
                     }
-                    t = Math.min(t, duration);
+                    v = Math.min(v, length);
+                    const t = cut ? cut.at(v) : v;
                     this.engine.advance(t);
                     if (this.engine.pending) {
                         if (el) el.pause();
                         await this.engine.advanceTo(t);
                     }
                     if (this.engine.seg !== seg) await enter();
-                    onProgress?.(duration ? t / duration : 1);
+                    onProgress?.(length ? v / length : 1);
                     this._render();
                     frame(t);
-                    if (t >= duration) setTimeout(resolve, 250);    // the last frame reaches the video
+                    if (v >= length) setTimeout(resolve, 250);      // the last frame reaches the video
                     else setTimeout(() => step().catch(reject), 1000 / VIDEO_FPS);
                 };
                 step().catch(reject);
@@ -756,6 +792,23 @@ export class RecordingPlayer {
         if (this._export) this._export.cancel();
     }
 
+    /**
+     * When something shows in a video, with how long to keep it (skipPauses()): each operation (a stroke, an undo,
+     * a layer change…), a recording's start, the painter's view (when the player follows it) and, with the toolbar
+     * and the panels (`ui`), each tap and value. @returns {[number, number][]} [t, hold]
+     */
+    _activity(ui) {
+        const out = [[0, SKIP_HOLD]];
+        for (const s of this.engine.segments) {
+            out.push([s.offset, SKIP_HOLD]);
+            for (const e of s.ops) out.push([s.offset + e.t, SKIP_HOLD]);
+        }
+        for (const e of (this.track ? this.track.events : [])) {
+            if (e[1] === 'v' ? this.follow : e[1] === 'u' && ui) out.push([e[0], e[1] === 'u' ? SKIP_HOLD_UI : SKIP_HOLD]);
+        }
+        return out;
+    }
+
     /** Leaves the player; the canvas keeps the recording's frame, not as a painting to save. */
     close() {
         if (!this.engine) return;
@@ -770,10 +823,11 @@ export class RecordingPlayer {
 
     /**
      * Draws a video frame into `out` (sized here): what the player shows on this screen, the painting as placed
-     * there and, for a recording with the painter's toolbar and panels, those (VideoOverlay); with the caption.
+     * there and, for a recording with the painter's toolbar and panels, those (VideoOverlay) with the caption,
+     * unless `ui` is false.
      * @returns fn(t), with .ready (a promise: the panels' images are loaded) and .dispose()
      */
-    _videoFrame(out, canvas) {
+    _videoFrame(out, canvas, { ui = true } = {}) {
         const track = this.track, device = this.app.device, dpr = window.devicePixelRatio || 1;
         const k = dpr * Math.min(1, VIDEO_MAX_SIDE / (Math.max(window.innerWidth, window.innerHeight) * dpr));
         const W = Math.max(2, Math.round(window.innerWidth * k / 2) * 2), H = Math.max(2, Math.round(window.innerHeight * k / 2) * 2);
@@ -781,7 +835,7 @@ export class RecordingPlayer {
         out.height = H;
         const ctx = out.getContext('2d');
         const ground = getComputedStyle(document.getElementById('mainframe') || document.body).backgroundColor || '#151515';
-        const overlay = track && track.hasUI ? new VideoOverlay(this, W, H, k) : null;
+        const overlay = ui && track && track.hasUI ? new VideoOverlay(this, W, H, k) : null;
         const frame = (t) => {
             ctx.setTransform(1, 0, 0, 1, 0, 0);
             ctx.globalAlpha = 1;
@@ -798,7 +852,7 @@ export class RecordingPlayer {
             ctx.drawImage(canvas, -cw / 2, -ch / 2, cw, ch);
             ctx.setTransform(1, 0, 0, 1, 0, 0);
             if (overlay) overlay.draw(ctx);
-            const cap = track && track.caption(t);
+            const cap = ui && track && track.caption(t);
             if (cap) {
                 const fs = Math.max(14, Math.round(H / 28)), pad = Math.round(fs * 0.6), sw = cap.color ? fs : 0;
                 ctx.font = fs + 'px sans-serif';
@@ -1115,6 +1169,7 @@ export class RecordingPlayer {
 
     _exit() {
         const device = this.app.device;
+        this._closeVideoOptions();
         for (const a of this._audios || []) {
             if (!a || !a.el) continue;
             a.el.pause();
@@ -1216,7 +1271,11 @@ export class RecordingPlayer {
         slider.addEventListener('input', () => this.seek(Number(slider.value)));
         slider.addEventListener('change', () => { release(); this.seek(Number(slider.value)); });
         fork.addEventListener('click', () => { this.forkHere(); });
-        exp.addEventListener('click', () => { if (this._export) this.cancelExport(); else this.exportAndSave(); });
+        exp.addEventListener('click', () => {
+            if (this._export) this.cancelExport();
+            else if (this._options) this._closeVideoOptions();
+            else this.exportAndSave();
+        });
         close.addEventListener('click', () => this.close());
         view.addEventListener('click', () => this.setFollow(!this.follow));
 
@@ -1226,19 +1285,77 @@ export class RecordingPlayer {
         host.appendChild(bar);
     }
 
-    /** Export video from the bar: makes the video, then downloads it. */
+    /** Export video from the bar: asks for the video's options, makes it, then downloads it. */
     async exportAndSave() {
         if (!this.engine || this._export) return;
+        const options = await this._askVideoOptions();
+        if (!options || !this.engine || this._export) return;
         const name = ((this.recording && this.recording.header.name) || 'recording').replace(/[\\/:*?"<>|]+/g, '_');
         try {
             const blob = await this.exportVideo((f) => {
                 if (this.el) this.el.time.textContent = 'Making the video… ' + Math.round(f * 100) + '%';
-            });
+            }, options);
             utils.saveAs(blob, name + (/mp4/.test(blob.type) ? '.mp4' : '.webm'));
         } catch (e) {
             if (e && e.name === 'AbortError') toast('The video was cancelled.');
             else toast(describeError(e), { kind: 'error' });
         }
+    }
+
+    /**
+     * The video's options, in a sheet over the bar: the painter's toolbar, panels and captions (a recording that
+     * has them), and pauses skipped. @returns {Promise<{ui: boolean, skipPauses: boolean}|null>} null: cancelled
+     */
+    _askVideoOptions() {
+        this._closeVideoOptions();
+        const choice = this.exportChoice, voice = !!(this._audios && this._audios.some(Boolean));
+        const sheet = document.createElement('div');
+        sheet.id = 'player-video-options';
+        sheet.className = 'player-video-options';
+        sheet.setAttribute('role', 'dialog');
+        sheet.setAttribute('aria-label', 'Video');
+        const option = (id, text, checked) => {
+            const label = document.createElement('label');
+            const box = document.createElement('input');
+            box.type = 'checkbox';
+            box.id = id;
+            box.checked = checked;
+            label.append(box, text);
+            sheet.appendChild(label);
+            return box;
+        };
+        const ui = this.track && this.track.hasUI ? option('player-video-ui', 'Show the toolbar, panels and captions', choice.ui) : null;
+        const skip = option('player-video-skip', voice ? 'Skip pauses (leaves out the voice)' : 'Skip pauses', choice.skipPauses);
+        const row = document.createElement('div');
+        row.className = 'player-video-options-row';
+        const cancel = this._button('player-video-cancel', 'player-text-btn', 'Cancel', 'Cancel');
+        const make = this._button('player-video-make', 'player-text-btn player-text-btn-primary', 'Make the video', 'Make the video');
+        row.append(cancel, make);
+        sheet.appendChild(row);
+        (document.getElementById('mainframe') || document.body).appendChild(sheet);
+        return new Promise((resolve) => {
+            const done = (options) => {
+                if (this._options !== opened) return;
+                this._options = null;
+                document.removeEventListener('keydown', onKey, true);
+                sheet.remove();
+                resolve(options);
+            };
+            const onKey = (e) => { if (e.key === 'Escape') { e.stopPropagation(); done(null); } };
+            document.addEventListener('keydown', onKey, true);
+            cancel.addEventListener('click', () => done(null));
+            make.addEventListener('click', () => {
+                this.exportChoice = { ui: ui ? ui.checked : choice.ui, skipPauses: skip.checked };
+                done({ ui: ui ? ui.checked : true, skipPauses: skip.checked });
+            });
+            const opened = this._options = { cancel: () => done(null) };
+            make.focus();
+        });
+    }
+
+    /** Closes the video options sheet, if it shows, as cancelled. */
+    _closeVideoOptions() {
+        if (this._options) this._options.cancel();
     }
 
     _render() {

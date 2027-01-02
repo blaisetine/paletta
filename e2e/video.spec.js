@@ -3,7 +3,8 @@
 // compared with a screenshot of the page at the same moment.
 //   The panels painted from the page: Chromium and WebKit (the engine of Safari on iPad, where the canvas must
 //   also stay clean for a video to be recorded from it).
-//   A recording's video: Chromium (Playwright's WebKit on Linux records no video: it has no MediaRecorder).
+//   A recording's video, and its options (the toolbar and panels left out, pauses skipped): Chromium (Playwright's
+//   WebKit on Linux records no video: it has no MediaRecorder).
 //   The toolbar painted again in part: Chromium (Playwright's WebKit saves no recording to open in the player).
 import { test, expect } from '@playwright/test';
 import { writeFileSync } from 'fs';
@@ -76,10 +77,8 @@ const compare = (page, screen, frame, ids) => page.evaluate(async ({ screen, fra
 
 // The frame the video would have now (the player's own frame drawing); `bare`: without the toolbar and panels.
 const frameNow = (page, bare = false) => page.evaluate(async (bare) => {
-  const pl = app.gallery.player, out = document.createElement('canvas'), track = pl.track, hasUI = track.hasUI;
-  if (bare) track.hasUI = false;
-  const f = pl._videoFrame(out, app.device.getCanvas());
-  track.hasUI = hasUI;
+  const pl = app.gallery.player, out = document.createElement('canvas');
+  const f = pl._videoFrame(out, app.device.getCanvas(), { ui: !bare });
   await f.ready;
   f(pl.time);
   f(pl.time);                           // a second frame: the layers painted once are reused
@@ -291,5 +290,80 @@ test('a video shows the toolbar and the panels as the player shows them', async 
   const screen = (await page.screenshot()).toString('base64');
   const during = await compare(page, screen, exported.shot, ['toolPopover']);
   expect(during.toolPopover).toBeLessThan(MAX_DIFF);
+  expect(errors).toEqual([]);
+});
+
+test('Export video asks for its options: the toolbar and panels left out, pauses skipped make a shorter video', async ({ page, browserName }) => {
+  test.skip(browserName === 'webkit', 'no MediaRecorder in Playwright\'s WebKit on Linux');
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  await openPainting(page);
+  const box = await page.locator('#canvas').boundingBox();
+  const stroke = async (y) => {
+    await page.mouse.move(box.x + 240, box.y + y);
+    await page.mouse.down();
+    await page.mouse.move(box.x + 360, box.y + y + 40, { steps: 12 });
+    await page.mouse.up();
+  };
+  await tap(page, 'toolbar-record');
+  await page.locator('#collab-rec-start').click();
+  await expect(page.locator('#collab-canvas-status')).toHaveText('Recording your canvas');
+  await stroke(240);
+  await page.waitForTimeout(6000);                                      // a pause
+  await stroke(320);
+  await tap(page, 'toolbar-record');
+  await expect.poll(() => page.evaluate(() => !!document.querySelector('.toast button')), { timeout: 20000 }).toBe(true);
+  await page.locator('.toast button', { hasText: 'Open' }).click();
+  await expect.poll(() => page.evaluate(() => !!(app.gallery.player && app.gallery.player.isOpen)), { timeout: 20000 }).toBe(true);
+
+  // the sheet: the toolbar and panels shown, pauses kept, as the defaults; Cancel makes no video
+  const asked = await page.evaluate(() => {
+    const pl = app.gallery.player, calls = [];
+    pl.exportVideo = async (progress, options) => { calls.push(options); return new Blob([]); };
+    window.__calls = calls;
+    return pl.track.hasUI;
+  });
+  expect(asked).toBe(true);
+  await page.locator('#player-export').click();
+  await expect(page.locator('#player-video-options')).toBeVisible();
+  await expect(page.locator('#player-video-ui')).toBeChecked();
+  await expect(page.locator('#player-video-skip')).not.toBeChecked();
+  await page.locator('#player-video-cancel').click();
+  await expect(page.locator('#player-video-options')).toHaveCount(0);
+  await page.locator('#player-export').click();
+  await page.locator('#player-video-ui').uncheck();
+  await page.locator('#player-video-skip').check();
+  const download = page.waitForEvent('download');
+  await page.locator('#player-video-make').click();
+  await download;
+  expect(await page.evaluate(() => window.__calls)).toEqual([{ ui: false, skipPauses: true }]);
+  await page.locator('#player-export').click();                        // the choice is kept
+  await expect(page.locator('#player-video-ui')).not.toBeChecked();
+  await expect(page.locator('#player-video-skip')).toBeChecked();
+  await page.keyboard.press('Escape');
+  await expect(page.locator('#player-video-options')).toHaveCount(0);
+
+  // the video itself: no toolbar painted into it, and the pause left out (it is made in real time)
+  const made = await page.evaluate(async () => {
+    const pl = app.gallery.player, orig = pl._videoFrame.bind(pl);
+    delete pl.exportVideo;
+    let overlay = 'not made';
+    pl._videoFrame = (out, canvas, options) => {
+      const f = orig(out, canvas, options);
+      const g = (t) => { f(t); overlay = f.stats(); };
+      g.ready = f.ready;
+      g.dispose = f.dispose;
+      return g;
+    };
+    const t0 = performance.now();
+    const blob = await pl.exportVideo(() => {}, { ui: false, skipPauses: true });
+    pl._videoFrame = orig;
+    return { size: blob.size, ms: performance.now() - t0, duration: pl.duration, overlay };
+  });
+  console.log(JSON.stringify(made));
+  expect(made.size).toBeGreaterThan(1000);
+  expect(made.overlay, 'no toolbar and panels painted').toBe(null);
+  expect(made.duration).toBeGreaterThan(6000);
+  expect(made.ms, 'the video made without the pause').toBeLessThan(made.duration - 3000);
   expect(errors).toEqual([]);
 });

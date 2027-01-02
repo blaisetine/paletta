@@ -10,7 +10,7 @@ import { SyncPeer, documentHash } from '../js/collab/sync.js';
 import { LayerActions } from '../js/collab/layerActions.js';
 import { encodeProject } from '../js/projectFile.js';
 import { RecordingWriter, readRecording } from '../js/recording/recordingFile.js';
-import { ReplayEngine, RecordingPlayer, EventTrack } from '../js/recording/player.js';
+import { ReplayEngine, RecordingPlayer, EventTrack, skipPauses } from '../js/recording/player.js';
 import { SnapshotRecorder, restoreSnapshots } from '../js/recording/snapshots.js';
 import { preroll } from '../js/recording/preroll.js';
 import { TouchEvent } from '../js/touch.js';
@@ -568,5 +568,22 @@ describe('a recording in segments (sittings)', () => {
     expect(track.caption().text).toMatch(/changed between/);
     track.advance(150);                                 // back: from the first segment's start again
     expect([track.tool, track.color]).toEqual([4, 0x778899]);
+  });
+});
+
+describe('a video skipping pauses', () => {
+  it('keeps each change with its hold, cuts the time between, and always ends at the end', () => {
+    // changes at 0 (held 1 s), 1.5 s (1 s), 10 s (1.5 s: a tap); the recording ends at 30 s
+    const cut = skipPauses([[10000, 1500], [0, 1000], [1500, 1000]], 30000);
+    expect(cut.duration).toBe(1000 + 1000 + 1500);
+    expect([0, 500, 1000, 1500, 2000, 2400, 2500, 3000, 3500].map(cut.at))
+      .toEqual([0, 500, 1500, 2000, 10000, 10400, 10500, 11000, 30000]);     // (at a cut: the part after it)
+    // holds that overlap keep the time between (no cut shorter than a hold)
+    const near = skipPauses([[0, 1000], [800, 1000], [1700, 1000]], 2700);
+    expect(near.duration).toBe(2700);
+    expect(near.at(1234)).toBe(1234);
+    // nothing changes: only the end
+    expect(skipPauses([], 5000).duration).toBe(0);
+    expect(skipPauses([], 5000).at(0)).toBe(5000);
   });
 });
