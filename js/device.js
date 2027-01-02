@@ -10,6 +10,7 @@ import { encodeProject, decodeProject } from './projectFile.js';
 import { mixPaintF, mixLightF } from './rendering/pigment.js';
 import { discMask, tipMask, tipAngle, tipHalves, TIP_DOWN, TIP_COS, TIP_SIN, TIP_SHAPES } from './rendering/brushMask.js';
 import { grainTile, grainFill, grainRows, GRAIN_STAGGER } from './rendering/grain.js';
+import { blendWeights } from './rendering/blending.js';
 import { defaultValues, findPreset, DEFAULT_PRESET } from './tools/presets.js';
 
 //--
@@ -249,7 +250,7 @@ var TIP_SMOOTH = 6;
 // fields are swapped in as a block (see withContext), so the rasterizers read them as plain fields.
 // The local painter's state lives in the device; another painter's (collaborative painting) in a
 // context made by createStrokeContext.
-var CONTEXT_FIELDS = ['paintTool', '__draw', 'brushColor', 'pencilColor', 'texture', 'mixing', '__mix', 'loading', 'knifePickup', 'dabSpacing',
+var CONTEXT_FIELDS = ['paintTool', '__draw', 'brushColor', 'pencilColor', 'texture', 'mixing', '__mix', 'blending', 'blendWeights', 'knifePickup', 'dabSpacing',
                       'maxBrushSize', 'brushBuffers', 'brushSpans', 'cbrushBuffer', 'cbrushBufferP', 'knifeBuffer',
                       'knifeBufferP', 'cbrushSize', 'knifeSize', 'last_x', 'last_y', 'last_frac', 'last_brushSize',
                       'resetBrushColor', 'strokePicked', 'pickup', 'prevCoords', 'prevBrushSize', 'prevOpacity', 'dabCarry',
@@ -260,7 +261,7 @@ var CONTEXT_FIELDS = ['paintTool', '__draw', 'brushColor', 'pencilColor', 'textu
 //   SAMPLE x y size opacity   a pointer sample in canvas Q16, dab size in px, opacity in Q15; the first
 //                             of a stroke places the brush, later ones draw a segment to it
 //   CLEAN size                the brush was cleaned (to the brush colour) for a dab of this size
-//   STATE tool color mixing loading pencilColor grain edge tip   the painter changed tool, colour, mixing,
+//   STATE tool color mixing blending pencilColor grain edge tip   the painter changed tool, colour, mixing,
 //                             blending, pencil, grain, edge or tip during the stroke (mixing: 0 paint, 1 light;
 //                             colours in the device's internal byte order; grain and edge in percent, the
 //                             tool's; tip a rendering/brushMask.js Tip)
@@ -318,9 +319,10 @@ var Device = function () {
     this.brushColor = 0x0;
     this.pencilColor = 0x0; // the pencil's graphite, apart from the brush colour (internal byte order)
     this.texture = null;    // the current tool's {grain, edge, tip} when any is not 0, else null
-    this.loading = Globals.DEFAULT_BRUSH_LOAD;
     this.autoClean = false; // the brush is cleaned as each of its strokes ends (its preset's)
     this.maxBrushSize = utils.ceilE(Globals.MAX_BRUSH_SIZE * window.devicePixelRatio);
+    this.blending = Globals.DEFAULT_BLENDING;   // percent (rendering/blending.js)
+    this.blendWeights = blendWeights(this.blending, this.maxBrushSize);     // its pickup weight per dab size
     //--
     this.isStrokeStart = false;
     this.eyeDropperTimeoutID = null;
@@ -865,14 +867,22 @@ Device.prototype.setMixing = function (mode) {
     this.__sinkState();
 };
 
-// How much of the paint under the brush it takes up per newly covered pixel, in percent.
+// How quickly the brush takes on the colours it crosses, for its size: 0 to 100 (rendering/blending.js).
 Device.prototype.setBlending = function (percent) {
     //--
     percent = Math.max(0, Math.min(percent, 100));
-    this.loading = Math.round(percent * 0x10000 / 100);
+    this.__useBlending(percent);
     this.__sinkState();
     if (app.presets) {
         app.presets.edited(PaintTool.BRUSH, 'blending', percent);
+    }
+};
+
+Device.prototype.__useBlending = function (percent) {
+    //--
+    if (percent !== this.blending) {
+        this.blending = percent;
+        this.blendWeights = blendWeights(percent, this.maxBrushSize);
     }
 };
 
@@ -1331,7 +1341,7 @@ Device.prototype.__dabTextured = function (cx, cy, brushSize, opacity) {
     var stencilBuffer = this.stencilBuffer;
     var stagingBuffer = this.stagingBuffer;
     var aaBuffer      = this.aaBuffer;
-    var loading       = this.loading;
+    var pickW         = this.blendWeights[brushSize] / 255;     // the pickup weight per unit of alpha
     var mix           = this.__mix;
     var picked        = this.strokePicked;
     var clean         = this.brushColor & 0xffffff;     // the clean brush's colour (see __cleanBrush)
@@ -1578,7 +1588,7 @@ Device.prototype.__dabTextured = function (cx, cy, brushSize, opacity) {
                     var dstColorA = dstColor >>> 24; // Unsigned shift!
                     if (dstColorA != 0) {
                         var under = (dstColorA == 255) ? (dstColor & 0xffffff) : unpremultiply(dstColor, dstColorA);
-                        pickUp(cbrushBuffer, ci, under, dstColorA * loading / 16711680, mix);
+                        pickUp(cbrushBuffer, ci, under, dstColorA * pickW, mix);
                         if (!picked && soiled(cbrushBuffer, ci, clean)) {
                             picked = this.strokePicked = true;
                         }
@@ -1642,7 +1652,7 @@ Device.prototype.__dab = function (cx, cy, brushSize, opacity, knife) {
     var stagingBuffer = this.stagingBuffer;
     var brushBuffer   = this.brushBuffers[brushSize-1];
     var aaBuffer      = this.aaBuffer;
-    var loading       = this.loading;
+    var pickW         = this.blendWeights[brushSize] / 255;     // the pickup weight per unit of alpha
     var mix           = this.__mix;
     var picked        = this.strokePicked;
     var clean         = this.brushColor & 0xffffff;     // the clean brush's colour (see __cleanBrush)
@@ -1874,7 +1884,7 @@ Device.prototype.__dab = function (cx, cy, brushSize, opacity, knife) {
                         }
                         cbrushBuffer[ci + 3] = m;
                     } else if (dstColorA != 0) {
-                        pickUp(cbrushBuffer, ci, under, dstColorA * loading / 16711680, mix);
+                        pickUp(cbrushBuffer, ci, under, dstColorA * pickW, mix);
                         if (!picked && soiled(cbrushBuffer, ci, clean)) {
                             picked = this.strokePicked = true;
                         }
@@ -2734,7 +2744,7 @@ Device.prototype.__strokeState = function () {
     var fp = (this.paintTool == PaintTool.BRUSH && this.resetBrushColor) ? null : this.__footprint();
     var t = this.texture;
     return { tool: this.paintTool, color: this.brushColor, pencilColor: this.pencilColor, mixing: (this.mixing == 'light') ? 1 : 0,
-             loading: this.loading, grain: t ? t.grain : 0, edge: t ? t.edge : 0, tip: t ? t.tip : 0, knifePickup: this.knifePickup,
+             blending: this.blending, grain: t ? t.grain : 0, edge: t ? t.edge : 0, tip: t ? t.tip : 0, knifePickup: this.knifePickup,
              dabSpacing: this.dabSpacing, brushSize: this.cbrushSize, brushFootprint: fp };
 };
 
@@ -2753,7 +2763,7 @@ Device.prototype.__sinkState = function () {
     //--
     if (this.painters.sinking && this.painters.current === this.painters.local) {
         var t = this.texture;
-        this.painters.sink.events([StrokeEvent.STATE, this.paintTool, this.brushColor, (this.mixing == 'light') ? 1 : 0, this.loading,
+        this.painters.sink.events([StrokeEvent.STATE, this.paintTool, this.brushColor, (this.mixing == 'light') ? 1 : 0, this.blending,
                                    this.pencilColor, t ? t.grain : 0, t ? t.edge : 0, t ? t.tip : 0]);
     }
 };
@@ -2810,7 +2820,8 @@ Device.prototype.createStrokeContext = function (maxBrushSize) {
     ctx.texture = null;
     ctx.mixing = 'paint';
     ctx.__mix = mixPaintF;
-    ctx.loading = Globals.DEFAULT_BRUSH_LOAD;
+    ctx.blending = Globals.DEFAULT_BLENDING;
+    ctx.blendWeights = blendWeights(ctx.blending, maxBrushSize);
     ctx.knifePickup = KNIFE_PICKUP;
     ctx.dabSpacing = true;
     ctx.cbrushSize = 0;
@@ -2895,7 +2906,7 @@ Device.prototype.remoteBegin = function (ctx, state, layer) {
         if (this.recorder.active) {
             this.__commitStroke();
         }
-        this.__applyState(state.tool, state.color, state.mixing, state.loading, state.pencilColor, state.grain, state.edge, state.tip);
+        this.__applyState(state.tool, state.color, state.mixing, state.blending, state.pencilColor, state.grain, state.edge, state.tip);
         this.knifePickup = state.knifePickup;
         this.dabSpacing = state.dabSpacing;
         // the brush as the stroke began (none: it is cleaned at the first sample)
@@ -2909,7 +2920,7 @@ Device.prototype.remoteBegin = function (ctx, state, layer) {
     ctx.remoteLayer = layer;                            // its layer until its first sample places the brush
 };
 
-Device.prototype.__applyState = function (tool, color, mixing, loading, pencilColor, grain, edge, tip) {
+Device.prototype.__applyState = function (tool, color, mixing, blending, pencilColor, grain, edge, tip) {
     //--
     this.paintTool = tool;
     this.__useTool(tool, { grain: grain, edge: edge, tip: tip });
@@ -2917,7 +2928,7 @@ Device.prototype.__applyState = function (tool, color, mixing, loading, pencilCo
     this.pencilColor = pencilColor;
     this.mixing = mixing ? 'light' : 'paint';
     this.__mix = mixing ? mixLightF : mixPaintF;
-    this.loading = loading;
+    this.__useBlending(blending);
 };
 
 Device.prototype.remoteEvents = function (ctx, events) {

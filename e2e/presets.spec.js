@@ -23,7 +23,7 @@ const chip = (page, name) => page.locator('#toolPopover-kind-chips button', { ha
 const chips = (page) => page.locator('#toolPopover-kind-chips button');
 const values = (page, tool) => page.evaluate((t) => {
   const d = app.device;
-  return { size: d.getBrushSize(t), opacity: d.getBrushOpacity(t), pressure: d.getPressureSize(t), loading: d.loading };
+  return { size: d.getBrushSize(t), opacity: d.getBrushOpacity(t), pressure: d.getPressureSize(t), blending: d.blending };
 }, tool);
 
 // Mouse strokes on the canvas, in canvas px.
@@ -57,7 +57,7 @@ test.describe('presets', () => {
     await expect(page.locator('#toolPopover-kinds-legend')).toHaveText('Brushes');
     await expect(chips(page)).toHaveText(['Round', 'Flat', 'Filbert', 'Blender', 'Detail', 'Dry']);
     await expect(chip(page, 'Round')).toHaveAttribute('aria-pressed', 'true');
-    await expect(page.locator('#toolPopover-blending-value')).toHaveValue('2.5');
+    await expect(page.locator('#toolPopover-blending-value')).toHaveValue('48');
     await expect(page.locator('#toolPopover-pressure-value')).toHaveValue('100');
     await expect(page.locator('#toolPopover-reset')).toBeDisabled();
 
@@ -65,7 +65,7 @@ test.describe('presets', () => {
     await page.evaluate(() => { app.device.resetBrushColor = false; });
     await chip(page, 'Flat').click();
     await expect(page.locator('#toolPopover-size-value')).toHaveValue('32');
-    expect(await values(page, 0)).toEqual({ size: 32, opacity: 100, pressure: 50, loading: 1638 });
+    expect(await values(page, 0)).toEqual({ size: 32, opacity: 100, pressure: 50, blending: 52.5 });
     expect(await page.evaluate(() => app.device.resetBrushColor)).toBe(true);
     await expect(page.locator('#toolPopover-pressure-value')).toHaveValue('50');
 
@@ -75,19 +75,19 @@ test.describe('presets', () => {
     await expect(chip(page, 'Flat')).toHaveAttribute('data-modified', 'true');
     await expect(page.locator('#toolPopover-reset')).toBeEnabled();
     await expect(page.locator('#toolPopover-reset')).toHaveText('Reset Flat');
-    expect(await values(page, 0)).toEqual({ size: 16, opacity: 100, pressure: 50, loading: 16384 });
+    expect(await values(page, 0)).toEqual({ size: 16, opacity: 100, pressure: 50, blending: 25 });
 
     // Round as it was; back to Flat as it was left
     await chip(page, 'Round').click();
-    expect(await values(page, 0)).toEqual({ size: 24, opacity: 100, pressure: 100, loading: 1638 });
+    expect(await values(page, 0)).toEqual({ size: 24, opacity: 100, pressure: 100, blending: 48 });
     await expect(chip(page, 'Round')).toHaveAttribute('data-modified', 'false');
     await expect(chip(page, 'Flat')).toHaveAttribute('data-modified', 'true');
     await chip(page, 'Flat').click();
-    expect(await values(page, 0)).toEqual({ size: 16, opacity: 100, pressure: 50, loading: 16384 });
+    expect(await values(page, 0)).toEqual({ size: 16, opacity: 100, pressure: 50, blending: 25 });
 
     // Reset: Flat's defaults, no dot
     await page.locator('#toolPopover-reset').click();
-    expect(await values(page, 0)).toEqual({ size: 32, opacity: 100, pressure: 50, loading: 1638 });
+    expect(await values(page, 0)).toEqual({ size: 32, opacity: 100, pressure: 50, blending: 52.5 });
     await expect(chip(page, 'Flat')).toHaveAttribute('data-modified', 'false');
     await expect(page.locator('#toolPopover-reset')).toBeDisabled();
     await expect(page.locator('#toolPopover-size-value')).toHaveValue('32');
@@ -121,7 +121,7 @@ test.describe('presets', () => {
     await page.waitForFunction(() => window.app && window.app.started);
     expect(await page.evaluate(() => app.presets.toJSON())).toEqual({ 0: { selected: 'flat', edits: { flat: { size: 20 } } },
                                                                       1: { selected: '6b', edits: { '6b': { opacity: 50 } } } });
-    expect(await values(page, 0)).toEqual({ size: 20, opacity: 100, pressure: 50, loading: 1638 });
+    expect(await values(page, 0)).toEqual({ size: 20, opacity: 100, pressure: 50, blending: 52.5 });
     expect(await values(page, 1)).toMatchObject({ size: 6, opacity: 50, pressure: 100 });
     expect(await page.evaluate(() => app.device.getPencilColor())).toBe(0x1e1e22);
     await page.evaluate(() => { app.gallery.open(); app.gallery.__newProject(); });
@@ -132,7 +132,7 @@ test.describe('presets', () => {
     await expect(chip(page, 'Flat')).toHaveAttribute('data-modified', 'true');
   });
 
-  test('blending is the brush preset\'s: Low by default; High applies at once, takes up the blue sooner, and is remembered', async ({ page }) => {
+  test('blending is the brush preset\'s: 48 by default; 90 applies at once, takes up the blue sooner, and is remembered', async ({ page }) => {
     // a yellow stroke from blank canvas into a blue band; how far into the band it stays more yellow than blue
     const reach = () => page.evaluate(() => {
       const d = app.device, canvas = d.canvas, r = canvas.getBoundingClientRect(), s = d.cvTransform.s;
@@ -154,24 +154,24 @@ test.describe('presets', () => {
       return x - 200;
     });
     await tap(page, 'toolbar-brushTool');
-    await expect(page.locator('#toolPopover-blending-value')).toHaveValue('2.5');
+    await expect(page.locator('#toolPopover-blending-value')).toHaveValue('48');
     await page.locator('#toolPopover-close').click();
     const low = await reach();
     await tap(page, 'toolbar-brushTool');
-    await page.locator('#toolPopover-blending-slider').fill('25');
+    await page.locator('#toolPopover-blending-slider').fill('90');
     await page.locator('#toolPopover-close').click();
-    expect(await page.evaluate(() => app.device.loading)).toBe(16384);
+    expect(await page.evaluate(() => app.device.blending)).toBe(90);
     await page.evaluate(() => { app.gallery.open(); app.gallery.__newProject(); });
     const high = await reach();
     expect(high, `low ${low}, high ${high}`).toBeLessThan(low);
 
     await page.waitForTimeout(800);                          // writes are debounced
     await openPainting(page);
-    expect(await page.evaluate(() => [app.device.loading, app.presets.toJSON()[0]]))
-      .toEqual([16384, { selected: 'round', edits: { round: { size: 40, blending: 25 } } }]);
+    expect(await page.evaluate(() => [app.device.blending, app.presets.toJSON()[0]]))
+      .toEqual([90, { selected: 'round', edits: { round: { size: 40, blending: 90 } } }]);
     await tap(page, 'toolbar-brushTool');
-    await expect(page.locator('#toolPopover-blending-value')).toHaveValue('25');
-    await expect(page.locator('#toolPopover-blending-slider')).toHaveValue('25');
+    await expect(page.locator('#toolPopover-blending-value')).toHaveValue('90');
+    await expect(page.locator('#toolPopover-blending-slider')).toHaveValue('90');
   });
 
   test('auto clean is the brush preset\'s: off by default; on, a stroke through red leaves the brush clean and Clean brush off; Reset, a reload', async ({ page }) => {

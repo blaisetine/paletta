@@ -66,7 +66,7 @@ ToolPopover.prototype.init = function () {
     this.attrs = [
         this.__bindAttr('size', 1, Globals.MAX_BRUSH_SIZE, function (v) { that.setSize(v); }, sizeToSlider, sliderToSize),
         this.__bindAttr('opacity', 0, 100, function (v) { that.setOpacity(v); }),
-        this.__bindAttr('blending', 0, 25, setter(function (v) { app.device.setBlending(v); })),
+        this.__bindAttr('blending', 0, 100, setter(function (v) { app.device.setBlending(v); })),
         this.__bindAttr('pressure', 0, 100, setter(function (v) { app.device.setPressureSize(that.paintTool, v); })),
         this.__bindAttr('grain', 0, 100, setter(function (v) { app.device.setGrain(that.paintTool, v); })),
         this.__bindAttr('edge', 0, 100, setter(function (v) { app.device.setEdge(that.paintTool, v); })),

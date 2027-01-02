@@ -25,6 +25,9 @@ const N = BANDS;
 const T0 = T[0], T1 = T[1], T2 = T[2];
 const { cyan, magenta, yellow, red, green, blue } = BASIS;
 const TOLERANCE = 0.25;                     // in 8-bit codes along the path: half the final rounding
+// the continuous mix's, also at most this fraction of the move: a brush's many small pickups add up, and so
+// would a miss of a quarter code on each (a wide brush at a low Blending moves about a code per pixel)
+const TOLERANCE_F = 0.01;
 
 // The code at the start of each of 4096 equal cells of [0, 1]: a cell holds at most one rounding
 // threshold, so the walk in toCode takes at most one step.
@@ -166,13 +169,14 @@ const lightModel = {
 };
 
 /**
- * Moves colour a towards colour b along the model's path by the fraction t of their code distance.
- * @param {Model} model @param {number} a @param {number} b @param {number} t
+ * Moves colour a towards colour b along the model's path by the fraction t of their code distance, to
+ * within `tolerance` codes. @param {Model} model @param {number} a @param {number} b @param {number} t
+ * @param {number} [tolerance]
  */
-function solve(model, a, b, t) {
+function solve(model, a, b, t, tolerance = TOLERANCE) {
     const ar = a & 0xff, ag = (a >> 8) & 0xff, ab = (a >> 16) & 0xff;
     const dr = (b & 0xff) - ar, dg = ((b >> 8) & 0xff) - ag, db = ((b >> 16) & 0xff) - ab;
-    const invD = 1 / Math.sqrt(dr * dr + dg * dg + db * db), tol = TOLERANCE * invD;
+    const invD = 1 / Math.sqrt(dr * dr + dg * dg + db * db), tol = tolerance * invD;
     if (t < tol) return a;                  // a itself is within the tolerance
     model.prepare(a, b);
     // Illinois on [0, 1]: the miss is -t at 0 and 1 - t at 1
@@ -225,19 +229,13 @@ export function mixPaint(a, b, t) { return mix(paintModel, paintMemo, a, b, t); 
 export function mixLight(a, b, t) { return mix(lightModel, lightMemo, a, b, t); }
 
 /**
- * The same move as solve, as continuous codes in out[0..2] (R, G, B), not rounded. A move of less
- * than the solve's tolerance follows the straight line in code space, where the path is straight.
+ * The same move as solve, as continuous codes in out[0..2] (R, G, B), not rounded; a small move to within
+ * the fraction TOLERANCE_F of it.
  * @param {Model} model @param {number} a @param {number} b @param {number} t @param {Float64Array} out
  */
 function solveF(model, a, b, t, out) {
-    const ar = a & 0xff, ag = (a >> 8) & 0xff, ab = (a >> 16) & 0xff;
-    const dr = (b & 0xff) - ar, dg = ((b >> 8) & 0xff) - ag, db = ((b >> 16) & 0xff) - ab;
-    const invD = 1 / Math.sqrt(dr * dr + dg * dg + db * db), tol = TOLERANCE * invD;
-    if (t < tol) {
-        out[0] = ar + t * dr; out[1] = ag + t * dg; out[2] = ab + t * db;
-        return;
-    }
-    solve(model, a, b, t);
+    const dr = (b & 0xff) - (a & 0xff), dg = ((b >> 8) & 0xff) - ((a >> 8) & 0xff), db = ((b >> 16) & 0xff) - ((a >> 16) & 0xff);
+    solve(model, a, b, t, Math.min(TOLERANCE, TOLERANCE_F * t * Math.sqrt(dr * dr + dg * dg + db * db)));
     out[0] = codeValue(point[0]); out[1] = codeValue(point[1]); out[2] = codeValue(point[2]);
 }
 

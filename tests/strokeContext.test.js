@@ -122,7 +122,7 @@ describe('stroke capture and replay', () => {
     const tags = [];
     for (let i = 0; i < got.events.length;) { tags.push(got.events[i]); i += got.events[i] === StrokeEvent.CLEAN ? 2 : got.events[i] === StrokeEvent.STATE ? 9 : 5; }
     expect(tags).toEqual([StrokeEvent.SAMPLE, StrokeEvent.SAMPLE, StrokeEvent.STATE, StrokeEvent.SAMPLE]);
-    expect(got.events.slice(-14, -5)).toEqual([StrokeEvent.STATE, PaintTool.PENCIL, a.device.brushColor, 0, a.device.loading, 0x7e7876,
+    expect(got.events.slice(-14, -5)).toEqual([StrokeEvent.STATE, PaintTool.PENCIL, a.device.brushColor, 0, a.device.blending, 0x7e7876,
                                                50, 0, 0]);  // the HB pencil's grain, edge and (round) tip
     expect(same(a.layer.colorBuffer, b.layer.colorBuffer)).toBe(true);
   });

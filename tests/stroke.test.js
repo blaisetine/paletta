@@ -52,6 +52,7 @@ describe('smearing', () => {
     const W = 400, H = 60;
     const { device, layer } = makeDevice(1, W, H);
     device.setMixing(mixing);
+    device.setBlending(48 + 10 * Math.log2(size / 24));     // about 2.5 % per pixel at either size
     for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) layer.colorBuffer[x + y * W] = x < 100 ? 0xff0000ff : 0xffffffff;
     device.setBrushColor(0xffffff); device.cleanBrush(); device.opacity = 100;
     const pts = []; for (let x = 60; x <= 380; x += 4) pts.push([x, 30]);
@@ -101,21 +102,46 @@ describe('blending', () => {
     // how far into the band the brush stays nearer its yellow than the band's blue
     const dist = (c, d) => Math.hypot(c[0] - d[0], c[1] - d[1], c[2] - d[2]);
     const reach = (percent) => { const at = intoBlue(percent); let x = 100; while (x < 290 && dist(at(x), [255, 221, 0]) < dist(at(x), [30, 60, 200])) x++; return x - 100; };
-    const low = reach(2.5), medium = reach(10), high = reach(25);
+    const low = reach(48), medium = reach(70), high = reach(90);
     expect(low, `${low} ${medium} ${high}`).toBeGreaterThan(medium);
     expect(medium, `${low} ${medium} ${high}`).toBeGreaterThan(high);
     expect(high).toBeGreaterThan(0);
   });
 
-  it('the setting maps to the pickup weight; the default is 2.5% (the weight before the setting)', () => {
+  it('the default is the Round brush\'s 48; a value is kept within 0 to 100', () => {
     const { device } = makeDevice(1, 8, 8);
-    expect(device.loading).toBe(1638);
-    device.setBlending(2.5);
-    expect(device.loading).toBe(1638);
-    device.setBlending(25);
-    expect(device.loading).toBe(16384);
+    expect(device.blending).toBe(48);
     device.setBlending(400);
-    expect(device.loading).toBe(65536);
+    expect(device.blending).toBe(100);
+    device.setBlending(-3);
+    expect([device.blending, device.blendWeights.every((w) => w === 0)]).toEqual([0, true]);
+  });
+
+  // a clean yellow brush of `size` (CSS px) dragged across a flat blue at `dpr`, mixing like paint or light; how
+  // far into the blue (device px) the painted colour is still nearer the yellow, and the brush's width in device px
+  const halfWay = (percent, size, dpr, mixing) => {
+    const s = Math.ceil(size * dpr), W = 60 + 24 * s, H = 2 * s + 8, y0 = H >> 1, band = 20 + s;
+    const { device, layer } = makeDevice(dpr, W, H);
+    device.setMixing(mixing); device.setBlending(percent);
+    for (let y = 0; y < H; y++) for (let x = band; x < W; x++) layer.colorBuffer[x + y * W] = 0xffff0000;   // (0, 0, 255)
+    device.setBrushColor(0xffff00); device.cleanBrush(); device.opacity = 100;
+    const pts = []; for (let x = 4; x <= W - 4; x += 1) pts.push([x, y0]);
+    stroke(device, PaintTool.BRUSH, size, pts, null, 'mouse');
+    let x = band;
+    while (x < W - 4 && (layer.colorBuffer[x + y0 * W] & 255) > 127) x++;
+    return { px: x - band, s };
+  };
+
+  it('the half-way distance is the same number of brush widths at any size and screen density', () => {
+    // long enough that the front edge's first pixels do not count; the widest brushes move about a code per pixel
+    for (const mixing of ['paint', 'light']) for (const percent of [30, 40]) {
+      const runs = [];
+      for (const dpr of [1, 2]) for (const size of [8, 24, 64]) runs.push(halfWay(percent, size, dpr, mixing));
+      // in widths from where the brush's front meets the blue: the same, within a device pixel or 2 % of the distance
+      const widths = runs.map((r) => (r.px + r.s / 2) / r.s), mid = (Math.max(...widths) + Math.min(...widths)) / 2;
+      runs.forEach((r, i) => expect(Math.abs(widths[i] - mid) * r.s, `${mixing} ${percent}: ${widths.map((w) => w.toFixed(3))}`)
+        .toBeLessThanOrEqual(Math.max(1, 0.02 * r.px)));
+    }
   });
 });
 

@@ -57,7 +57,7 @@ test.describe('settings', () => {
     await page.evaluate(() => { app.gallery.open(); app.gallery.__newProject(); });
     const state = () => page.evaluate(() => ({ settings: { ...app.settings.values }, brush: app.device.getBrushSize(0), knife: app.device.getBrushSize(5),
                                                opacity: app.device.getBrushOpacity(0), knifeOpacity: app.device.getBrushOpacity(5),
-                                               loading: app.device.loading, presets: app.presets.toJSON(),
+                                               blending: app.device.blending, presets: app.presets.toJSON(),
                                                color: app.device.getBrushColor() & 0xffffff }));
     const fresh = await state();
     await page.evaluate(() => {
@@ -106,8 +106,8 @@ test.describe('settings', () => {
     await boot(page);
     expect(await page.evaluate(() => ({ brush: app.device.getBrushSize(0), opacity: app.device.getBrushOpacity(),
       color: app.device.getBrushColor() & 0xffffff, swatches: app.colorPicker.getSwatches().filter(Boolean).length,
-      curve: app.device.penCurve, penSize: app.device.pressureSize, mixing: app.device.mixing, loading: app.device.loading })))
-      .toEqual({ brush: 24, opacity: 100, color: 0, swatches: 0, curve: 1, penSize: true, mixing: 'paint', loading: 1638 });   // the medium curve and the Round brush's Low blending are the defaults
+      curve: app.device.penCurve, penSize: app.device.pressureSize, mixing: app.device.mixing, blending: app.device.blending })))
+      .toEqual({ brush: 24, opacity: 100, color: 0, swatches: 0, curve: 1, penSize: true, mixing: 'paint', blending: 48 });   // the medium curve and the Round brush's blending are the defaults
   });
 
   test('a resize refits the automatic view and keeps a zoomed one reachable; the new-painting size follows', async ({ page }) => {
@@ -206,6 +206,7 @@ test.describe('settings', () => {
       for (let y = 230; y < 370; y++) for (let x = 220; x < 580; x++) band.colorBuffer[x + y * BW] = 0xffff0000;
       band.tiles.fill(1); d.backBufferValid = false;
       d.setPaintTool(0); d.setBrushSize(0, 40); d.setBrushColor(0xffff00);          // yellow
+      d.setBlending(55.5);                                  // about 2.5 % per pixel at 40 px
       line(150, 520, 300);
       const px = d.layers[d.activeLayerIndex].colorBuffer, W = d.canvasWidth, sum = [0, 0, 0];
       for (let x = 236; x < 256; x++) { const c = px[x + 300 * W]; sum[0] += c & 255; sum[1] += (c >> 8) & 255; sum[2] += (c >> 16) & 255; }

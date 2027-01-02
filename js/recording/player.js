@@ -310,7 +310,7 @@ export class EventTrack {
         case 'size':     return { text: tool(a) + ' size ' + b };
         case 'opacity':  return { text: tool(a) + ' opacity ' + b + '%' };
         case 'mixing':   return { text: a === 'light' ? 'Mixing like light' : 'Mixing like paint' };
-        case 'blending': return { text: 'Blending ' + a + '%' };
+        case 'blending': return { text: 'Blending ' + a };
         case 'autoClean': return { text: a ? 'Auto clean on' : 'Auto clean off' };
         case 'pressureSize': return { text: tool(a) + ' pressure size ×' + (1 + b / 100) };
         case 'grain':    return { text: tool(a) + ' grain ' + (b ? b + '%' : 'off') };
