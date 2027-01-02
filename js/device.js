@@ -2496,7 +2496,7 @@ Device.prototype.__lighting = function (fresh) {
     var s = LIGHTING.get(this);
     if (!s) {
         s = { on: true, marks: new Uint8Array(0), queue: new Int32Array(0), head: 0, tail: 0, tilesX: 0,
-              request: 0, applied: -1, refade: 0 };
+              request: 0, applied: -1, refade: 0, clock: null, refadeAt: 0 };
         LIGHTING.set(this, s);
     }
     if (fresh) {
@@ -2507,7 +2507,7 @@ Device.prototype.__lighting = function (fresh) {
         var tilesX = (this.canvasWidth + 31) >> 5, n = tilesX * ((this.canvasHeight + 31) >> 5);
         s.marks = new Uint8Array(n);
         s.queue = new Int32Array(n);
-        s.head = s.tail = s.request = s.refade = 0;
+        s.head = s.tail = s.request = s.refade = s.refadeAt = 0;
         s.tilesX = tilesX;
         s.applied = -1;
     }
@@ -2670,10 +2670,17 @@ Device.prototype.__scheduleLighting = function (s) {
     s.request = window.requestIdleCallback ? window.requestIdleCallback(run, { timeout: 100 }) : setTimeout(run, 0);
 };
 
-// Settles every tile still waiting, now: what the canvas shows is then the whole lit picture.
+// Settles every tile still waiting, now: what the canvas shows is then the whole lit picture (and, on a clock of
+// its own, the relief's refade once it is due).
 Device.prototype.settleDisplay = function () {
     //--
     var s = LIGHTING.get(this);
+    if (s && s.clock && s.refadeAt && s.clock() >= s.refadeAt) {
+        s.refadeAt = 0;
+        if (this.canvasWidth && this.__reliefTexture() !== s.applied) {
+            this.relight();
+        }
+    }
     if (s && s.head !== s.tail) {
         if (s.request) {
             (window.cancelIdleCallback || clearTimeout)(s.request);
@@ -2766,11 +2773,28 @@ Device.prototype.relight = function () {
     this.__scheduleLighting(s);                     // (a slice on its way runs the new queue)
 };
 
+// The clock the relief's refade waits on: fn() in ms (a video's, while one is made: player.js), settled by
+// settleDisplay; null: the wall clock's timer.
+Device.prototype.setLightingClock = function (clock) {
+    //--
+    var s = this.__lighting(false), due = !!(s.refade || s.refadeAt);
+    clearTimeout(s.refade);
+    s.refade = s.refadeAt = 0;
+    s.clock = clock || null;
+    if (due) {
+        this.__refadeRelief();          // on the new clock
+    }
+};
+
 // A zoom that changes the relief's fade lights the painting again, once it settles.
 Device.prototype.__refadeRelief = function () {
     //--
     var s = LIGHTING.get(this);
     if (!s || !s.on || !this.doc || !this.canvasWidth || this.__reliefTexture() === s.applied) {
+        return;
+    }
+    if (s.clock) {
+        s.refadeAt = s.clock() + LIGHT_REFADE_MS;
         return;
     }
     var that = this;

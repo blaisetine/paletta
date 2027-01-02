@@ -8,7 +8,8 @@
 // RecordingPlayer: the painting screen in player mode (painting and the gallery off) with a bar: play/pause,
 // a time slider, elapsed / total, the painter's view or the whole canvas, Make a painting from here, Export
 // video (with or without the painter's toolbar and panels, with or without the pauses), Close. The audio element
-// is the clock while it plays; otherwise the wall clock.
+// is the clock while it plays; otherwise the wall clock. A video is made on a clock of its own, frame by frame
+// (videoEncode.js), or, where the browser encodes no video, recorded in real time.
 //
 // A recording with events (eventCapture.js) teaches the process: the view follows the painter's zoom,
 // rotation and panning (fitted to this window), and the toolbar (inert) shows the tool picked, the panels
@@ -24,11 +25,13 @@ import { toast, describeError } from '../ui/toast.js';
 import { track } from '../analytics.js';
 import { Presets, hasPresets, findPreset, KIND_NAMES } from '../tools/presets.js';
 import { DomPainter } from './domPaint.js';
+import { planEncoding, VideoEncoding, VoiceTimeline } from './videoEncode.js';
 
 export const PLAYER_AUTHOR = 'p';      // no recorded operation is the player's own
 const NO_HISTORY = new Proxy({}, { get: () => () => {} });
 const VIDEO_FPS = 30;
-// MP4 (H.264 + AAC) first: it plays everywhere (phones' photo apps, messaging, slides); WebM where MP4 can't be recorded
+// recorded in real time (no video encoder): MP4 (H.264 + AAC) first, as it plays everywhere (phones' photo apps,
+// messaging, slides); WebM where MP4 can't be recorded
 const VIDEO_TYPES = ['video/mp4;codecs=avc1,mp4a.40.2', 'video/mp4', 'video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm'];
 const INERT_IDS = ['toolbar', 'startButton', 'collab-session-bar'];
 const CAPTION_MS = 2500;            // a caption stays this long after what it names
@@ -680,8 +683,9 @@ export class RecordingPlayer {
     }
 
     /**
-     * Plays the recording from the start in real time into a video: what the player shows (the painting, and the
-     * painter's toolbar and panels), at 30 fps, with the audio. Cancelled by cancelExport() (rejects with an AbortError).
+     * A video of the recording from its start: what the player shows (the painting, and the painter's toolbar and
+     * panels), at 30 fps, with the voice. Made frame by frame where the browser encodes video (_encodeVideo), else
+     * recorded in real time (_recordVideo). Cancelled by cancelExport() (rejects with an AbortError).
      * Options: `ui` false leaves out the toolbar, the panels and the captions; `skipPauses` shortens each time
      * nothing shows to a moment (skipPauses()), and leaves out the voice (it would no longer match).
      * @param {(fraction: number) => void} [onProgress]
@@ -691,19 +695,76 @@ export class RecordingPlayer {
     async exportVideo(onProgress, { ui = true, skipPauses: skip = false } = {}) {
         if (!this.engine) throw new Error('No recording is open.');
         if (this._export) throw new Error('A video is already being made.');
-        const canvas = this.app.device.getCanvas();
-        const out = document.createElement('canvas');
-        if (!out.captureStream || !globalThis.MediaRecorder) throw new Error('This browser cannot make videos.');
-        this.pause();
         let cancelled = false;
         this._export = { cancel: () => { cancelled = true; } };
-        this._render();
-        await this._queue;
+        let frame = null, blob = null;
+        try {
+            const canvas = this.app.device.getCanvas();
+            const out = document.createElement('canvas');
+            const { W, H } = this._videoSize();
+            const cut = skip ? skipPauses(this._activity(ui), this.duration) : null;
+            const length = cut ? cut.duration : this.duration;
+            // the voice: each segment's audio where the segment plays
+            const parts = cut || !this._audios ? [] : this.engine.segments.map((s, k) => this._audios[k] &&
+                { start: s.offset, end: s.offset + s.duration, blob: this._audios[k].blob }).filter(Boolean);
+            const voice = parts.length ? await VoiceTimeline.open(parts) : null;
+            const plan = await planEncoding(W, H, VIDEO_FPS, voice ? voice.channels : 0);
+            const offline = !!plan && (!voice || !!plan.audio);
+            if (!offline && !(out.captureStream && globalThis.MediaRecorder)) throw new Error('This browser cannot make videos.');
+            this.pause();
+            this._render();
+            await this._queue;
+            frame = this._videoFrame(out, canvas, { ui });
+            await frame.ready;
+            const isCancelled = () => cancelled || !this.engine;
+            blob = offline ? await this._encodeVideo(frame, out, plan, { cut, length, voice, onProgress, isCancelled })
+                           : await this._recordVideo(frame, out, { cut, length, onProgress, isCancelled });
+        } finally {
+            if (frame) frame.dispose();
+            this._export = null;
+            this._render();
+        }
+        if (cancelled) throw new DOMException('The video was cancelled.', 'AbortError');
+        return blob;
+    }
 
-        const frame = this._videoFrame(out, canvas, { ui });
-        const cut = skip ? skipPauses(this._activity(ui), this.duration) : null;
-        const length = cut ? cut.duration : this.duration;
-        await frame.ready;
+    /**
+     * The video made frame by frame on its own clock: frame i shows the recording at i / 30 s of the video (the
+     * last one its end), painted, then encoded with that time, however long the painting took.
+     * @returns {Promise<Blob | null>} null: cancelled
+     */
+    async _encodeVideo(frame, out, plan, { cut, length, voice, onProgress, isCancelled }) {
+        const frames = Math.max(1, Math.ceil(length * VIDEO_FPS / 1000 - 1e-9));
+        const device = this.app.device;
+        const encoding = new VideoEncoding(plan, { frames, fps: VIDEO_FPS, voice });
+        let v = 0;                                  // the video's time
+        device.setLightingClock(() => v);
+        try {
+            await encoding.start();
+            await this.engine.seek(0);
+            for (let i = 0; i < frames; i++) {
+                if (isCancelled()) return null;
+                v = i === frames - 1 ? length : i * 1000 / VIDEO_FPS;
+                const t = cut ? cut.at(v) : v;
+                this.engine.advance(t);
+                if (this.engine.pending) await this.engine.advanceTo(t);
+                this._render();
+                frame(t, v);
+                await encoding.frame(out, i);
+                onProgress?.((i + 1) / frames);
+            }
+            return isCancelled() ? null : await encoding.finish();
+        } finally {
+            device.setLightingClock(null);
+            encoding.close();
+        }
+    }
+
+    /**
+     * The video recorded in real time (captureStream and MediaRecorder): the player plays it, the audio element
+     * as the clock while it plays. @returns {Promise<Blob>}
+     */
+    async _recordVideo(frame, out, { cut, length, onProgress, isCancelled }) {
         frame(0);
         const stream = out.captureStream(VIDEO_FPS);
         let actx = null, dst = null;
@@ -747,7 +808,7 @@ export class RecordingPlayer {
             await enter();
             await new Promise((resolve, reject) => {
                 const step = async () => {
-                    if (cancelled || !this.engine) { resolve(); return; }
+                    if (isCancelled()) { resolve(); return; }
                     if (el && !el.paused && !el.ended) {
                         v = this.engine.offset + el.currentTime * 1000;
                         base = now() - v;
@@ -776,15 +837,11 @@ export class RecordingPlayer {
                 rec.stop();
             });
         } finally {
-            frame.dispose();
             if (rec && rec.state !== 'inactive') rec.stop();
             for (const track of stream.getTracks()) track.stop();
             for (const e of els) if (e) e.pause();
             if (actx) actx.close().catch(() => {});
-            this._export = null;
-            this._render();
         }
-        if (cancelled) throw new DOMException('The video was cancelled.', 'AbortError');
         return new Blob(chunks, { type: (rec && rec.mimeType) || 'video/webm' });
     }
 
@@ -821,22 +878,29 @@ export class RecordingPlayer {
 
     // ── internals ────────────────────────────────────────────────────────────
 
+    /** A video frame's size (even, at most VIDEO_MAX_SIDE a side) and its device px a CSS px: the screen's. */
+    _videoSize() {
+        const dpr = window.devicePixelRatio || 1;
+        const k = dpr * Math.min(1, VIDEO_MAX_SIDE / (Math.max(window.innerWidth, window.innerHeight) * dpr));
+        return { W: Math.max(2, Math.round(window.innerWidth * k / 2) * 2), H: Math.max(2, Math.round(window.innerHeight * k / 2) * 2), k };
+    }
+
     /**
      * Draws a video frame into `out` (sized here): what the player shows on this screen, the painting as placed
      * there and, for a recording with the painter's toolbar and panels, those (VideoOverlay) with the caption,
      * unless `ui` is false.
-     * @returns fn(t), with .ready (a promise: the panels' images are loaded) and .dispose()
+     * @returns fn(t, v) (t: the recording's time; v: the video's, the clock of the panels' animations when given),
+     *          with .ready (a promise: the panels' images are loaded) and .dispose()
      */
     _videoFrame(out, canvas, { ui = true } = {}) {
-        const track = this.track, device = this.app.device, dpr = window.devicePixelRatio || 1;
-        const k = dpr * Math.min(1, VIDEO_MAX_SIDE / (Math.max(window.innerWidth, window.innerHeight) * dpr));
-        const W = Math.max(2, Math.round(window.innerWidth * k / 2) * 2), H = Math.max(2, Math.round(window.innerHeight * k / 2) * 2);
+        const track = this.track, device = this.app.device;
+        const { W, H, k } = this._videoSize();
         out.width = W;
         out.height = H;
         const ctx = out.getContext('2d');
         const ground = getComputedStyle(document.getElementById('mainframe') || document.body).backgroundColor || '#151515';
         const overlay = ui && track && track.hasUI ? new VideoOverlay(this, W, H, k) : null;
-        const frame = (t) => {
+        const frame = (t, v) => {
             ctx.setTransform(1, 0, 0, 1, 0, 0);
             ctx.globalAlpha = 1;
             ctx.fillStyle = ground;
@@ -851,7 +915,7 @@ export class RecordingPlayer {
             device.settleDisplay();                 // the painting's lighting finished (Device.getCanvas)
             ctx.drawImage(canvas, -cw / 2, -ch / 2, cw, ch);
             ctx.setTransform(1, 0, 0, 1, 0, 0);
-            if (overlay) overlay.draw(ctx);
+            if (overlay) overlay.draw(ctx, v);
             const cap = ui && track && track.caption(t);
             if (cap) {
                 const fs = Math.max(14, Math.round(H / 28)), pad = Math.round(fs * 0.6), sw = cap.color ? fs : 0;
@@ -920,7 +984,8 @@ export class RecordingPlayer {
             b.classList.toggle('is-selected', !!tool && w === tool);
             b.classList.toggle('is-open', track.open.has(w.buttonId) || (!!popover && w === popover));
         }
-        const t = track.t;
+        // a tap's glow, on the track's time (a video's frames come faster or slower than the wall clock)
+        const t = track.t, glows = this._glows || (this._glows = new Map());       // button → the tap's time
         for (const [at, id] of track.taps) {
             const w = tb.widgets.find(x => x.buttonId === id);
             if (!w || !w.button || t - at > TAP_MS) continue;
@@ -928,7 +993,12 @@ export class RecordingPlayer {
             b.classList.remove('player-tap');
             void b.offsetWidth;                 // starts the glow again
             b.classList.add('player-tap');
-            setTimeout(() => b.classList.remove('player-tap'), TAP_MS);
+            glows.set(b, at);
+        }
+        for (const [b, at] of glows) {
+            if (t - at <= TAP_MS && t >= at) continue;
+            b.classList.remove('player-tap');
+            glows.delete(b);
         }
     }
 
@@ -1058,6 +1128,7 @@ export class RecordingPlayer {
     _restoreToolbar() {
         const saved = this._toolbarSaved, tb = this.app.toolbar;
         this._toolbarSaved = null;
+        this._glows = null;
         if (!saved || !tb) return;
         if (tb.toolbar) tb.toolbar.style.display = saved.display;
         if (tb.pageSlider && saved.scroll !== null) tb.pageSlider.scrollTo(saved.scroll);
@@ -1389,6 +1460,7 @@ export class RecordingPlayer {
  * was painted. A DOM mutation or the player (_overlayDirty: a field's value, a scroll) tells; a tap's glow
  * repaints the toolbar while it fades, and the layer panel's thumbnails, which follow the painting, repaint
  * the panels 5 times a second. A change is painted at most 15 times a second, a panel opening or closing at once.
+ * Given the video's time, the animations and transitions in them (a tap's glow, the touch mark's) run on it.
  */
 class VideoOverlay {
     constructor(player, W, H, k) {
@@ -1420,6 +1492,7 @@ class VideoOverlay {
         this.time = 0;              // ms spent painting the layers and the longest frame's, for a measure
         this.worst = 0;
         this.paints = 0;
+        this.started = new Map();   // animation → the video's time it started at (_animate)
     }
 
     /** Loads the images, then paints the toolbar once (its icons are scaled for the frame then, not in the video). */
@@ -1430,6 +1503,26 @@ class VideoOverlay {
 
     dispose() {
         this.observer.disconnect();
+        for (const a of this.started.keys()) if (a.playState === 'paused') a.play();        // on the wall clock again
+        this.started.clear();
+    }
+
+    /**
+     * The animations and transitions of the toolbar, the panels and the touch mark at the video's time `v`: each
+     * paused, at the time since the frame it started in (as the player shows it, the wall clock being its).
+     */
+    _animate(v) {
+        const touch = this.player.el && this.player.el.touch;
+        for (const root of [this.toolbar, ...this.panels.map(p => p.el), touch]) {
+            if (!root || !root.getAnimations) continue;
+            for (const a of root.getAnimations({ subtree: true })) {
+                if (!this.started.has(a)) {
+                    this.started.set(a, v);
+                    a.pause();
+                }
+                a.currentTime = Math.max(0, v - this.started.get(a));
+            }
+        }
     }
 
     /** The device px box of `bounds` (CSS px) on `layer`, or null when nothing was painted. */
@@ -1463,8 +1556,9 @@ class VideoOverlay {
         return { x, y, w: Math.max(a.x + a.w, b.x + b.w) - x, h: Math.max(a.y + a.h, b.y + b.h) - y };
     }
 
-    draw(ctx) {
+    draw(ctx, v) {
         const player = this.player, track = player.track, painter = this.painter, base = this.base;
+        if (v !== undefined) this._animate(v);
         this._mutated(this.observer.takeRecords());          // what the player changed for this frame
         if (player._overlayDirty) {                     // a panel's value or scroll: the toolbar's changes are mutations
             player._overlayDirty = false;
