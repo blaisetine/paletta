@@ -4,6 +4,7 @@
 //   The panels painted from the page: Chromium and WebKit (the engine of Safari on iPad, where the canvas must
 //   also stay clean for a video to be recorded from it).
 //   A recording's video: Chromium (Playwright's WebKit on Linux records no video: it has no MediaRecorder).
+//   The toolbar painted again in part: Chromium (Playwright's WebKit saves no recording to open in the player).
 import { test, expect } from '@playwright/test';
 import { writeFileSync } from 'fs';
 
@@ -142,6 +143,72 @@ test('the toolbar and the panels painted from the page look as on the screen', a
   }, () => page.keyboard.press('Escape'));
   console.log(JSON.stringify(results));
   for (const name in results) for (const id in results[name]) expect(results[name][id], name + ' ' + id).toBeLessThan(MAX_DIFF);
+  expect(errors).toEqual([]);
+});
+
+test('the toolbar painted again only where a button changed (a tap, a tool picked) matches the toolbar painted whole', async ({ page, browserName }, info) => {
+  test.skip(browserName === 'webkit', 'Playwright\'s WebKit stores no Blob in IndexedDB: a recording is not saved to open');
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  await openPainting(page);
+  await tap(page, 'toolbar-record');
+  await page.locator('#collab-rec-start').click();
+  await expect(page.locator('#collab-canvas-status')).toHaveText('Recording your canvas');
+  // taps on the toolbar: a panel opened and closed, a tool picked, the brush panel opened and closed
+  for (const id of ['toolbar-colorPicker', 'toolbar-colorPicker', 'toolbar-pencilTool', 'toolbar-brushTool', 'toolbar-brushTool', 'toolbar-brushTool']) {
+    await tap(page, id);
+    await page.waitForTimeout(250);
+  }
+  await tap(page, 'toolbar-record');
+  await expect.poll(() => page.evaluate(() => !!document.querySelector('.toast button')), { timeout: 20000 }).toBe(true);
+  await page.locator('.toast button', { hasText: 'Open' }).click();
+  await expect.poll(() => page.evaluate(() => !!(app.gallery.player && app.gallery.player.isOpen)), { timeout: 20000 }).toBe(true);
+
+  // the frames as an export makes them, 30 per second; after each, the overlay's toolbar against one painted whole
+  const out = await page.evaluate(async () => {
+    const { DomPainter } = await import('/js/recording/domPaint.js');
+    const pl = app.gallery.player, canvas = document.createElement('canvas');
+    const f = pl._videoFrame(canvas, app.device.getCanvas()), ov = f.overlay;
+    await f.ready;
+    const whole = new DomPainter(), toolbar = document.getElementById('toolbar');
+    await whole.preload([toolbar]);
+    const ref = document.createElement('canvas');
+    ref.width = ov.toolbarLayer.width; ref.height = ov.toolbarLayer.height;
+    const rctx = ref.getContext('2d');
+    let parts = 0, worst = 0, compared = 0, shots = null;
+    const paint = ov.painter.paint;
+    ov.painter.paint = function (ctx, el, base, cull) { if (cull) parts++; return paint.apply(this, arguments); };
+    for (let t = 0; t <= pl.duration; t += 1000 / 30) {
+      await pl.seek(t);
+      f(t);
+      rctx.setTransform(1, 0, 0, 1, 0, 0);
+      rctx.clearRect(0, 0, ref.width, ref.height);
+      whole.paint(rctx, toolbar, ov.base);
+      const a = ov.toolbarLayer.getContext('2d').getImageData(0, 0, ref.width, ref.height).data, b = rctx.getImageData(0, 0, ref.width, ref.height).data;
+      let sum = 0, n = 0;
+      const r = toolbar.getBoundingClientRect(), s = ov.base.s;
+      for (let y = Math.floor(r.top * s); y < Math.min(ref.height, Math.ceil(r.bottom * s)); y++) {
+        for (let x = Math.floor(r.left * s); x < Math.ceil(r.right * s); x++) {
+          const i = (x + y * ref.width) * 4;
+          for (let c = 0; c < 4; c++) sum += Math.abs(a[i + c] - b[i + c]);
+          n += 4;
+        }
+      }
+      if (ov.painted.toolbar === ov.frames - 1) {       // a frame that painted it
+        compared++;
+        if (sum / n > worst) { worst = sum / n; shots = [ov.toolbarLayer.toDataURL(), ref.toDataURL()]; }
+      }
+    }
+    f.dispose();
+    return { parts, compared, worst, shots };
+  });
+  if (out.worst >= 0.5) {       // to look at when it fails
+    writeFileSync(info.outputPath('partial.png'), Buffer.from(out.shots[0].split(',')[1], 'base64'));
+    writeFileSync(info.outputPath('whole.png'), Buffer.from(out.shots[1].split(',')[1], 'base64'));
+  }
+  expect(out.compared, 'frames that painted the toolbar').toBeGreaterThan(10);
+  expect(out.parts, 'toolbar paints of only what changed').toBeGreaterThan(5);
+  expect(out.worst, 'the largest mean difference per channel').toBeLessThan(0.5);
   expect(errors).toEqual([]);
 });
 
