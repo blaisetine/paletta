@@ -214,7 +214,8 @@ describe('grain and edge at 0 are the plain dab, bit for bit', () => {
       }
     };
   };
-  for (const c of CASES.filter((c) => !c.texture && !c.tip && (c.tool === BRUSH || c.tool === PENCIL))) {
+  // (on Smooth: a surface's tooth is grain the forced rasterizer would drop)
+  for (const c of CASES.filter((c) => !c.texture && !c.tip && !c.surface && (c.tool === BRUSH || c.tool === PENCIL))) {
     it(`${c.key}: the textured rasterizer at 0 matches every stroke of the plain one's golden`, () => {
       let used = 0;
       const hashes = battery(makeDevice, c.tool, c.dpr, (d) => {

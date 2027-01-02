@@ -9,6 +9,8 @@ import { RecordingPlayer, formatTime } from './recording/player.js';
 import { finalSaving } from './collab/canvas.js';
 import { toast, describeError } from './ui/toast.js';
 import { track } from './analytics.js';
+import { DEFAULT_PAPER, findSurface } from './rendering/surface.js';
+import { makeSwatchButtons, renderSwatchButtons, hexToBg } from './ui/paper.js';
 
 //--
 var TouchEvent = utils.TouchEvent;
@@ -38,6 +40,8 @@ var Gallery = function () {
     this.newProjBgColor = null;
     this.newProjWidth = null;
     this.newProjHeight = null;
+    this.newProjSurfaces = null;    // the surface swatches
+    this.newSurface = DEFAULT_PAPER.surface;        // the surface picked for a new painting (remembered)
     this.selected_project = null;
     this.active_project = null;
     this.current = null;            // the stored project on the canvas, or null for an unsaved one
@@ -122,6 +126,9 @@ Gallery.prototype.init = function () {
     this.newProjBgColor = document.getElementById('gallery-color');
     this.newProjWidth   = document.getElementById('gallery-width');
     this.newProjHeight  = document.getElementById('gallery-height');
+    this.newProjSurfaces = document.getElementById('gallery-surface');
+    makeSwatchButtons(this.newProjSurfaces, 'gallery-surface', function (id) { that.setNewSurface(id, true); });
+    this.newProjBgColor.addEventListener('input', function () { that.__renderSurfaces(); }, false);
 
     //--
     this.newProjBgColor.value = utils.rgb2hex(Globals.DEFAULT_CANVAS_COLOR);
@@ -348,6 +355,27 @@ Gallery.prototype.__markPreset = function (preset) {
 };
 
 // The action bar shows above the paintings, which slide down by its height.
+// The surface a new painting is made on: `id` when it is one (remembered when the user picked it).
+Gallery.prototype.setNewSurface = function (id, picked) {
+    //--
+    if (!findSurface(id)) {
+        return;
+    }
+    this.newSurface = id;
+    if (picked) {
+        app.preferences.save('newPainting.surface', id);
+    }
+    this.__renderSurfaces();
+};
+
+// The swatches, in the background colour, the one picked pressed; drawn while the bar shows.
+Gallery.prototype.__renderSurfaces = function () {
+    //--
+    if (this.newProjSurfaces && this.menuNew.style.display !== 'none') {
+        renderSwatchButtons(this.newProjSurfaces, this.newSurface, hexToBg(this.newProjBgColor.value));
+    }
+};
+
 Gallery.prototype.__onTouchHold = function (event) {
     //--
     var that = this;
@@ -386,6 +414,7 @@ Gallery.prototype.__onSelectProject = function (project) {
             this.active_menu = this.menuNew;
         }
         this.active_menu.style.display = '';
+        this.__renderSurfaces();
         if (this.menuVisible) {
             this.files.style.setProperty('--menu-height', this.active_menu.offsetHeight + 'px');
         }
@@ -483,7 +512,7 @@ Gallery.prototype.showCanvas = function () {
     //--
     if (!app.device.canvasWidth || !app.device.canvasHeight) {
         var size = defaultCanvasSize();
-        app.device.newProject(size.width, size.height, 0xff000000 | utils.rgba2bgra(Globals.DEFAULT_CANVAS_COLOR));
+        app.device.newProject(size.width, size.height, 0xff000000 | utils.rgba2bgra(Globals.DEFAULT_CANVAS_COLOR), DEFAULT_PAPER);
         this.current = null;
     }
     if (this.gallery.style.display !== 'none') {
@@ -536,7 +565,7 @@ Gallery.prototype.__newProject = function () {
         var height = canvasDimension(that.newProjHeight.value, size.height, Globals.MIN_CANVAS_HEIGHT, Globals.MAX_CANVAS_HEIGHT);
         var color  = 0xff000000 | utils.rgba2bgra(utils.hex2rgb(that.newProjBgColor.value));
         try {
-            app.device.newProject(width, height, color);
+            app.device.newProject(width, height, color, { surface: that.newSurface, texture: DEFAULT_PAPER.texture });
         } catch (e) {
             app.device.isCanvasDirty = false;   // a half-made painting is not worth a save prompt
             toast('Could not create the painting: ' + describeError(e), {kind: 'error'});
@@ -774,7 +803,7 @@ Gallery.prototype.__export = function () {
         return;
     }
     this.__loadProject(function () {
-        app.device.getCanvas().toBlob(function (blob) {
+        app.device.getPicture().toBlob(function (blob) {
             if (!blob) {
                 toast('The image could not be made.', {kind: 'error'});
                 return;
@@ -1165,7 +1194,7 @@ Gallery.prototype.__recordingEnded = function (project, record) {
     if (!record || record.thumb || project.painting || !app.storage.available) {
         return;
     }
-    var thumb = utils.dataURItoBlob(utils.generateThumbNail(app.device.getCanvas(), Globals.GALLERY_THUMBNAIL_SIZE, 'image/png'));
+    var thumb = utils.dataURItoBlob(utils.generateThumbNail(app.device.getPicture(Globals.GALLERY_THUMBNAIL_SIZE), Globals.GALLERY_THUMBNAIL_SIZE, 'image/png'));
     app.storage.updateRecording(record.id, {thumb: thumb}).then(function (saved) {
         var tile = that.__projectById(record.id);
         if (saved && tile) {
@@ -1203,7 +1232,7 @@ Gallery.prototype.saveRecording = async function (blob, name, options) {
     }
     var thumb = null;
     try {
-        thumb = utils.dataURItoBlob(utils.generateThumbNail(app.device.getCanvas(), Globals.GALLERY_THUMBNAIL_SIZE, 'image/png'));
+        thumb = utils.dataURItoBlob(utils.generateThumbNail(app.device.getPicture(Globals.GALLERY_THUMBNAIL_SIZE), Globals.GALLERY_THUMBNAIL_SIZE, 'image/png'));
     } catch {
         thumb = null;               // a tile without a picture still opens
     }

@@ -31,6 +31,7 @@ import { EventCapture } from '../recording/eventCapture.js';
 import { AudioCapture } from '../recording/audioCapture.js';
 import { formatTime } from '../recording/player.js';
 import { encodeProject } from '../projectFile.js';
+import { DEFAULT_PAPER } from '../rendering/surface.js';
 import { BlendMode } from '../rendering/blendOps.js';
 import { saveAs } from '../utils.js';
 import { toast, describeError } from '../ui/toast.js';
@@ -1222,7 +1223,7 @@ export class CollabUI {
         const d = app.device, w = d.canvasWidth, h = d.canvasHeight;
         let project;
         try {
-            project = await encodeProject({ name: 'canvas', width: w, height: h, bgColor: 0xffffffff, layers: [
+            project = await encodeProject({ name: 'canvas', width: w, height: h, bgColor: 0xffffffff, paper: DEFAULT_PAPER, layers: [
                 { opacity: 0x10000, blendMode: BlendMode.NORMAL, visible: true, locked: false, colorBuffer: new Uint32Array(w * h),
                   ID: (Math.random() * 0x100000000) >>> 0 }] }, null);
         } catch (e) {
@@ -2259,7 +2260,7 @@ export class CollabUI {
     _sharePicture() {
         const name = this._pictureName();
         let canvas;
-        try { canvas = app.device.getCanvas(); } catch { canvas = app.device.canvas; }
+        try { canvas = app.device.getPicture(); } catch { canvas = app.device.canvas; }
         canvas.toBlob((blob) => {
             if (!blob) {
                 toast('The picture could not be made.', { kind: 'error' });

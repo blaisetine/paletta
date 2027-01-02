@@ -19,6 +19,8 @@ import { CollabUI, RecordButton } from './collab/collabUI.js';
 import { Preferences } from './preferences.js';
 import { Presets, hasPresets } from './tools/presets.js';
 import { grainTile, grainRows } from './rendering/grain.js';
+import { surfaceRelief } from './rendering/relief.js';
+import { surfaceOf } from './rendering/surface.js';
 import { ProjectStore } from './storage.js';
 import { toast, describeError } from './ui/toast.js';
 import { Toolbar } from './ui/toolbar.js';
@@ -191,15 +193,23 @@ Application.prototype.start = async function () {
     this.started = true;
 };
 
-// The paper grain's tile and its tables for the presets' amounts take some tens of ms to make: made while
-// the app is idle, not at a grainy tool's first dab.
+// The paper grain's tiles, their tables for the presets' amounts and the surface's relief take some tens of ms
+// to make: made while the app is idle, not at a grainy tool's first dab, for Smooth and the surface a new painting
+// is made on.
 Application.prototype.warmGrain = function () {
     //--
+    var that = this;
     var later = window.requestIdleCallback || function (fn) { return setTimeout(fn, 500); };
     later(function () {
+        var surface = that.gallery.newSurface;
         grainTile();
+        grainTile(surface);
         [25, 50, 75, 100].forEach(function (amount) { grainRows(amount, false); });     // the pencils'
         grainRows(100, true);                                                            // the dry brush's
+        if (surfaceOf(surface).tooth) {
+            grainRows(surfaceOf(surface).tooth, true);                                   // the other brushes'
+        }
+        surfaceRelief(surface);
     });
 };
 
@@ -234,6 +244,9 @@ Application.prototype.restorePreferences = async function () {
     this.settings.restore(v);
     if (v['toolbar.order']) {
         this.toolbar.restoreOrder(v['toolbar.order']);
+    }
+    if (v['newPainting.surface']) {
+        this.gallery.setNewSurface(v['newPainting.surface'], false);
     }
     if (v['reference.image'] || v['reference.size']) {
         this.reference.restore(v['reference.image'], v['reference.size'], v['reference.view']);

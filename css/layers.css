@@ -6,7 +6,7 @@
 	background: #646464;
 	border-radius: 5px;
 	width: 280px;
-	height: 444px;
+	height: 500px;		/* the header, four rows and the Paper row */
 	left: 20px;
 	top: 20px;
 	display: flex;
@@ -345,4 +345,175 @@
 .panel-action:disabled {
 	opacity: 0.35;
 	cursor: default;
+}
+
+/* the paper under the layers: its swatch, name and texture; a tap opens its popup */
+#layers-paper {
+	display: flex;
+	flex: 0 0 auto;
+	align-items: center;
+	gap: 10px;
+	box-sizing: border-box;
+	width: 280px;
+	height: 56px;
+	padding: 0 8px;
+	border: 0;
+	border-top: 1px solid #4a4a4a;
+	border-radius: 0 0 5px 5px;
+	background: #575757;
+	color: #ffffff;
+	font: 13px sans-serif;
+	text-align: left;
+	cursor: pointer;
+}
+
+#layers-paper-swatch {
+	width: 40px;
+	height: 40px;
+	border-radius: 4px;
+	flex: 0 0 auto;
+}
+
+.paper-row-text {
+	display: flex;
+	flex-direction: column;
+	min-width: 0;
+}
+
+.paper-row-title {
+	font-weight: bold;
+}
+
+#layers-paper-info {
+	color: #d0d0d0;
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+#layers-paper-popup {
+	padding: 8px 12px 10px;
+	font: 14px sans-serif;
+}
+
+#layers-paper-popup[hidden] {
+	display: none;
+}
+
+.paper-title {
+	margin-bottom: 6px;
+	font-weight: bold;
+}
+
+.paper-surfaces {
+	display: flex;
+	gap: 4px;
+}
+
+.paper-surface,
+.gallery-surface {
+	box-sizing: border-box;
+	width: 44px;
+	height: 44px;
+	padding: 0;
+	border: 2px solid transparent;
+	border-radius: 8px;
+	background: none;
+	cursor: pointer;
+}
+
+.paper-surface canvas,
+.gallery-surface canvas {
+	display: block;
+	width: 40px;
+	height: 40px;
+	border-radius: 6px;
+}
+
+.paper-surface[aria-pressed="true"],
+.gallery-surface[aria-pressed="true"] {
+	border-color: #7fb3ff;
+}
+
+.paper-name {
+	margin: 4px 0 2px;
+	color: #c8c8c8;
+	font-size: 13px;
+}
+
+.paper-field {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	min-height: 44px;
+}
+
+.paper-label {
+	min-width: 52px;
+}
+
+.paper-track {
+	position: relative;
+	flex: 1;
+	height: 44px;
+	cursor: pointer;
+	touch-action: none;
+}
+
+.paper-track::before {
+	content: "";
+	position: absolute;
+	left: 0;
+	right: 0;
+	top: 19px;
+	height: 6px;
+	border-radius: 3px;
+	background: #6a6a6a;
+}
+
+.paper-fill {
+	position: absolute;
+	left: 0;
+	top: 19px;
+	height: 6px;
+	border-radius: 3px;
+	background: #daff7f;
+	pointer-events: none;
+}
+
+.paper-fill::after {
+	content: "";
+	position: absolute;
+	right: -11px;
+	top: -8px;
+	width: 22px;
+	height: 22px;
+	border-radius: 50%;
+	background: #ffffff;
+}
+
+.paper-value {
+	min-width: 44px;
+	text-align: right;
+}
+
+#layers-paper-color {
+	width: 44px;
+	height: 36px;
+	padding: 2px;
+	border: none;
+	background: none;
+}
+
+.paper-note {
+	margin: 4px 0 0;
+	color: #c8c8c8;
+	font-size: 13px;
+}
+
+/* while a recording or a shared painting runs: the paper shown, not changed */
+#layers-paper-popup.is-disabled .paper-surfaces,
+#layers-paper-popup.is-disabled .paper-field {
+	opacity: 0.45;
+	pointer-events: none;
 }

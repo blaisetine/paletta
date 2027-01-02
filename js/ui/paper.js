@@ -1,0 +1,211 @@
+/* Copyright 2012, Blaise Tine. */
+
+// The painting's paper (PaintDocument.paper, bgColor): the Paper row under the layers, and its popup to change
+// the surface, the texture (the strength of its relief) and the colour. The surface swatches here and in the
+// New painting bar are rendered from the surfaces themselves.
+//
+// A change is display only but for the surface's tooth, which later grainy strokes catch: it is not yet
+// something a recording or a shared painting carries, so while either runs the popup shows the paper
+// without changing it.
+
+import * as utils from '../utils.js';
+import { SURFACES, surfaceOf } from '../rendering/surface.js';
+import { reliefWords, lightRect } from '../rendering/relief.js';
+
+var TouchEvent = utils.TouchEvent;
+var SWATCH_SIZE = 40;               // CSS px
+var TEXTURE_KEY_STEP = 5;           // percent an arrow key moves the texture
+
+var swatchWords = null;
+
+/**
+ * Draws `surface` on `canvas`, `size` CSS px square at the screen's resolution (a canvas pixel to a device
+ * pixel, as a new painting shows), in `bgColor` (A|B|G|R) at texture 100 %.
+ */
+function renderSwatch(canvas, surface, bgColor, size) {
+    //--
+    var n = Math.max(1, Math.round((size || SWATCH_SIZE) * (window.devicePixelRatio || 1)));
+    if (canvas.width !== n || canvas.height !== n) {
+        canvas.width = n;
+        canvas.height = n;
+    }
+    var ctx = canvas.getContext('2d');
+    var image = ctx.createImageData(n, n);
+    var px = new Uint32Array(image.data.buffer);
+    px.fill(0xff000000 | bgColor);
+    swatchWords = swatchWords || new Uint32Array(256 * 256);
+    if (reliefWords(surface, 100, swatchWords)) {
+        lightRect(px, n, 0, 0, n, n, swatchWords, surfaceOf(surface).stagger);
+    }
+    ctx.putImageData(image, 0, 0);
+}
+
+// A row of swatch buttons, one per surface, in `group`; `onPick(id)` when one is tapped.
+function makeSwatchButtons(group, className, onPick) {
+    //--
+    SURFACES.forEach(function (s) {
+        var button = document.createElement('button');
+        button.type = 'button';
+        button.className = className;
+        button.dataset.surface = s.id;
+        button.title = s.name;
+        button.setAttribute('aria-label', s.name);
+        button.setAttribute('aria-pressed', 'false');
+        button.appendChild(document.createElement('canvas'));
+        button.addEventListener('click', function () { onPick(s.id); }, false);
+        group.appendChild(button);
+    });
+}
+
+// Marks the swatch of `surface` pressed; redraws them all in `bgColor` when it changed.
+function renderSwatchButtons(group, surface, bgColor) {
+    //--
+    group.querySelectorAll('button[data-surface]').forEach(function (button) {
+        button.setAttribute('aria-pressed', String(button.dataset.surface === surface));
+        if (button.__bgColor !== bgColor) {
+            button.__bgColor = bgColor;
+            renderSwatch(button.firstChild, button.dataset.surface, bgColor);
+        }
+    });
+}
+
+/** The colour input's value for a bgColor (A|B|G|R). */
+function bgToHex(bgColor) {
+    //--
+    return utils.rgb2hex(utils.rgba2bgra(bgColor) & 0xffffff);
+}
+
+/** The bgColor (A|B|G|R, opaque) of a colour input's value. */
+function hexToBg(hex) {
+    //--
+    return (0xff000000 | utils.rgba2bgra(utils.hex2rgb(hex))) >>> 0;
+}
+
+// The Paper row and popup, inside the layers panel (ui/layers.js opens and closes the popup).
+var PaperControls = function (layerPanel) {
+    //--
+    this.layerPanel = layerPanel;
+    this.row = null;
+    this.popup = null;
+    this.el = {};
+    this.slideFrom = 0;
+};
+
+PaperControls.prototype.init = function () {
+    //--
+    var that = this, el = this.el;
+    this.row = document.getElementById('layers-paper');
+    this.popup = document.getElementById('layers-paper-popup');
+    ['swatch', 'info', 'surfaces', 'name', 'texture', 'texture-fill', 'texture-value', 'color', 'note'].forEach(function (id) {
+        el[id] = document.getElementById('layers-paper-' + id);
+    });
+    this.row.addEventListener('click', function () { that.layerPanel.openPaperPopup(); }, false);
+    makeSwatchButtons(el.surfaces, 'paper-surface', function (id) {
+        if (that.__editable()) that.__change({ surface: id });
+    });
+    app.touch.attach(el.texture, TouchEvent.ALL, function (event) { that.__onTextureSlide(event); });
+    el.texture.addEventListener('keydown', function (e) {
+        var step = (e.key === 'ArrowRight' || e.key === 'ArrowUp') ? TEXTURE_KEY_STEP : (e.key === 'ArrowLeft' || e.key === 'ArrowDown') ? -TEXTURE_KEY_STEP : 0;
+        if (step && that.__editable()) {
+            e.preventDefault();
+            that.__change({ texture: Math.min(Math.max(that.doc.paper.texture + step, 0), 100) });
+        }
+    }, false);
+    // the colour previews as it is picked; the whole painting is redrawn once it is chosen
+    el.color.addEventListener('input', function () {
+        if (that.__editable()) that.__change({ bgColor: hexToBg(el.color.value) }, true);
+    }, false);
+    el.color.addEventListener('change', function () {
+        if (that.__editable()) that.__change({ bgColor: hexToBg(el.color.value) });
+    }, false);
+    var doc = this.doc;
+    doc.on('reset', function () { that.render(); });
+    doc.on('paper', function () { that.render(); });
+    this.render();
+};
+
+Object.defineProperty(PaperControls.prototype, 'doc', { get: function () { return this.layerPanel.doc; } });
+
+// Whether the paper may change now: not while a recording or a shared painting runs (they do not carry it yet).
+PaperControls.prototype.__editable = function () {
+    //--
+    var c = app.collabUI;
+    return !(c && (c.isSessionActive || c.isRecording));
+};
+
+// Changes the paper by `change` ({surface, texture, bgColor}, any of them) and shows it: a new surface or
+// texture lights the painting again (what is on the screen first, see Device.relight); while the colour is
+// dragged (`preview`), only the part of the painting on the screen is redrawn.
+PaperControls.prototype.__change = function (change, preview) {
+    //--
+    var doc = this.doc, p = doc.paper;
+    doc.setPaper({ surface: change.surface !== undefined ? change.surface : p.surface,
+                   texture: change.texture !== undefined ? change.texture : p.texture },
+                 change.bgColor !== undefined ? change.bgColor : doc.bgColor);
+    var device = this.layerPanel.device;
+    if (change.bgColor === undefined) {
+        device.relight();                           // the lighting alone changed
+    } else if (preview) {
+        device.presentVisible();
+    } else {
+        device.present(0, 0, doc.width, doc.height);
+    }
+};
+
+// A press or drag on the Texture slider shows the texture as it goes (see __change).
+PaperControls.prototype.__onTextureSlide = function (event) {
+    //--
+    event.stopPropagation();
+    if (!this.__editable()) {
+        return;
+    }
+    var r = this.el.texture.getBoundingClientRect();
+    var texture = Math.round(Math.min(Math.max((event.touches[0].pageX - r.left) / r.width, 0), 1) * 100);
+    switch (event.etype) {
+    case TouchEvent.START:
+    case TouchEvent.MOVE:
+        this.__change({ texture: texture }, true);
+        break;
+    case TouchEvent.END:
+    case TouchEvent.CANCEL:
+        this.__change({ texture: texture });
+        break;
+    }
+};
+
+// The row (the surface's swatch, its name and texture) and, when open, the popup.
+PaperControls.prototype.render = function () {
+    //--
+    if (!this.row) {
+        return;
+    }
+    var doc = this.doc, p = doc.paper, el = this.el, name = surfaceOf(p.surface).name;
+    var key = p.surface + ' ' + doc.bgColor;
+    if (this.rowKey !== key) {
+        this.rowKey = key;
+        renderSwatch(el.swatch, p.surface, doc.bgColor);
+    }
+    el.info.textContent = name + ' \u00b7 texture ' + p.texture + ' %';
+    this.row.setAttribute('aria-label', 'Paper: ' + name + ', texture ' + p.texture + ' %');
+    if (!this.popup.hidden) {
+        this.__renderPopup();
+    }
+};
+
+PaperControls.prototype.__renderPopup = function () {
+    //--
+    var doc = this.doc, p = doc.paper, el = this.el, editable = this.__editable();
+    renderSwatchButtons(el.surfaces, p.surface, doc.bgColor);
+    el.name.textContent = surfaceOf(p.surface).name;
+    el['texture-fill'].style.width = p.texture + '%';
+    el['texture-value'].textContent = p.texture + ' %';
+    el.texture.setAttribute('aria-valuenow', String(p.texture));
+    el.color.value = bgToHex(doc.bgColor);
+    el.note.hidden = editable;
+    this.popup.classList.toggle('is-disabled', !editable);
+    el.surfaces.querySelectorAll('button').forEach(function (b) { b.disabled = !editable; });
+    el.color.disabled = !editable;
+    el.texture.setAttribute('aria-disabled', String(!editable));
+};
+
+export { PaperControls, renderSwatch, makeSwatchButtons, renderSwatchButtons, bgToHex, hexToBg };

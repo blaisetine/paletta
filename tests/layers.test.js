@@ -123,7 +123,7 @@ describe('document model views (1.2)', () => {
       ['paint below', () => { if (doc.activeIndex === 0) return; const i = rnd(doc.activeIndex); const l = doc.layers[i]; l.colorBuffer.fill(0xff000000 | rnd(0xffffff)); l.tiles.fill(1); doc.layerChanged(l, 'pixels'); }],
       ['undo', () => history.prev()],
       ['redo', () => history.next()],
-      ['newProject', () => device.newProject(16, 16, 0xff000000 | rnd(0xffffff))],
+      ['newProject', () => device.newProject(16, 16, 0xff000000 | rnd(0xffffff), { surface: 'smooth', texture: 0 })],
     ];
     for (let t = 0; t < 400; t++) {
       const [name, op] = ops[rnd(ops.length)];

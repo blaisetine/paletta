@@ -2,12 +2,13 @@ import { describe, it, expect } from 'vitest';
 import { PaintDocument } from '../js/document.js';
 
 const L = (id) => ({ ID: id });
+const SMOOTH = { surface: 'smooth', texture: 0 };
 
 describe('PaintDocument', () => {
   it('emits an event for every mutation, in order', () => {
     const doc = new PaintDocument(), seen = [];
     for (const t of ['reset', 'layers', 'active', 'layer']) doc.on(t, (e) => seen.push(e.type + (e.what ? ':' + e.what : '')));
-    doc.reset(10, 20, 0xff000000);
+    doc.reset(10, 20, 0xff000000, SMOOTH);
     const a = L(0), b = L(1);
     doc.insertLayer(0, a); doc.insertLayer(1, b);
     doc.setActiveLayer(b); doc.setActiveLayer(b);           // second call is a no-op
@@ -20,7 +21,7 @@ describe('PaintDocument', () => {
 
   it('removing the active layer selects the one below it (or the new bottom)', () => {
     const doc = new PaintDocument();
-    doc.reset(1, 1, 0);
+    doc.reset(1, 1, 0, SMOOTH);
     const [a, b, c] = [L(0), L(1), L(2)];
     doc.insertLayer(0, a); doc.insertLayer(1, b); doc.insertLayer(2, c);
     doc.setActiveLayer(b);
@@ -35,7 +36,7 @@ describe('PaintDocument', () => {
 
   it('removing a non-active layer keeps the selection', () => {
     const doc = new PaintDocument();
-    doc.reset(1, 1, 0);
+    doc.reset(1, 1, 0, SMOOTH);
     const [a, b] = [L(0), L(1)];
     doc.insertLayer(0, a); doc.insertLayer(1, b);
     doc.setActiveLayer(a);
@@ -46,7 +47,7 @@ describe('PaintDocument', () => {
   it('unsubscribe stops delivery', () => {
     const doc = new PaintDocument(); let n = 0;
     const off = doc.on('reset', () => n++);
-    doc.reset(1, 1, 0); off(); doc.reset(1, 1, 0);
+    doc.reset(1, 1, 0, SMOOTH); off(); doc.reset(1, 1, 0, SMOOTH);
     expect(n).toBe(1);
   });
 });

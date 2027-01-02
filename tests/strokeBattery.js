@@ -88,9 +88,21 @@ for (const dpr of [1, 2]) {
   CASES.push({ key: `pencilSide@${dpr}`, tool: PaintTool.PENCIL, dpr, tip: Tip.SIDE, texture: [100, 50], light: 0.3, spaced: true });
 }
 
+// Painting surfaces (rendering/surface.js), on the painting: the Dry brush and the 6B catch each surface's own tooth,
+// and the plain brushes (Round, and a Flat) its base tooth, at a light hand where it shows. Smooth is every case above.
+for (const surface of ['canvas', 'linen', 'coldpress']) {
+  for (const dpr of surface === 'canvas' ? [1, 2] : [1]) {
+    CASES.push({ key: `brushDry_${surface}@${dpr}`, tool: PaintTool.BRUSH, dpr, surface, texture: [100, 0], light: 0.3 });
+    CASES.push({ key: `pencil6B_${surface}@${dpr}`, tool: PaintTool.PENCIL, dpr, surface, texture: [100, 0], light: 0.3, spaced: true });
+    CASES.push({ key: `brushTooth_${surface}@${dpr}`, tool: PaintTool.BRUSH, dpr, surface, light: 0.5 });
+  }
+}
+CASES.push({ key: 'brushFlatTooth_canvas@1', tool: PaintTool.BRUSH, dpr: 1, surface: 'canvas', tip: Tip.FLAT, light: 0.5 });
+
 // The fixture's hashes for one case, rendered on Devices made by `makeDevice(dpr, W, H)`.
 export const runCase = (makeDevice, c) =>
   battery(makeDevice, c.tool, c.dpr, (d) => {
+    if (c.surface) d.doc.setPaper({ surface: c.surface, texture: 50 }, d.bgColor);
     d.dabSpacing = !!c.spaced;
     if (c.mixing) d.setMixing(c.mixing);
     if (c.texture) { d.setGrain(c.tool, c.texture[0]); d.setEdge(c.tool, c.texture[1]); }

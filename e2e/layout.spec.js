@@ -84,9 +84,12 @@ for (const [w, h, dpr] of [[375, 667, 2], [667, 375, 2], [844, 390, 3], [640, 36
           const r = el.getBoundingClientRect(), c = el.querySelector('.panel-close').getBoundingClientRect();
           if (r.left < -0.5 || r.top < -0.5 || r.right > innerWidth + 0.5 || r.bottom > innerHeight + 0.5) bad.push(el.id + ' ' + JSON.stringify(r));
           if (c.top < 0 || c.bottom > innerHeight) bad.push(el.id + ' close');
-          // the layer list and the settings fill what is left below the header, and scroll inside
-          const body = el.querySelector('#layers-container, .panel-body');
-          if (body && Math.abs(body.getBoundingClientRect().bottom - r.bottom) > 1) bad.push(el.id + ' body ' + JSON.stringify(body.getBoundingClientRect()));
+          // the layer list and the settings fill what is left below the header (the layers' down to the Paper row,
+          // the panel's foot), and scroll inside
+          const body = el.querySelector('#layers-container, .panel-body'), foot = el.querySelector('#layers-paper');
+          const end = foot ? foot.getBoundingClientRect().top : r.bottom;
+          if (body && Math.abs(body.getBoundingClientRect().bottom - end) > 1) bad.push(el.id + ' body ' + JSON.stringify(body.getBoundingClientRect()));
+          if (foot && Math.abs(foot.getBoundingClientRect().bottom - r.bottom) > 1) bad.push(el.id + ' paper ' + JSON.stringify(foot.getBoundingClientRect()));
           app.panels.close(owner);
         }
         return bad;

@@ -100,6 +100,7 @@
     align-items: center;
     gap: 6px;
     margin-left: auto;
+    border: 1px solid transparent;      /* as tall as the groups: a row that holds both lines up */
 }
 
 #gallery-new input[type="number"] {
@@ -224,4 +225,9 @@
     -webkit-transition-property : -webkit-transform;
     -webkit-transition-duration : 0.1s;
     -webkit-transition-timing-function : ease-out;
+}
+
+/* the surface a new painting is made on, one swatch each */
+.gallery-surfaces {
+    padding: 0 2px;
 }

@@ -3,6 +3,8 @@ import { PaintTool } from '../js/tools/paintTools.js';
 import { BlendOps } from '../js/rendering/blendOps.js';
 import { makeDevice, stroke, stencilBits, eq } from './helpers.js';
 
+const SMOOTH = { surface: 'smooth', texture: 0 };
+
 const scribble = (y) => {
   const p = [];
   for (let x = 74; x <= 104; x += 2) p.push([x, y]);
@@ -93,7 +95,7 @@ describe('compositor (B11)', () => {
     const ops = new BlendOps(); ops.init();
     const mk = (fill, opacity) => ({ colorBuffer: new Uint32Array(64 * 64).fill(fill), opacity, visible: true, locked: false, blend: ops.getBlendFunction(0) });
     const { doc } = device;
-    doc.reset(64, 64, 0xffffffff);
+    doc.reset(64, 64, 0xffffffff, SMOOTH);
     [mk(0xff0000ff, 0x10000), mk(0xff00ff00, 0), mk(0xffff0000, 0)].forEach((l, i) => doc.insertLayer(i, l));
     doc.setActiveLayer(doc.layers[1]);
     device.displayBuffer.fill(0xdeadbeef);
@@ -105,7 +107,7 @@ describe('compositor (B11)', () => {
     const ops = new BlendOps(); ops.init();
     const mk = (fill, visible) => ({ colorBuffer: new Uint32Array(64 * 64).fill(fill), opacity: 0x10000, visible, blend: ops.getBlendFunction(0) });
     const { doc } = device;
-    doc.reset(64, 64, 0xffffffff);
+    doc.reset(64, 64, 0xffffffff, SMOOTH);
     [mk(0xff0000ff, true), mk(0xff00ff00, false), mk(0xffff0000, false)].forEach((l, i) => doc.insertLayer(i, l));
     doc.setActiveLayer(doc.layers[1]);
     device.displayBuffer.fill(0xdeadbeef);
