@@ -3,6 +3,7 @@
 import { describe, it, expect } from 'vitest';
 import { encodeProject, decodeProject, readProjectInfo, ProjectFileError } from '../js/projectFile.js';
 import { crc32 } from '../js/fileFormat.js';
+import { SURFACES } from '../js/rendering/surface.js';
 
 let seed = 99;
 const rnd = (n) => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed % n; };
@@ -21,13 +22,15 @@ function randomLayer(w, h) {
 
 function randomProject() {
   const width = 1 + rnd(97), height = 1 + rnd(61), n = 1 + rnd(8);
-  return { name: 'Péinture ' + rnd(1000), width, height, bgColor: (0xff000000 | rnd(0x1000000)) >>> 0, created: 1700000000000 + rnd(1e6),
+  return { name: 'Péinture ' + rnd(1000), width, height, bgColor: (0xff000000 | rnd(0x1000000)) >>> 0,
+           paper: { surface: SURFACES[rnd(SURFACES.length)].id, texture: rnd(101) }, created: 1700000000000 + rnd(1e6),
            layers: Array.from({ length: n }, () => randomLayer(width, height)) };
 }
 
 function expectSame(decoded, project) {
   expect(decoded.meta).toMatchObject({ name: project.name, width: project.width, height: project.height, bgColor: project.bgColor,
                                        created: project.created });
+  expect(decoded.meta.paper).toEqual(project.paper);
   expect(decoded.layers.length).toBe(project.layers.length);
   decoded.layers.forEach((l, i) => {
     const s = project.layers[i];
@@ -96,7 +99,8 @@ describe('painting file', () => {
     const s = sections(bytes);
     expect(s.length).toBe(2 + p.layers.length);
     const header = JSON.parse(new TextDecoder().decode(s[0]));
-    expect(Object.keys(header)).toEqual(['name', 'width', 'height', 'bgColor', 'created', 'modified', 'layers']);
+    expect(Object.keys(header)).toEqual(['name', 'width', 'height', 'bgColor', 'paper', 'created', 'modified', 'layers']);
+    expect(header.paper).toEqual(p.paper);
     expect(header.layers.map(l => Object.keys(l))).toEqual(p.layers.map(() => ['id', 'opacity', 'blendMode', 'visible', 'locked']));
     expect(s[1]).toEqual(await bytesOf(PNG));
   });
@@ -108,7 +112,7 @@ describe('painting file', () => {
   });
 
   it('up to 64 layers; more are refused', async () => {
-    const make = (n) => ({ name: 'many', width: 2, height: 2, bgColor: 0xffffffff, created: 7, layers: Array.from({ length: n }, () => randomLayer(2, 2)) });
+    const make = (n) => ({ name: 'many', width: 2, height: 2, bgColor: 0xffffffff, paper: { surface: 'canvas', texture: 50 }, created: 7, layers: Array.from({ length: n }, () => randomLayer(2, 2)) });
     const p = make(64);
     expectSame(await decodeProject(await encodeProject(p, null)), p);
     await rejects(await bytesOf(await encodeProject(make(65), null)), /header is invalid/);
@@ -121,7 +125,8 @@ describe('painting file', () => {
 });
 
 describe('painting file: other versions, hostile and broken input', () => {
-  const good = async () => bytesOf(await encodeProject({ name: 'x', width: 8, height: 4, bgColor: 0xffffffff, created: 5,
+  const good = async () => bytesOf(await encodeProject({ name: 'x', width: 8, height: 4, bgColor: 0xffffffff,
+    paper: { surface: 'coldpress', texture: 35 }, created: 5,
     layers: [randomLayer(8, 4), randomLayer(8, 4)] }, PNG));
 
   it('another magic (the old "PLTA" and zero-word paintings, a recording) or another version, with a clear error', async () => {
@@ -164,6 +169,20 @@ describe('painting file: other versions, hostile and broken input', () => {
     await bad({ ...header, height: 0 });
     await bad({ ...header, bgColor: -1 });
     await bad({ ...header, created: 'today' });
+    // the paper is required, of a known surface, its texture a whole percent: no file without it opens
+    const { paper, ...noPaper } = header;
+    expect(paper).toEqual({ surface: 'coldpress', texture: 35 });
+    await bad(noPaper);
+    await bad({ ...header, paper: null });
+    await bad({ ...header, paper: 'canvas' });
+    await bad({ ...header, paper: { surface: 'rough', texture: 50 } });          // not (yet) a surface
+    await bad({ ...header, paper: { surface: 'constructor', texture: 50 } });
+    await bad({ ...header, paper: { texture: 50 } });
+    await bad({ ...header, paper: { surface: 'canvas' } });
+    await bad({ ...header, paper: { surface: 'canvas', texture: 101 } });
+    await bad({ ...header, paper: { surface: 'canvas', texture: -1 } });
+    await bad({ ...header, paper: { surface: 'canvas', texture: 12.5 } });
+    await rejects(await bytesOf(withHeader(noPaper)), /header is invalid/, readProjectInfo);      // nor lists
     await bad({ ...header, layers: [] });
     await bad({ ...header, layers: [{ ...header.layers[0], id: undefined }, header.layers[1]] });   // every layer has its id
     await bad({ ...header, layers: [{ ...header.layers[0], blendMode: 99 }, header.layers[1]] });

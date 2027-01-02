@@ -79,7 +79,8 @@ export async function studio() {
     history.attachDocument(doc);
     device.attachDocument(doc);
     lp.attachDocument(doc);
-    device.reset(8, 8, 0xffffffff);
+    device.setDisplayLighting(false);        // nothing is shown: the paper's relief is display only
+    device.reset(8, 8, 0xffffffff, { surface: 'smooth', texture: 0 });     // until a project is loaded
     device.initPaintTools();
     return device;
 }

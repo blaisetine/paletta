@@ -46,6 +46,7 @@
                     <button id="gallery-size-landscape" class="gallery-icon-btn" type="button" aria-label="Landscape" title="Landscape" aria-pressed="false"><span class="gallery-icon gallery-icon-landscape"></span></button>
                 </span>
                 <label class="gallery-group gallery-swatch" title="Background colour"><input id="gallery-color" type="color" value="#ffffff" aria-label="Background"></label>
+                <span id="gallery-surface" class="gallery-group gallery-surfaces" role="group" aria-label="Surface"></span>
                 <span class="gallery-actions">
                     <label id="gallery-import-btn" class="gallery-icon-btn" title="Import a painting or recording" aria-label="Import"><span class="gallery-icon gallery-icon-import"></span><input id="gallery-import-file" type="file" hidden></label>
                     <button id="gallery-create-btn" class="gallery-icon-btn primary" type="button" aria-label="Create" title="Create"><span class="gallery-icon gallery-icon-create"></span></button>
@@ -100,11 +101,20 @@
                     <div id="layers-page"></div>
                     <div id="layers-scrollbar" hidden></div>
                 </div>
+                <button id="layers-paper" type="button" aria-haspopup="dialog" title="The paper under the layers: its surface, texture and colour"><canvas id="layers-paper-swatch" aria-hidden="true"></canvas><span class="paper-row-text"><span class="paper-row-title">Paper</span><span id="layers-paper-info"></span></span></button>
                 <div id="layers-opacity" class="layers-popup" hidden role="dialog" aria-label="Layer opacity">
                     <div id="layers-opacity-track" role="slider" aria-label="Opacity" aria-valuemin="0" aria-valuemax="100"><div id="layers-opacity-fill"></div></div>
                     <span id="layers-opacity-value"></span>
                 </div>
                 <div id="layers-blend" class="layers-popup scroll-area" hidden role="menu" aria-label="Blend mode"></div>
+                <div id="layers-paper-popup" class="layers-popup" hidden role="dialog" aria-labelledby="layers-paper-title">
+                    <div id="layers-paper-title" class="paper-title">Paper</div>
+                    <div id="layers-paper-surfaces" class="paper-surfaces" role="group" aria-label="Surface"></div>
+                    <div id="layers-paper-name" class="paper-name"></div>
+                    <div class="paper-field"><span class="paper-label">Texture</span><div id="layers-paper-texture" class="paper-track" role="slider" tabindex="0" aria-label="Texture" aria-valuemin="0" aria-valuemax="100" title="How much the surface's texture shows through the paint"><div id="layers-paper-texture-fill" class="paper-fill"></div></div><span id="layers-paper-texture-value" class="paper-value"></span></div>
+                    <label class="paper-field"><span class="paper-label">Colour</span><input id="layers-paper-color" type="color" aria-label="Paper colour" title="The paper's colour, under the paint"></label>
+                    <p id="layers-paper-note" class="paper-note" hidden>The paper cannot change while you record or paint together.</p>
+                </div>
             </div>
             <div id="reference" style="display:none" class="control panel" role="dialog" aria-labelledby="reference-title">
                 <div class="panel-header">
@@ -340,7 +350,7 @@
                     <section id="help-start" class="help-page" role="tabpanel" aria-labelledby="help-tab-start" hidden>
 <p>Paletta is for painting with a finger, a pen or a mouse.</p>
 <ul>
-<li><b>A new painting:</b> in the gallery, tap <b>+</b>. Type its width × height, or tap a shape beside them (the corners fill the screen, then upright or on its side); pick a background colour, then tap the tick to create it (or <b>+</b> again to close the bar).</li>
+<li><b>A new painting:</b> in the gallery, tap <b>+</b>. Type its width × height, or tap a shape beside them (the corners fill the screen, then upright or on its side); pick a background colour and a surface (smooth paper, canvas, fine linen or cold-press paper), then tap the tick to create it (or <b>+</b> again to close the bar).</li>
 <li><b>Open a painting:</b> tap it. Touch and hold it for <b>Open</b>, <b>Erase</b> and <b>Export</b>.</li>
 <li><span class="help-icon" data-icon="startButton" role="img" aria-label="Start button"></span> The round button at the top left shows and hides the toolbar. Its colour is your brush colour.</li>
 <li><span class="help-icon" data-icon="gallery" role="img" aria-label="Gallery"></span> <b>Gallery:</b> back to your paintings. Paletta asks whether to save first.</li>
@@ -391,6 +401,8 @@
 <li><b>Opacity:</b> slide sideways on the round dial, or tap it for a slider.</li>
 <li><b>Blend mode:</b> tap its name, then pick one.</li>
 <li><b>Order:</b> drag a layer by its handle (≡) at the right, or touch and hold it, then drag.</li>
+<li><b>Paper:</b> what is under all the layers. Tap it to change its surface, how much of its texture shows through the paint, and its colour, at any time: the paint stays as it is. The texture shows in exported pictures and videos too. Zoomed far out it fades, so that the weave does not shimmer: zoom in to see it. While you record or paint together, the paper stays as it is.</li>
+<li><b>Surfaces:</b> on a textured surface the brushes catch a little of its tooth where you paint lightly, and the Dry brush and the pencils catch it more; press harder to fill it. Strokes already painted keep the tooth they were painted on. The knife and the eraser never catch it.</li>
 </ul>
                     </section>
                     <section id="help-reference" class="help-page" role="tabpanel" aria-labelledby="help-tab-reference" hidden>

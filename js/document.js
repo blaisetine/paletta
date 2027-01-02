@@ -1,6 +1,8 @@
 // @ts-check
 /* Copyright 2012, Blaise Tine. */
 
+import { isPaper } from './rendering/surface.js';
+
 /**
  * @typedef {object} Layer
  * @property {number} ID
@@ -16,20 +18,23 @@
  */
 
 /**
- * @typedef {'reset' | 'layers' | 'active' | 'layer'} DocumentEventType
+ * @typedef {import('./rendering/surface.js').Paper} Paper
+ * @typedef {'reset' | 'layers' | 'active' | 'layer' | 'paper'} DocumentEventType
  * @typedef {{ type: DocumentEventType, layer?: Layer, what?: string }} DocumentEvent
  */
 
 /**
- * The single owner of the painting's state: canvas size, background, the layer stack
- * (bottom to top) and the active layer. Views (layer panel, device, history) read it and
+ * The single owner of the painting's state: canvas size, the paper (its surface, texture and colour,
+ * bgColor), the layer stack (bottom to top) and the active layer. Views (layer panel, device, history) read it and
  * subscribe to its change events instead of keeping their own copies.
  */
 class PaintDocument {
     constructor() {
         this.width = 0;
         this.height = 0;
-        this.bgColor = 0;
+        this.bgColor = 0;          // the paper's colour: shown under the layers, never in them
+        /** @type {Paper} the surface (rendering/surface.js) and its texture, the strength of its relief in percent */
+        this.paper = { surface: 'smooth', texture: 0 };
         /** @type {Layer[]} */
         this.layers = [];
         /** @type {Layer | null} */
@@ -73,11 +78,14 @@ class PaintDocument {
      * @param {number} width
      * @param {number} height
      * @param {number} bgColor  A|B|G|R
+     * @param {Paper} paper
      */
-    reset(width, height, bgColor) {
+    reset(width, height, bgColor, paper) {
+        console.assert(isPaper(paper), 'reset: not a paper');
         this.width = width;
         this.height = height;
         this.bgColor = bgColor;
+        this.paper = { surface: paper.surface, texture: paper.texture };
         this.layers = [];
         this.activeLayer = null;
         this.emit({ type: 'reset' });
@@ -127,6 +135,25 @@ class PaintDocument {
         }
         this.activeLayer = layer;
         this.emit({ type: 'active', layer });
+    }
+
+    /**
+     * Changes the paper: its surface, texture and colour, one 'paper' event for each that changes (what:
+     * 'surface', 'texture' or 'color'). No layer's pixels change: strokes already painted keep the tooth they
+     * were painted on.
+     * @param {Paper} paper
+     * @param {number} bgColor  A|B|G|R, opaque
+     */
+    setPaper(paper, bgColor) {
+        console.assert(isPaper(paper) && (bgColor >>> 24) === 0xff, 'setPaper: not a paper');
+        const p = this.paper;
+        const changed = [p.surface !== paper.surface && 'surface', p.texture !== paper.texture && 'texture',
+                         this.bgColor !== bgColor && 'color'].filter(Boolean);
+        this.paper = { surface: paper.surface, texture: paper.texture };
+        this.bgColor = bgColor;
+        for (const what of changed) {
+            this.emit({ type: 'paper', what: /** @type {string} */ (what) });
+        }
     }
 
     /**

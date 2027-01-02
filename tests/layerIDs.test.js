@@ -19,7 +19,7 @@ describe('layer IDs', () => {
     const { lp, doc } = setupPanel(3);
     const before = lp.layers.map(l => l.ID);
     const blob = await encodeProject({ name: 'x', width: doc.width, height: doc.height,
-                                       bgColor: 0xffffffff, layers: doc.layers }, null);
+                                       bgColor: 0xffffffff, paper: doc.paper, layers: doc.layers }, null);
     const decoded = await decodeProject(blob);
     expect(decoded.layers.map(l => l.id)).toEqual(before);
   });

@@ -22,7 +22,7 @@ export function makeDeviceOn(canvas, dpr, W, H) {
   device.context = device.canvas.getContext('2d');
   globalThis.app.device = device;
   device.initPaintTools();
-  device.reset(W, H, 0xffffffff);
+  device.reset(W, H, 0xffffffff, { surface: 'smooth', texture: 0 });
   device.toCanvasCoords = (x, y) => ({ x, y });
   const layer = { colorBuffer: new Uint32Array(W * H), opacity: 0x10000, visible: true, locked: false, blend: blendOps.getBlendFunction(0) };
   doc.insertLayer(0, layer); doc.setActiveLayer(layer);

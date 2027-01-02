@@ -87,7 +87,7 @@ async function recordSession({ dropUndo = false } = {}) {
   const mark = { kind: 'mark', id: host.sync.nextId(), seq: ++seq };
   host.sync.applyNumbered(mark);
   const d = host.device;
-  const project = await encodeProject({ name: 'recording', width: W, height: H, bgColor: d.bgColor,
+  const project = await encodeProject({ name: 'recording', width: W, height: H, bgColor: d.bgColor, paper: d.doc.paper,
     layers: d.layers.map(l => ({ opacity: l.canonicalOpacity, blendMode: l.blendMode, visible: l.visible, locked: l.locked,
                                  colorBuffer: l.colorBuffer.slice(), ID: l.ID })) }, null);
   writer.start(project);
@@ -222,7 +222,7 @@ describe('pre-roll snapshots', () => {
     };
     const mark = { kind: 'mark', id: host.sync.nextId() };
     number(mark);
-    writer.start(await encodeProject({ name: 'r', width: W, height: H, bgColor: d.bgColor,
+    writer.start(await encodeProject({ name: 'r', width: W, height: H, bgColor: d.bgColor, paper: d.doc.paper,
       layers: d.layers.map(l => ({ opacity: l.canonicalOpacity, blendMode: l.blendMode, visible: l.visible, locked: l.locked,
                                    colorBuffer: l.colorBuffer.slice(), ID: l.ID })) }, null));
     const a1 = paint(host, { color: 0xff0000, layerId: L0, pts: [[3, 3], [9, 6]], size: 8 });
@@ -333,7 +333,7 @@ describe('strokes carrying paint (the carry: sync.js)', () => {
       hashes.push(hashOf(host));
     };
     number({ kind: 'mark', id: host.sync.nextId() });
-    const project = await encodeProject({ name: 'r', width: W, height: H, bgColor: d.bgColor,
+    const project = await encodeProject({ name: 'r', width: W, height: H, bgColor: d.bgColor, paper: d.doc.paper,
       layers: d.layers.map(l => ({ opacity: l.canonicalOpacity, blendMode: l.blendMode, visible: l.visible, locked: l.locked,
                                    colorBuffer: l.colorBuffer.slice(), ID: l.ID })) }, null);
     writer.start(project);
@@ -463,7 +463,7 @@ async function sitting(host, strokes, { events = [], start = null } = {}) {
   let seq = 0, t = 0;
   const mark = { kind: 'mark', id: host.sync.nextId(), seq: ++seq };
   host.sync.applyNumbered(mark);
-  writer.start(await encodeProject({ name: 'recording', width: W, height: H, bgColor: d.bgColor,
+  writer.start(await encodeProject({ name: 'recording', width: W, height: H, bgColor: d.bgColor, paper: d.doc.paper,
     layers: d.layers.map(l => ({ opacity: l.canonicalOpacity, blendMode: l.blendMode, visible: l.visible, locked: l.locked,
                                  colorBuffer: l.colorBuffer.slice(), ID: l.ID })) }, null));
   writer.addOp(mark, 0);

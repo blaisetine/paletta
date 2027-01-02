@@ -33,7 +33,7 @@ export function setupPanel(nLayers, W = 8, H = 8) {
   globalThis.app.device = device;
   lp.device = device; lp.history = history;
   history.attachDocument(doc); device.attachDocument(doc); lp.attachDocument(doc);
-  device.reset(W, H, 0xffffffff);
+  device.reset(W, H, 0xffffffff, { surface: 'smooth', texture: 0 });
   for (let i = 0; i < (nLayers || 2); i++) lp.addLayer(i > 0);
   return { lp, history, device, doc };
 }

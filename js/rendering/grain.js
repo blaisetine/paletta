@@ -1,14 +1,14 @@
 // @ts-check
 /* Copyright 2012, Blaise Tine. */
 
-// The paper's tooth: a grain that the dry brush and the pencils catch on, fixed to the canvas (not to
-// the brush), so that overlapping strokes find the same tooth, as on real paper, for every painter.
+// The paper's tooth: a grain that grainy strokes catch on, fixed to the canvas (not to the brush), so that
+// overlapping strokes find the same tooth, as on real paper, for every painter.
 //
-// It is a 256 × 256 tile of grain heights 0–255, made once with integer maths (Math.imul hashes, value
-// noise with integer weights, ranks) so that every browser gets the same bytes, and repeated over the
-// canvas. Each band of 256 rows is shifted sideways by GRAIN_STAGGER px, so that the repeat does not
-// line up into a grid. The heights are ranks: each value 0–255 is held by exactly 256 pixels, so a
-// threshold t covers t / 256 of the paper.
+// Each painting surface (rendering/surface.js) has its own: a 256 × 256 tile of grain heights 0–255, made
+// once with integer maths (Math.imul hashes, value noise and weaves with integer weights, ranks) so that
+// every browser gets the same bytes, and repeated over the canvas. Each band of 256 rows is shifted sideways
+// by the surface's stagger, so that the repeat does not line up into a grid. The heights are ranks: each
+// value 0–255 is held by exactly 256 pixels, so a threshold t covers t / 256 of the paper.
 //
 // A dab of opacity o (Q15, pressure already in it, in [0, 1] here) with grain amount A (0–100 %) lays,
 // per pixel of grain height g,
@@ -26,12 +26,14 @@
 // medium (one row of 256 per fill level, made with + − × ÷ only), so a pixel costs a tile byte and a
 // row entry: no Math.sqrt, pow or exp reaches a pixel.
 
+import { surfaceOf } from './surface.js';
+
 const SIDE = 256;
-const GRAIN_STAGGER = 97;           // px a band of 256 rows is shifted by, against the band above
+const GRAIN_STAGGER = 97;           // px a band of 256 rows of Smooth is shifted by, against the band above
 // grain heights over which the tooth goes from filled to empty: crisp for paint, soft for graphite
 const PAINT_RAMP = 64, GRAPHITE_RAMP = 128;
 const FILLS = 257;                  // fill levels 0–256
-// value noise octaves: [cell size in px, weight]: a fine tooth, a few px across, with a hint of clumps
+// Smooth's value noise octaves: [cell size in px, weight]: a fine tooth, a few px across, with a hint of clumps
 const OCTAVES = [[1, 2], [2, 3], [4, 2], [8, 1]];
 
 function hash(x, y, s) {
@@ -41,17 +43,48 @@ function hash(x, y, s) {
     return (h ^ (h >>> 16)) & 0xff;
 }
 
-/** @type {Uint8Array | null} */
-var tile = null;
+/** @type {Map<string, Uint8Array>} */
+var tiles = new Map();
 
-/** The grain tile, 256 × 256 heights 0–255 (row by row), made on first use. @returns {Uint8Array} */
-function grainTile() {
-    if (tile) return tile;
-    // value noise summed over the octaves, in integers: each octave's cell corners bilinearly weighted
-    // by whole numbers, scaled to a common denominator (64², the largest cell's area times its weight)
-    // (the sum stays below 2^23)
-    var N = SIDE * SIDE;
-    var raw = new Int32Array(N);
+/**
+ * The grain tile of `surface` (rendering/surface.js), 256 × 256 heights 0–255 (row by row), made on first use.
+ * @param {string} [surface] @returns {Uint8Array}
+ */
+function grainTile(surface = 'smooth') {
+    var tile = tiles.get(surface);
+    if (!tile) {
+        tile = ranks(surfaceHeights(surface));
+        tiles.set(surface, tile);
+    }
+    return tile;
+}
+
+/** The px a band of 256 rows of `surface`'s tile is shifted by, against the band above. @param {string} surface */
+function grainStagger(surface) {
+    return surfaceOf(surface).stagger;
+}
+
+/**
+ * The height field of `surface`, 256 × 256 integers in [0, 2^24), made anew (the relief's slopes are taken
+ * from it, rendering/relief.js). @param {string} surface @returns {Int32Array}
+ */
+function surfaceHeights(surface) {
+    var s = surfaceOf(surface);
+    if (!s.recipe) return smoothHeights();
+    var raw = new Int32Array(SIDE * SIDE);
+    for (var k = 0; k < s.recipe.length; ++k) {
+        var l = s.recipe[k];
+        if (l[0] === 'noise') addNoise(raw, l[1], l[2], l[3], s.stagger);
+        else addWeave(raw, l[1], l[2], l[3], l[4]);
+    }
+    return raw;
+}
+
+// Smooth: value noise summed over the octaves, in integers: each octave's cell corners bilinearly weighted
+// by whole numbers, scaled to a common denominator (64², the largest cell's area times its weight)
+// (the sum stays below 2^23)
+function smoothHeights() {
+    var raw = new Int32Array(SIDE * SIDE);
     for (var o = 0; o < OCTAVES.length; ++o) {
         var P = OCTAVES[o][0], n = SIDE / P, scale = OCTAVES[o][1] * (64 * 64 / (P * P));
         var lattice = new Int32Array(n * n);
@@ -66,7 +99,58 @@ function grainTile() {
             }
         }
     }
-    // ranks: the positions sorted by value, ties by position (a stable radix sort, 8 bits a pass)
+    return raw;
+}
+
+// Adds smooth value noise of cells P px wide (P divides 256) and `weight` into raw: the cell corners hashed,
+// weighted by a cubic Hermite in 1024ths (whole numbers), each unit of weight below 2^16. The lattice wraps
+// sideways, and across the bottom edge shifted by `shear` px (a multiple of P), the surface's stagger.
+function addNoise(raw, P, weight, seed, shear) {
+    var n = SIDE / P, lat = new Int32Array(n * n), W = new Int32Array(P);
+    for (var f = 0; f < P; ++f) W[f] = Math.floor(1024 * f * f * (3 * P - 2 * f) / (P * P * P));
+    for (var k = 0; k < n * n; ++k) lat[k] = hash(k % n, (k / n) | 0, seed);
+    for (var y = 0; y < SIDE; ++y) {
+        var j = (y / P) | 0, j1 = j + 1, sh = 0, wy = W[y % P];
+        if (j1 === n) { j1 = 0; sh = shear / P; }
+        for (var x = 0; x < SIDE; ++x) {
+            var i = (x / P) | 0, i1 = (i + 1) % n, wx = W[x % P];
+            var a = lat[i + j * n], b = lat[i1 + j * n];
+            var c = lat[(i + sh) % n + j1 * n], d = lat[(i1 + sh) % n + j1 * n];
+            var v = a * (1024 - wx) * (1024 - wy) + b * wx * (1024 - wy) + c * (1024 - wx) * wy + d * wx * wy;
+            raw[x + y * SIDE] += (v >>> 12) * weight;
+        }
+    }
+}
+
+// Adds a plain weave of threads T px wide (T divides 128) and `weight` into raw, in the noise's units: the
+// warp (vertical) and the weft (horizontal) pass over and under each other, each thread with its own
+// thickness, varying by up to `irregular` 256ths. Across a thread its height is a parabola, highest on its
+// centre line; along it, another, up where it passes over the crossing thread and down where under.
+function addWeave(raw, T, weight, seed, irregular) {
+    var T2 = 2 * T, L = 4 * T * T;
+    var thick = new Int32Array(2 * SIDE / T);
+    for (var k = 0; k < thick.length; ++k) thick[k] = 256 - irregular + ((hash(k, 7, seed) * irregular) >> 8);
+    for (var y = 0; y < SIDE; ++y) {
+        var j = (y / T) | 0, fy = y % T;
+        var pf = ((2 * fy + 1) * (2 * T - 2 * fy - 1) * 256 / L) | 0;
+        for (var x = 0; x < SIDE; ++x) {
+            var i = (x / T) | 0, fx = x % T;
+            var pw = ((2 * fx + 1) * (2 * T - 2 * fx - 1) * 256 / L) | 0;
+            var yy = (y + (i & 1) * T) % T2, xx = (x + ((j & 1) ^ 1) * T) % T2;
+            var dw = Math.abs(2 * yy + 1 - T), df = Math.abs(2 * xx + 1 - T);      // doubled px
+            dw = Math.min(dw, 2 * T2 - dw); df = Math.min(df, 2 * T2 - df);
+            var lw = ((L - dw * dw) * 256 / L) | 0, lf = ((L - df * df) * 256 / L) | 0;
+            var hw = (pw * thick[i] >> 8) * 3 + lw * 2;
+            var hf = (pf * thick[SIDE / T + j] >> 8) * 3 + lf * 2;
+            raw[x + y * SIDE] += Math.max(hw, hf) * 64 * weight;
+        }
+    }
+}
+
+// The heights' ranks 0–255, each held by exactly 256 pixels: the positions sorted by value, ties by position
+// (a stable radix sort, 8 bits a pass). raw must lie in [0, 2^24).
+function ranks(raw) {
+    var N = SIDE * SIDE;
     var order = new Int32Array(N), next = new Int32Array(N), count = new Int32Array(256);
     for (var p = 0; p < N; ++p) order[p] = p;
     for (var shift = 0; shift < 24; shift += 8) {
@@ -78,7 +162,6 @@ function grainTile() {
     }
     var t = new Uint8Array(N);
     for (var r = 0; r < N; ++r) t[order[r]] = r >> 8;
-    tile = t;
     return t;
 }
 
@@ -125,4 +208,4 @@ function grainRows(amount, paint) {
     return rows;
 }
 
-export { grainTile, grainFill, grainRows, SIDE as GRAIN_SIDE, GRAIN_STAGGER };
+export { grainTile, grainStagger, surfaceHeights, grainFill, grainRows, SIDE as GRAIN_SIDE, GRAIN_STAGGER };

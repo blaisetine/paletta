@@ -794,6 +794,7 @@ export class RecordingPlayer {
             ctx.translate(r.left + r.width / 2, r.top + r.height / 2);
             ctx.scale(tf.s, tf.s);
             ctx.rotate(tf.r);
+            device.settleDisplay();                 // the painting's lighting finished (Device.getCanvas)
             ctx.drawImage(canvas, -cw / 2, -ch / 2, cw, ch);
             ctx.setTransform(1, 0, 0, 1, 0, 0);
             if (overlay) overlay.draw(ctx);

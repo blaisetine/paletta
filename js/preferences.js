@@ -1,13 +1,14 @@
 // @ts-check
 /* Copyright 2012, Blaise Tine. */
 
-// Remembered settings: tool sizes, brush opacity and colour, the brush and pencil presets, swatches, the toolbar order, and the
-// reference panel's image, size and view. Kept in the storage's `settings` store; each key is written at most every
-// 500 ms. Nothing is written before restore() has run, so the defaults applied while the app starts
+// Remembered settings: tool sizes, brush opacity and colour, the brush and pencil presets, swatches, the toolbar order, the
+// surface of a new painting, and the reference panel's image, size and view. Kept in the storage's `settings` store;
+// each key is written at most every 500 ms. Nothing is written before restore() has run, so the defaults applied while the app starts
 // never overwrite what was remembered.
 
 import { Globals } from './settings.js';
 import { validPresets } from './tools/presets.js';
+import { findSurface } from './rendering/surface.js';
 
 const DEBOUNCE_MS = 500;
 
@@ -37,6 +38,7 @@ const VALID = {
     'pen.size': (v) => typeof v === 'boolean',
     'pen.opacity': (v) => typeof v === 'boolean',
     'view.rotate': (v) => typeof v === 'boolean',
+    'newPainting.surface': (v) => typeof v === 'string' && !!findSurface(v),
     'toolbar.order': (v) => Array.isArray(v) && v.length <= 64 && v.every((id) => typeof id === 'string' && /^[A-Za-z]+$/.test(id)),
 };
 

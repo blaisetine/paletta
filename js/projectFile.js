@@ -2,14 +2,16 @@
 /* Copyright 2012, Blaise Tine. */
 
 // Paletta painting file (.paletta): the container of fileFormat.js with magic "PLTP", three kinds of section:
-//   1. header, UTF-8 JSON {name, width, height, bgColor, created, modified,
-//      layers: [{id, opacity, blendMode, visible, locked}, …]}: bottom to top, opacity in Q16
+//   1. header, UTF-8 JSON {name, width, height, bgColor, paper: {surface, texture}, created, modified,
+//      layers: [{id, opacity, blendMode, visible, locked}, …]}: bgColor the paper's colour, paper its surface
+//      (rendering/surface.js) and texture in percent; layers bottom to top, opacity in Q16
 //   2. the thumbnail (PNG), empty when there is none
 //   3. one per layer, in the header's order: its premultiplied Uint32 pixels, stored exactly, each byte
 //      minus the same channel of the previous pixel, deflate-raw
 
 import { Globals } from './settings.js';
 import { BlendMode } from './rendering/blendOps.js';
+import { isPaper } from './rendering/surface.js';
 import { MAGIC, fileStart, section, utf8, deflate, inflate, damaged, parseJSON, isInt, SectionReader,
          checkBlobStart, readSectionAt } from './fileFormat.js';
 
@@ -28,7 +30,8 @@ const KIND = { magic: MAGIC.painting, noun: 'painting', Error: ProjectFileError 
 
 /**
  * @typedef {{opacity: number, blendMode: number, visible: boolean, locked: boolean, pixels: Uint32Array, id: number}} LayerData
- * @typedef {{name: string, width: number, height: number, bgColor: number, created: number, modified: number}} ProjectMeta
+ * @typedef {import('./rendering/surface.js').Paper} Paper
+ * @typedef {{name: string, width: number, height: number, bgColor: number, paper: Paper, created: number, modified: number}} ProjectMeta
  * @typedef {{name: string, width: number, height: number, created: number, modified: number, thumb: Blob | null}} ProjectInfo
  * @typedef {{id: number, opacity: number, blendMode: number, visible: boolean, locked: boolean}} LayerHeader
  * @typedef {Uint8Array<ArrayBuffer>} Bytes
@@ -54,7 +57,7 @@ function assertLittleEndian() {
 const pixelBytes = (pixels) => /** @type {Bytes} */ (new Uint8Array(pixels.buffer, pixels.byteOffset, pixels.byteLength));
 
 /**
- * @param {{name: string, width: number, height: number, bgColor: number, created?: number,
+ * @param {{name: string, width: number, height: number, bgColor: number, paper: Paper, created?: number,
  *          layers: {opacity: number, blendMode: number, visible: boolean, locked: boolean, colorBuffer: Uint32Array, ID: number}[]}} project
  * @param {Blob | null} thumb PNG
  * @param {{owned?: boolean}} [options]  owned: the layers' buffers are a copy the encoder may change
@@ -65,6 +68,7 @@ async function encodeProject(project, thumb, options = {}) {
     const now = Date.now();
     const header = {
         name: project.name, width: project.width, height: project.height, bgColor: project.bgColor >>> 0,
+        paper: { surface: project.paper.surface, texture: project.paper.texture },
         created: project.created || now, modified: now,
         layers: project.layers.map((l) => ({ id: l.ID >>> 0, opacity: l.opacity >>> 0, blendMode: l.blendMode,
                                             visible: !!l.visible, locked: !!l.locked })),
@@ -87,10 +91,11 @@ function checkHeader(h) {
         isInt(l.blendMode, 0, BlendMode.MAXVALUE - 1) && typeof l.visible === 'boolean' && typeof l.locked === 'boolean';
     const ok = h && typeof h === 'object' && typeof h.name === 'string' &&
                isInt(h.width, 1, Globals.MAX_CANVAS_WIDTH) && isInt(h.height, 1, Globals.MAX_CANVAS_HEIGHT) &&
-               isInt(h.bgColor, 0, 0xffffffff) && time(h.created) && time(h.modified) &&
+               isInt(h.bgColor, 0, 0xffffffff) && isPaper(h.paper) && time(h.created) && time(h.modified) &&
                Array.isArray(h.layers) && h.layers.length >= 1 && h.layers.length <= Globals.MAX_LAYERS && h.layers.every(layer);
     if (!ok) throw damaged(KIND, 'its header is invalid');
-    return { name: h.name, width: h.width, height: h.height, bgColor: h.bgColor, created: h.created, modified: h.modified,
+    return { name: h.name, width: h.width, height: h.height, bgColor: h.bgColor,
+             paper: { surface: h.paper.surface, texture: h.paper.texture }, created: h.created, modified: h.modified,
              layers: h.layers.map((/** @type {any} */ l) => ({ id: l.id, opacity: l.opacity, blendMode: l.blendMode, visible: l.visible, locked: l.locked })) };
 }
 

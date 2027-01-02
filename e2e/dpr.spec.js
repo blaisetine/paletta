@@ -28,7 +28,12 @@ test.describe('device pixels', () => {
       expect(r.s).toBe(0.5);
       expect(r.corner.every(onDevicePixel), `${r.corner}`).toBe(true);
 
-      await page.evaluate(() => { const d = app.device; d.setPaintTool(1); d.setBrushSize(1, 12); d.setBrushColor(0x000000); d.setBrushOpacity(100); });
+      // on Smooth paper: the pencil's grain on the default Canvas leaves the weave's valleys bare, whole columns of them
+      await page.evaluate(() => {
+        const d = app.device;
+        d.doc.setPaper({ surface: 'smooth', texture: 0 }, d.bgColor);
+        d.setPaintTool(1); d.setBrushSize(1, 12); d.setBrushColor(0x000000); d.setBrushOpacity(100);
+      });
       await page.mouse.move(200, 300); await page.mouse.down();
       await page.mouse.move(600, 300, { steps: 20 }); await page.mouse.up();
       const n = await page.evaluate(() => {

@@ -7,6 +7,7 @@ import { BubbleCtrl } from '../tools/bubbleCtrl.js';
 import { PageSlider } from './pageSlider.js';
 import { Globals } from '../settings.js';
 import { toast } from './toast.js';
+import { PaperControls } from './paper.js';
 
 //--
 var TouchEvent = utils.TouchEvent;
@@ -33,7 +34,8 @@ var LayerPanel = function () {
 
     //--
     this.selectLayerOpacity = new BubbleCtrl(0.4, 0, 100);     // a sideways drag on the dial: 0.4 % a px
-    this.popup = null;          // the open opacity slider or blend-mode list
+    this.paper = new PaperControls(this);      // the Paper row under the layers, and its popup
+    this.popup = null;          // the open opacity slider, blend-mode list or paper popup
     this.popupLayer = -1;       // the layer it changes
     this.closePopupOnPress = null;
 };
@@ -84,6 +86,7 @@ LayerPanel.prototype.init = function () {
         that.pageSlider.scrollBy(event.deltaY * ((event.deltaMode == 1) ? 16 : (event.deltaMode == 2) ? that.container.clientHeight : 1));
     }, {passive: false});
     this.__initPopups();
+    this.paper.init();
 
     //--
     var canvas = document.createElement("canvas");
@@ -160,6 +163,21 @@ LayerPanel.prototype.__openPopup = function (popup, index) {
     popup.style.top = Math.round(top) + 'px';
     this.popup = popup;
     this.popupLayer = index;
+    this.pressedItem = null;
+    document.addEventListener('pointerdown', this.closePopupOnPress, true);
+};
+
+// The paper popup, over the layers, just above the Paper row.
+LayerPanel.prototype.openPaperPopup = function () {
+    //--
+    var popup = this.paper.popup;
+    this.closePopup();
+    popup.hidden = false;
+    this.paper.render();
+    var panel = this.layerPanel.getBoundingClientRect(), row = this.paper.row.getBoundingClientRect();
+    popup.style.top = Math.round(Math.max(44, row.top - panel.top - popup.offsetHeight - 4)) + 'px';
+    this.popup = popup;
+    this.popupLayer = -1;
     this.pressedItem = null;
     document.addEventListener('pointerdown', this.closePopupOnPress, true);
 };

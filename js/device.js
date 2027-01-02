@@ -9,7 +9,9 @@ import { Globals } from './settings.js';
 import { encodeProject, decodeProject } from './projectFile.js';
 import { mixPaintF, mixLightF } from './rendering/pigment.js';
 import { discMask, tipMask, tipAngle, tipHalves, TIP_DOWN, TIP_COS, TIP_SIN, TIP_SHAPES } from './rendering/brushMask.js';
-import { grainTile, grainFill, grainRows, GRAIN_STAGGER } from './rendering/grain.js';
+import { grainTile, grainStagger, grainFill, grainRows } from './rendering/grain.js';
+import { reliefTable, lightRect } from './rendering/relief.js';
+import { surfaceOf } from './rendering/surface.js';
 import { blendWeights } from './rendering/blending.js';
 import { defaultValues, findPreset, DEFAULT_PRESET } from './tools/presets.js';
 
@@ -453,10 +455,25 @@ Device.prototype.attachDocument = function (doc) {
             invalidate();
         }
     });
-    // any change to the layer stack is unsaved work (strokes and undo/redo mark it themselves)
+    // any change to the layer stack or the paper is unsaved work (strokes and undo/redo mark it themselves)
     function dirty() { that.isCanvasDirty = true; }
     doc.on('layers', dirty);
     doc.on('layer', dirty);
+    doc.on('paper', dirty);
+    // the paper's colour is under the back buffer, and its surface's tooth is in the paint brushes' grain
+    function retool() {
+        if (that.painters.current === that.painters.local) {
+            that.__useTool(that.paintTool, that.toolTexture[that.paintTool]);
+        }
+    }
+    doc.on('reset', retool);
+    doc.on('paper', function (e) {
+        if (e.what === 'color') {
+            invalidate();
+        } else if (e.what === 'surface') {
+            retool();
+        }
+    });
 };
 
 Device.prototype.initPaintTools = function () {         
@@ -518,9 +535,9 @@ Device.prototype.createBrushBuffer = function (paintSize) {
     return discMask(paintSize);
 };
 
-Device.prototype.newProject = function (canvasWidth, canvasHeight, bgColor) {
+Device.prototype.newProject = function (canvasWidth, canvasHeight, bgColor, paper) {
     //--
-    this.reset(canvasWidth, canvasHeight, bgColor);
+    this.reset(canvasWidth, canvasHeight, bgColor, paper);
     this.projectCreated = 0;
     this.layerPanel.addLayer(false);
     this.present(0, 0, canvasWidth, canvasHeight);
@@ -537,7 +554,8 @@ Device.prototype.openProject = async function (projectID) {
     await this.loadStorageData(blob);
 };
 
-Device.prototype.reset = function (canvasWidth, canvasHeight, bgColor) {
+// A blank document of that size, on `paper` ({surface, texture}, rendering/surface.js) of colour bgColor.
+Device.prototype.reset = function (canvasWidth, canvasHeight, bgColor, paper) {
     //--
     // the blend kernels composite onto an opaque back buffer (destination alpha = 255)
     console.assert((bgColor >>> 24) === 0xff, 'Device.reset: the background must be opaque');
@@ -558,7 +576,8 @@ Device.prototype.reset = function (canvasWidth, canvasHeight, bgColor) {
     this.backBufferValid = false;
 
     //--
-    this.doc.reset(canvasWidth, canvasHeight, bgColor);
+    this.doc.reset(canvasWidth, canvasHeight, bgColor, paper);
+    this.__lighting(true);                      // sized by the document's new canvas
 
     //--
     this.fitRotation = 0;                       // a painting opens upright, whichever way the screen is
@@ -694,7 +713,7 @@ Device.prototype.loadStorageData = async function (data) {
 Device.prototype.loadProjectData = function (project) {
     //--
     var meta = project.meta;
-    this.reset(meta.width, meta.height, meta.bgColor);
+    this.reset(meta.width, meta.height, meta.bgColor, meta.paper);
     this.projectCreated = meta.created;
     for (var i = 0; i < project.layers.length; ++i) {
         var layer = project.layers[i];
@@ -708,7 +727,7 @@ Device.prototype.loadProjectData = function (project) {
 // the encoding takes a while, and painting may go on meanwhile; the file is this moment's document.
 Device.prototype.createStorageData = function (name) {
     //--
-    var url = utils.generateThumbNail(this.canvas, Globals.GALLERY_THUMBNAIL_SIZE, 'image/png');
+    var url = utils.generateThumbNail(this.getPicture(Globals.GALLERY_THUMBNAIL_SIZE), Globals.GALLERY_THUMBNAIL_SIZE, 'image/png');
     var layers = this.layers.map(function (l) {
         return { ID: l.ID, opacity: l.opacity, blendMode: l.blendMode, visible: l.visible, locked: l.locked,
                  colorBuffer: l.colorBuffer.slice() };
@@ -718,6 +737,7 @@ Device.prototype.createStorageData = function (name) {
         width:   this.canvasWidth,
         height:  this.canvasHeight,
         bgColor: this.bgColor,
+        paper:   this.doc.paper,
         created: this.projectCreated,
         layers:  layers
     }, utils.dataURItoBlob(url), { owned: true });
@@ -734,19 +754,61 @@ Device.prototype.setInputCallback = function (callback) {
     }
 };
 
+// The canvas, to read what it shows (export, thumbnail, video): its lighting finished first.
+// The canvas as the screen shows it, its lighting finished: what a video of the player records.
 Device.prototype.getCanvas = function () {
+    this.settleDisplay();
     return this.canvas;
+};
+
+// The painting as a picture of at most `size` px a side (the whole canvas when left out), for an image or a
+// thumbnail: the paper's relief as strong as the display shows it at that scale (see __reliefTexture), whatever
+// the screen's zoom. The display's canvas when it shows that; else a canvas of its own.
+Device.prototype.getPicture = function (size) {
+    //--
+    var W = this.canvasWidth, H = this.canvasHeight, s = LIGHTING.get(this);
+    var texture = this.__reliefTexture(size ? Math.min(1, size / Math.max(W, H)) : 1);
+    if (!s || !s.on || texture === s.applied) {
+        return this.getCanvas();
+    }
+    if (!this.backBufferValid) {
+        this.updateBackBuffer();
+        this.__recompositePending();
+    }
+    var canvas = document.createElement('canvas');
+    canvas.width = W;
+    canvas.height = H;
+    var context = canvas.getContext('2d'), image = context.createImageData(W, H), px = new Uint32Array(image.data.buffer);
+    composite(this.layers, this.activeLayerIndex, this.layers.length, px, this.backBuffer, W, 0, 0, W, H);
+    var table = texture ? reliefTable(this.doc.paper.surface, texture) : null;
+    if (table !== null) {
+        lightRect(px, W, 0, 0, W, H, table, surfaceOf(this.doc.paper.surface).stagger);
+    }
+    context.putImageData(image, 0, 0);
+    return canvas;
 };
 
 Device.prototype.getContext = function () {
     return this.context;
 };
 
+// The colour (0xRRGGBB) of the paint at canvas pixel (x, y): the composite without the paper's relief, which
+// lights the display only. Outside the canvas, black.
 Device.prototype.getPixelColor = function (x, y) {
     //--
-    var imageData = this.context.getImageData(x, y, 1, 1);
-    var pixels = imageData.data;
-    return (pixels[0] << 16) | (pixels[1] << 8) | pixels[2]; // BRGA format
+    x = Math.floor(x); y = Math.floor(y);
+    if (!(x >= 0 && y >= 0 && x < this.canvasWidth && y < this.canvasHeight)) {
+        return 0;
+    }
+    if (!this.backBufferValid) {
+        this.updateBackBuffer();
+    }
+    this.__lightPending(x, y, x + 1, y + 1);
+    composite(this.layers, this.activeLayerIndex, this.layers.length, this.displayBuffer, this.backBuffer,
+              this.canvasWidth, x, y, x + 1, y + 1);
+    var p = this.displayBuffer[x + y * this.canvasWidth];
+    this.__light(x, y, x + 1, y + 1);                  // the display pixel as it was
+    return ((p & 0xff) << 16) | (p & 0xff00) | ((p >>> 16) & 0xff);
 };
 
 Device.prototype.getPaintTool = function () {
@@ -770,9 +832,17 @@ Device.prototype.setPaintTool = function (paintTool) {
 // The rasterizer for `tool` with `texture` ({grain, edge, tip}): a brush or pencil with grain, a soft edge
 // or a shaped tip has its own (__drawBrushTextured, __drawGraphite), so that the plain ones stay exactly
 // as they were. The eraser and the knife have none of them.
+//
+// The grain is the painting's surface's (rendering/surface.js), and the brush catches at least its tooth:
+// this.texture is {grain, edge, tip} as the tool has them (what StrokeEvent.STATE carries), with the
+// surface and its tooth, document state that every painter's strokes take from the same document.
 Device.prototype.__useTool = function (tool, texture) {
     //--
-    var t = ((tool == PaintTool.BRUSH || tool == PaintTool.PENCIL) && texture && (texture.grain || texture.edge || texture.tip)) ? texture : null;
+    var surface = this.doc.paper.surface;
+    var tooth = (tool == PaintTool.BRUSH) ? surfaceOf(surface).tooth : 0;
+    var grain = texture ? texture.grain : 0, edge = texture ? texture.edge : 0, tip = texture ? texture.tip : 0;
+    var t = ((tool == PaintTool.BRUSH || tool == PaintTool.PENCIL) && (grain || edge || tip || tooth)) ?
+            { grain: grain, edge: edge, tip: tip, tooth: tooth, surface: surface } : null;
     this.texture = t;
     this.__draw = (tool == PaintTool.PENCIL) ? (t ? this.__drawGraphite : this.__drawPencil) :
                   (tool == PaintTool.ERASER) ? this.__erase :
@@ -1276,19 +1346,28 @@ Device.prototype.__drawBrushTextured = function (cx, cy, brushSize, opacity) {
 };
 
 // A dab's grain and soft edge (this.texture), as __dabTextured (paint) and __drawGraphite use them: per
-// pixel, the opacity is `base + rows[row + tile[…]]` where the dab catches the paper's tooth
-// (rendering/grain.js; rows null: no grain), then faded by the soft edge (soft: from core2, the
-// squared fraction of the radius kept at full strength, smoothly to nothing at the rim).
-var DAB_TEXTURE = { rows: null, tile: null, row: 0, base: 0, soft: false, core2: 1, invFade: 1 };
+// pixel, the opacity is `base + rows[row + tile[…]]` where the dab catches the surface's tooth
+// (rendering/grain.js: its tile, each band of 256 rows shifted by stagger; rows null: no grain), then faded
+// by the soft edge (soft: from core2, the squared fraction of the radius kept at full strength, smoothly to
+// nothing at the rim). The grain amount is the tool's, or the surface's tooth when that is more. A dab at full
+// opacity fills the whole tooth, whatever the amount (base + rows[…] is then the opacity, exactly), and one of
+// none lays nothing: both skip the tile, as the paint brushes' dabs at their stated 100 % do on a textured
+// surface.
+var DAB_TEXTURE = { rows: null, tile: null, stagger: 0, row: 0, base: 0, soft: false, core2: 1, invFade: 1 };
 
 function dabTexture(texture, opacity, paint) {
     //--
     var t = DAB_TEXTURE;
-    if (texture.grain) {
-        t.tile = grainTile();
-        t.rows = grainRows(texture.grain, paint);
+    var amount = texture.grain;
+    if (texture.tooth > amount) {
+        amount = texture.tooth;
+    }
+    if (amount && opacity > 0 && opacity < 0x8000) {
+        t.tile = grainTile(texture.surface);
+        t.stagger = grainStagger(texture.surface);
+        t.rows = grainRows(amount, paint);
         t.row = grainFill(opacity, paint) * 256;
-        t.base = opacity - Math.round(opacity * texture.grain / 100);
+        t.base = opacity - Math.round(opacity * amount / 100);
     } else {
         t.rows = null;
         t.base = opacity;
@@ -1467,7 +1546,7 @@ Device.prototype.__dabTextured = function (cx, cy, brushSize, opacity) {
 
     //--
     var tex = dabTexture(this.texture, opacity, true);
-    var rows = tex.rows, tile = tex.tile, row = tex.row, base = tex.base;
+    var rows = tex.rows, tile = tex.tile, stagger = tex.stagger, row = tex.row, base = tex.base;
     var soft = tex.soft, core2 = tex.core2, invFade = tex.invFade;
     // the disc's centre in footprint pixels (where its coverage mask is centred), and 1 / its radius squared
     var cxF = brushSize / 2 + xfrac / 65536, cyF = brushSize / 2 + yfrac / 65536;
@@ -1486,7 +1565,7 @@ Device.prototype.__dabTextured = function (cx, cy, brushSize, opacity) {
         var dstRow = offsetX + (y + offsetY) * canvasWidth;
         var stcRow = offsetX + (y + offsetY) * ((canvasWidth + 31) & ~31);
         // the grain tile's row under this one, and the shift of its band (see rendering/grain.js)
-        var gy = y + offsetY, gRow = (gy & 255) << 8, gShift = offsetX + (gy >> 8) * GRAIN_STAGGER;
+        var gy = y + offsetY, gRow = (gy & 255) << 8, gShift = offsetX + (gy >> 8) * stagger;
         var fdy = y + 0.5 - cyF, fdy2 = fdy * fdy;
         //--
         var xs = Math.max(srcX, spans[y * 4]);
@@ -1508,7 +1587,10 @@ Device.prototype.__dabTextured = function (cx, cy, brushSize, opacity) {
             var stcIndex = x + stcRow;
             var oo = aaBuffer[dstIndex];
             var aa, bb;
-            var eff = (rows !== null) ? base + rows[row + tile[gRow | ((x + gShift) & 255)]] : base;
+            // the grain's term: the opacity where the dab touches the tooth (the pickup's contact, below),
+            // before the soft edge
+            var grain = (rows !== null) ? base + rows[row + tile[gRow | ((x + gShift) & 255)]] : base;
+            var eff = grain;
             if (soft && meanSoft) {
                 eff = Math.round(eff * softMean(x + 0.5 - cxF, fdy, invR2, tco, tsi, invA2, invB2, rect, entry !== null, core2, invFade));
             } else if (soft) {
@@ -1584,11 +1666,13 @@ Device.prototype.__dabTextured = function (cx, cy, brushSize, opacity) {
                     oo = eff;
 
                     // Pick up the colour under the brush, weighted by its alpha (the canvas is
-                    // premultiplied); a pixel already painted by this stroke is not picked up again
+                    // premultiplied) and by how much the brush touches the pixel's tooth (the grain's term
+                    // over the opacity: 1 without grain, 1 on average over the paper, 0 where the dab lays
+                    // nothing); a pixel already painted by this stroke is not picked up again
                     var dstColorA = dstColor >>> 24; // Unsigned shift!
-                    if (dstColorA != 0) {
+                    if (dstColorA != 0 && (rows === null || grain != 0)) {
                         var under = (dstColorA == 255) ? (dstColor & 0xffffff) : unpremultiply(dstColor, dstColorA);
-                        pickUp(cbrushBuffer, ci, under, dstColorA * pickW, mix);
+                        pickUp(cbrushBuffer, ci, under, (rows === null) ? dstColorA * pickW : Math.min(1, dstColorA * pickW * grain / opacity), mix);
                         if (!picked && soiled(cbrushBuffer, ci, clean)) {
                             picked = this.strokePicked = true;
                         }
@@ -2155,7 +2239,7 @@ Device.prototype.__drawGraphite = function (cx, cy, brushSize, opacity) {
 
     //--
     var tex = dabTexture(this.texture, opacity, false);
-    var rows = tex.rows, tile = tex.tile, row = tex.row, base = tex.base;
+    var rows = tex.rows, tile = tex.tile, stagger = tex.stagger, row = tex.row, base = tex.base;
     var soft = tex.soft, core2 = tex.core2, invFade = tex.invFade;
     var cxF = brushSize / 2 + xfrac / 65536, cyF = brushSize / 2 + yfrac / 65536;
     var invR2 = 4 / (brushSize * brushSize);
@@ -2170,7 +2254,7 @@ Device.prototype.__drawGraphite = function (cx, cy, brushSize, opacity) {
         var dstRow = offsetX + (y + offsetY) * canvasWidth;
         var stcRow = offsetX + (y + offsetY) * ((canvasWidth + 31) & ~31);
         var f0 = spans[y * 4 + 2], f1 = spans[y * 4 + 3];
-        var gy = y + offsetY, gRow = (gy & 255) << 8, gShift = offsetX + (gy >> 8) * GRAIN_STAGGER;
+        var gy = y + offsetY, gRow = (gy & 255) << 8, gShift = offsetX + (gy >> 8) * stagger;
         var fdy = y + 0.5 - cyF, fdy2 = fdy * fdy;
         //--
         for (var x = Math.max(srcX, spans[y * 4]), xe = Math.min(xmax, spans[y * 4 + 1]); x < xe; ++x) {
@@ -2374,17 +2458,380 @@ Device.prototype.__composite = function (x0, y0, x1, y1) {
     //--
     if (!this.backBufferValid) {
         this.updateBackBuffer();
+        this.__recompositePending();
     }
+    this.__lightPending(x0, y0, x1, y1);
     composite(this.layers, this.activeLayerIndex, this.layers.length, this.displayBuffer, this.backBuffer,
               this.canvasWidth, x0, y0, x1, y1);
+    this.__light(x0, y0, x1, y1);
+};
+
+//--------------------------------------------------------------------------------------------------
+// The display's lighting: the paper's relief (rendering/relief.js) over displayBuffer, never a layer or the
+// back buffer. Each composite rewrites its rect from the back buffer first, so it never applies twice.
+//
+// A present of the whole canvas shows the composite at once and lights what is on the screen (at a zoom of
+// LIGHT_FULL_ZOOM or more); the rest of its 32×32 tiles wait, and are lit in idle slices of LIGHT_SLICE_MS,
+// those on the screen first. relight, for a change of the lighting alone, composites again only what it lights
+// at once: its other tiles wait to be composited and lit. A composite over a waiting tile settles it first;
+// settleDisplay settles them all, before the canvas is read (export, thumbnail, video). Zoomed out, the relief fades (the browser shrinks the
+// canvas without filtering it, and a fine weave would shimmer): full at LIGHT_FULL_ZOOM, none at
+// LIGHT_NONE_ZOOM device pixels a canvas pixel; a zoom that changes it presents again, once it settles.
+//
+// Its state is kept apart, per device: the device's own fields make V8 compile the dab loops slower (see
+// the constructor).
+var LIGHTING = new WeakMap();
+var LIGHT_SLICE_MS = 4;
+var LIGHT_FULL_ZOOM = 0.5;
+var LIGHT_NONE_ZOOM = 0.125;
+var LIGHT_REFADE_MS = 150;
+
+// The device's lighting state, made anew for a new canvas (`fresh`): waiting tiles' marks (LIT_WAIT: composited,
+// to light; COMPOSITE_WAIT: to composite and light), and their queue.
+var LIT_WAIT = 1;
+var COMPOSITE_WAIT = 2;
+
+Device.prototype.__lighting = function (fresh) {
+    //--
+    var s = LIGHTING.get(this);
+    if (!s) {
+        s = { on: true, marks: new Uint8Array(0), queue: new Int32Array(0), head: 0, tail: 0, tilesX: 0,
+              request: 0, applied: -1, refade: 0 };
+        LIGHTING.set(this, s);
+    }
+    if (fresh) {
+        if (s.request) {
+            (window.cancelIdleCallback || clearTimeout)(s.request);
+        }
+        clearTimeout(s.refade);
+        var tilesX = (this.canvasWidth + 31) >> 5, n = tilesX * ((this.canvasHeight + 31) >> 5);
+        s.marks = new Uint8Array(n);
+        s.queue = new Int32Array(n);
+        s.head = s.tail = s.request = s.refade = 0;
+        s.tilesX = tilesX;
+        s.applied = -1;
+    }
+    return s;
+};
+
+// Whether the display is lit at all: a device without a screen (recording/headless.js) does without.
+Device.prototype.setDisplayLighting = function (on) {
+    //--
+    this.__lighting(false).on = on;
+};
+
+// The relief's strength, in percent, shown at `zoom` (device px a canvas px; the screen's when left out): the
+// paper's texture, faded by the zoom; 0 without relief.
+Device.prototype.__reliefTexture = function (zoom) {
+    //--
+    var paper = this.doc.paper;
+    if (!paper.texture || !surfaceOf(paper.surface).relief) {
+        return 0;
+    }
+    if (zoom === undefined) {
+        zoom = this.cvTransform ? this.cvTransform.s * (window.devicePixelRatio || 1) : 1;
+    }
+    var fade = (zoom - LIGHT_NONE_ZOOM) / (LIGHT_FULL_ZOOM - LIGHT_NONE_ZOOM);
+    return Math.round(paper.texture * Math.min(1, Math.max(0, fade)));
+};
+
+// The relief's light table now, or null when there is none to show.
+Device.prototype.__reliefTable = function () {
+    //--
+    var s = LIGHTING.get(this);
+    return (s && !s.on) ? null : reliefTable(this.doc.paper.surface, this.__reliefTexture());
+};
+
+// Lights the rect of displayBuffer just composited.
+Device.prototype.__light = function (x0, y0, x1, y1) {
+    //--
+    var table = this.__reliefTable();
+    if (table !== null) {
+        lightRect(this.displayBuffer, this.canvasWidth, x0, y0, x1, y1, table, surfaceOf(this.doc.paper.surface).stagger);
+    }
+};
+
+// Settles waiting tile t (marked `mark`): composites it again if it waits for that, and lights it with `table`
+// (none: null). Returns its rect, [x0, y0, x1, y1].
+Device.prototype.__settleTile = function (t, mark, tilesX, table, stagger) {
+    //--
+    var W = this.canvasWidth, H = this.canvasHeight;
+    var x0 = (t % tilesX) << 5, y0 = ((t / tilesX) | 0) << 5, x1 = Math.min(x0 + 32, W), y1 = Math.min(y0 + 32, H);
+    if (mark === COMPOSITE_WAIT) {
+        composite(this.layers, this.activeLayerIndex, this.layers.length, this.displayBuffer, this.backBuffer, W, x0, y0, x1, y1);
+    }
+    if (table !== null) {
+        lightRect(this.displayBuffer, W, x0, y0, x1, y1, table, stagger);
+    }
+    TILE_RECT[0] = x0; TILE_RECT[1] = y0; TILE_RECT[2] = x1; TILE_RECT[3] = y1;
+    return TILE_RECT;
+};
+var TILE_RECT = [0, 0, 0, 0];
+
+// The back buffer was made again, over the whole display: the tiles waiting to be lit wait to be composited too.
+Device.prototype.__recompositePending = function () {
+    //--
+    var s = LIGHTING.get(this);
+    if (s) {
+        for (var i = s.head, marks = s.marks, queue = s.queue; i < s.tail; ++i) {
+            if (marks[queue[i]] === LIT_WAIT) {
+                marks[queue[i]] = COMPOSITE_WAIT;
+            }
+        }
+    }
+};
+
+// Settles the waiting tiles the rect touches, and shows them: a composite is about to rewrite part of them.
+Device.prototype.__lightPending = function (x0, y0, x1, y1) {
+    //--
+    var s = LIGHTING.get(this);
+    if (!s || s.head === s.tail) {
+        return;
+    }
+    var W = this.canvasWidth, H = this.canvasHeight, marks = s.marks, table, stagger = 0, first = true;
+    var bx0 = W, by0 = H, bx1 = 0, by1 = 0;
+    for (var ty = y0 >> 5, ty1 = (y1 + 31) >> 5; ty < ty1; ++ty) {
+        for (var tx = x0 >> 5, tx1 = (x1 + 31) >> 5; tx < tx1; ++tx) {
+            var t = tx + ty * s.tilesX, mark = marks[t];
+            if (mark) {
+                marks[t] = 0;
+                if (first) {
+                    table = this.__reliefTable();
+                    stagger = surfaceOf(this.doc.paper.surface).stagger;
+                    first = false;
+                }
+                if (mark === LIT_WAIT && table === null) {
+                    continue;               // the paper has no relief now: the composite is what shows
+                }
+                var r = this.__settleTile(t, mark, s.tilesX, table, stagger);
+                bx0 = Math.min(bx0, r[0]); by0 = Math.min(by0, r[1]); bx1 = Math.max(bx1, r[2]); by1 = Math.max(by1, r[3]);
+            }
+        }
+    }
+    if (bx0 < bx1) {
+        this.context.putImageData(this.displayImage, 0, 0, bx0, by0, bx1 - bx0, by1 - by0);
+    }
+};
+
+// Settles up to `ms` of waiting tiles (all of them for 0), in their queue's order, and shows them.
+Device.prototype.__lightSlice = function (s, ms) {
+    //--
+    if (LIGHTING.get(this) !== s) {
+        return;
+    }
+    var H = this.canvasHeight, marks = s.marks, queue = s.queue, tilesX = s.tilesX;
+    var table = this.__reliefTable(), stagger = surfaceOf(this.doc.paper.surface).stagger;
+    var t0 = performance.now();
+    // the tiles settled are shown in runs along a row of tiles
+    var rx0 = 0, rx1 = 0, ry = -1;
+    while (s.head < s.tail) {
+        var t = queue[s.head++], mark = marks[t];
+        if (!mark) {
+            continue;
+        }
+        marks[t] = 0;
+        if (mark === LIT_WAIT && table === null) {
+            continue;                   // the paper has no relief now: the composite is what shows
+        }
+        if (mark === COMPOSITE_WAIT && !this.backBufferValid) {
+            this.updateBackBuffer();
+            this.__recompositePending();
+        }
+        var r = this.__settleTile(t, mark, tilesX, table, stagger), ty = r[1] >> 5;
+        if (ty === ry && r[0] === rx1) {
+            rx1 = r[2];
+        } else {
+            if (ry >= 0) {
+                this.context.putImageData(this.displayImage, 0, 0, rx0, ry << 5, rx1 - rx0, Math.min(32, H - (ry << 5)));
+            }
+            rx0 = r[0]; rx1 = r[2]; ry = ty;
+        }
+        if (ms && performance.now() - t0 >= ms) {
+            break;
+        }
+    }
+    if (ry >= 0) {
+        this.context.putImageData(this.displayImage, 0, 0, rx0, ry << 5, rx1 - rx0, Math.min(32, H - (ry << 5)));
+    }
+    if (s.head === s.tail) {
+        s.head = s.tail = 0;
+    } else {
+        this.__scheduleLighting(s);
+    }
+};
+
+Device.prototype.__scheduleLighting = function (s) {
+    //--
+    if (s.request || s.head === s.tail) {
+        return;
+    }
+    var that = this;
+    var run = function () { s.request = 0; that.__lightSlice(s, LIGHT_SLICE_MS); };
+    s.request = window.requestIdleCallback ? window.requestIdleCallback(run, { timeout: 100 }) : setTimeout(run, 0);
+};
+
+// Settles every tile still waiting, now: what the canvas shows is then the whole lit picture.
+Device.prototype.settleDisplay = function () {
+    //--
+    var s = LIGHTING.get(this);
+    if (s && s.head !== s.tail) {
+        if (s.request) {
+            (window.cancelIdleCallback || clearTimeout)(s.request);
+            s.request = 0;
+        }
+        this.__lightSlice(s, 0);
+    }
+};
+
+// The tiles of the canvas on the screen, [x0, y0, x1, y1] in tiles, and whether they are lit at once: at a zoom of
+// LIGHT_FULL_ZOOM or more.
+Device.prototype.__visibleTiles = function () {
+    //--
+    var vis = this.__visibleRect(), zoom = this.cvTransform ? this.cvTransform.s * (window.devicePixelRatio || 1) : 1;
+    var v = [vis.x0 >> 5, vis.y0 >> 5, (vis.x1 + 31) >> 5, (vis.y1 + 31) >> 5];
+    return { v: v, now: zoom >= LIGHT_FULL_ZOOM && v[0] < v[2] && v[1] < v[3] };
+};
+
+// Marks every tile `mark` but those of the screen's tiles `v` when they are settled at once (`now`), and queues
+// them, the screen's first. A queue cut short goes on from the row where it stopped: a slider dragged on, far
+// out, settles the whole screen in turn, not its top again and again.
+Device.prototype.__queueTiles = function (s, v, now, mark) {
+    //--
+    var tilesX = s.tilesX, tilesY = (this.canvasHeight + 31) >> 5, queue = s.queue, marks = s.marks, n = 0;
+    var rows = v[3] - v[1], from = 0, ty, tx, t;
+    if (s.head < s.tail) {
+        ty = ((queue[s.head] / tilesX) | 0) - v[1];
+        from = (ty > 0 && ty < rows) ? ty : 0;
+    }
+    marks.fill(mark);
+    for (var k = 0; k < rows; ++k) {
+        ty = v[1] + (from + k) % rows;
+        for (tx = v[0]; tx < v[2]; ++tx) {
+            t = tx + ty * tilesX;
+            if (now) {
+                marks[t] = 0;
+            } else {
+                queue[n++] = t;
+            }
+        }
+    }
+    for (ty = 0; ty < tilesY; ++ty) {
+        for (tx = 0; tx < tilesX; ++tx) {
+            if (tx < v[0] || tx >= v[2] || ty < v[1] || ty >= v[3]) {
+                queue[n++] = tx + ty * tilesX;
+            }
+        }
+    }
+    s.head = 0;
+    s.tail = n;
+};
+
+// Presents the whole canvas with the relief `table`: the composite at once, lit at once where it is on the
+// screen at a zoom of LIGHT_FULL_ZOOM or more; its other tiles wait to be lit, those on the screen first.
+Device.prototype.__presentWhole = function (table) {
+    //--
+    var W = this.canvasWidth, H = this.canvasHeight, s = this.__lighting(false), vt = this.__visibleTiles(), v = vt.v;
+    composite(this.layers, this.activeLayerIndex, this.layers.length, this.displayBuffer, this.backBuffer, W, 0, 0, W, H);
+    if (vt.now) {
+        lightRect(this.displayBuffer, W, v[0] << 5, v[1] << 5, Math.min(v[2] << 5, W), Math.min(v[3] << 5, H), table,
+                  surfaceOf(this.doc.paper.surface).stagger);
+    }
+    this.__queueTiles(s, v, vt.now, LIT_WAIT);
+    this.context.putImageData(this.displayImage, 0, 0, 0, 0, W, H);
+    this.__scheduleLighting(s);
+};
+
+// Shows a change of the display's lighting alone (the paper's texture or surface, the relief's fade), the
+// painting unchanged: at a zoom of LIGHT_FULL_ZOOM or more, what is on the screen is composited and lit again at
+// once; the other tiles keep what they show until they are, in idle slices, those on the screen first.
+Device.prototype.relight = function () {
+    //--
+    var W = this.canvasWidth, H = this.canvasHeight, s = this.__lighting(false);
+    if (!W || !s.on) {
+        return;
+    }
+    if (!this.backBufferValid) {
+        this.present(0, 0, W, H);                   // the painting changed as well
+        return;
+    }
+    var vt = this.__visibleTiles(), v = vt.v;
+    s.applied = this.__reliefTexture();
+    this.__queueTiles(s, v, vt.now, COMPOSITE_WAIT);
+    if (vt.now) {
+        var x0 = v[0] << 5, y0 = v[1] << 5, x1 = Math.min(v[2] << 5, W), y1 = Math.min(v[3] << 5, H);
+        composite(this.layers, this.activeLayerIndex, this.layers.length, this.displayBuffer, this.backBuffer, W, x0, y0, x1, y1);
+        this.__light(x0, y0, x1, y1);
+        this.context.putImageData(this.displayImage, 0, 0, x0, y0, x1 - x0, y1 - y0);
+    }
+    this.__scheduleLighting(s);                     // (a slice on its way runs the new queue)
+};
+
+// A zoom that changes the relief's fade lights the painting again, once it settles.
+Device.prototype.__refadeRelief = function () {
+    //--
+    var s = LIGHTING.get(this);
+    if (!s || !s.on || !this.doc || !this.canvasWidth || this.__reliefTexture() === s.applied) {
+        return;
+    }
+    var that = this;
+    clearTimeout(s.refade);
+    s.refade = setTimeout(function () {
+        s.refade = 0;
+        if (LIGHTING.get(that) === s && that.canvasWidth && that.__reliefTexture() !== s.applied) {
+            that.relight();
+        }
+    }, LIGHT_REFADE_MS);
 };
 
 Device.prototype.present = function (x0, y0, x1, y1) {
     //--
+    var W = this.canvasWidth, H = this.canvasHeight;
+    if (x0 <= 0 && y0 <= 0 && x1 >= W && y1 >= H) {
+        var s = this.__lighting(false), table = this.__reliefTable();
+        s.head = s.tail = 0;                        // all composited again below
+        s.applied = this.__reliefTexture();
+        if (table !== null) {
+            if (!this.backBufferValid) {
+                this.updateBackBuffer();
+            }
+            this.__presentWhole(table);
+            return;
+        }
+    }
     this.__composite(x0, y0, x1, y1);
 
     //--
     this.context.putImageData(this.displayImage, 0, 0, x0, y0, x1 - x0, y1 - y0);
+};
+
+// Presents only the part of the canvas on the screen (its bounding box, whatever the view's zoom and turn):
+// for previews that redraw the whole painting while a slider is dragged.
+Device.prototype.presentVisible = function () {
+    //--
+    var r = this.__visibleRect();
+    if (r.x0 < r.x1 && r.y0 < r.y1) {
+        this.present(r.x0, r.y0, r.x1, r.y1);      // the whole canvas when it is all on the screen: see present
+    }
+};
+
+// The part of the canvas in the window: the bounding box, in canvas px, of the window's corners.
+Device.prototype.__visibleRect = function () {
+    //--
+    // a present may come while the layout still changes (a turn of the device): the place it measures is not
+    // kept for input, which measures it again itself
+    var remeasure = this.positionChanged;
+    var W = window.innerWidth, H = window.innerHeight;
+    var x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    var corners = [[0, 0], [W, 0], [0, H], [W, H]];
+    for (var i = 0; i < 4; ++i) {
+        var c = this.toCanvasCoords(corners[i][0], corners[i][1]);
+        x0 = Math.min(x0, c.x); y0 = Math.min(y0, c.y); x1 = Math.max(x1, c.x); y1 = Math.max(y1, c.y);
+    }
+    if (remeasure) {
+        this.positionChanged = true;
+    }
+    return { x0: Math.max(0, Math.floor(x0) - 1), y0: Math.max(0, Math.floor(y0) - 1),
+             x1: Math.min(this.canvasWidth, Math.ceil(x1) + 1), y1: Math.min(this.canvasHeight, Math.ceil(y1) + 1) };
 };
 
 Device.prototype.beginStroke = function (pageX, pageY, pressure, pointerType) {
@@ -3248,6 +3695,7 @@ Device.prototype.updateTransform = function (cvTransform) {
     // any transform but the automatic fit is the user's view (hand tool, wheel, gestures)
     this.viewIsFit = !!this.__fitting;
     this.__showViewInfo();
+    this.__refadeRelief();
 };
 
 // The zoom and angle of a user's view, on a button that returns to the fit.

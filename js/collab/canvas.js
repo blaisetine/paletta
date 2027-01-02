@@ -694,7 +694,7 @@ export class CanvasSession {
         const d = this.device;
         const layers = d.layers.map(l => ({ opacity: l.canonicalOpacity, blendMode: l.blendMode, visible: l.visible,
                                             locked: l.locked, colorBuffer: l.colorBuffer.slice(), ID: l.ID }));
-        return { name, width: d.canvasWidth, height: d.canvasHeight, bgColor: d.bgColor, layers };
+        return { name, width: d.canvasWidth, height: d.canvasHeight, bgColor: d.bgColor, paper: { ...d.doc.paper }, layers };
     }
 
     _track(p) {
