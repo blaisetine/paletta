@@ -1121,7 +1121,7 @@ Gallery.prototype.__downloadBundle = function (painting) {
     });
 };
 
-// A video plays the recording in real time (its options asked first): the player shows it, with its progress and Cancel.
+// A video of the recording (its options asked first): the player shows it as it is made, with its progress and Cancel.
 Gallery.prototype.__exportVideo = function (project) {
     //--
     var that = this;

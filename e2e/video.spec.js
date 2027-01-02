@@ -3,9 +3,12 @@
 // compared with a screenshot of the page at the same moment.
 //   The panels painted from the page: Chromium and WebKit (the engine of Safari on iPad, where the canvas must
 //   also stay clean for a video to be recorded from it).
-//   A recording's video, and its options (the toolbar and panels left out, pauses skipped): Chromium (Playwright's
-//   WebKit on Linux records no video: it has no MediaRecorder).
-//   The toolbar painted again in part: Chromium (Playwright's WebKit saves no recording to open in the player).
+//   A recording's video, and its options (the toolbar and panels left out, pauses skipped): Chromium. Made frame by
+//   frame (WebCodecs): every frame at its time however long it takes to paint, the voice in sync, a file that
+//   plays and seeks in a <video>; where the browser encodes no video, recorded in real time (MediaRecorder).
+//   Playwright's WebKit on Linux makes no video (its VideoEncoder takes no codec, it has no MediaRecorder) and saves
+//   no recording to open in the player.
+//   The toolbar painted again in part: Chromium (the same: no recording to open in WebKit).
 import { test, expect } from '@playwright/test';
 import { writeFileSync } from 'fs';
 
@@ -211,8 +214,10 @@ test('the toolbar painted again only where a button changed (a tap, a tool picke
   expect(errors).toEqual([]);
 });
 
+const NO_VIDEO = 'Playwright\'s WebKit on Linux makes no video: its VideoEncoder takes no codec, and it has no MediaRecorder';
+
 test('a video shows the toolbar and the panels as the player shows them', async ({ page, browserName }, info) => {
-  test.skip(browserName === 'webkit', 'no MediaRecorder in Playwright\'s WebKit on Linux');
+  test.skip(browserName === 'webkit', NO_VIDEO);
   const errors = [];
   page.on('pageerror', (e) => errors.push(e.message));
   await openPainting(page);
@@ -275,7 +280,7 @@ test('a video shows the toolbar and the panels as the player shows them', async 
     let shot = null;
     pl._videoFrame = (out, canvas) => {
       const f = orig(out, canvas);
-      const g = (time) => { f(time); if (!shot && time >= t) shot = out.toDataURL('image/png'); };
+      const g = (time, v) => { f(time, v); if (!shot && time >= t) shot = out.toDataURL('image/png'); };
       g.ready = f.ready;
       g.dispose = f.dispose;
       return g;
@@ -294,7 +299,7 @@ test('a video shows the toolbar and the panels as the player shows them', async 
 });
 
 test('Export video asks for its options: the toolbar and panels left out, pauses skipped make a shorter video', async ({ page, browserName }) => {
-  test.skip(browserName === 'webkit', 'no MediaRecorder in Playwright\'s WebKit on Linux');
+  test.skip(browserName === 'webkit', NO_VIDEO);
   const errors = [];
   page.on('pageerror', (e) => errors.push(e.message));
   await openPainting(page);
@@ -350,20 +355,251 @@ test('Export video asks for its options: the toolbar and panels left out, pauses
     let overlay = 'not made';
     pl._videoFrame = (out, canvas, options) => {
       const f = orig(out, canvas, options);
-      const g = (t) => { f(t); overlay = f.stats(); };
+      const g = (t, v) => { f(t, v); overlay = f.stats(); };
       g.ready = f.ready;
       g.dispose = f.dispose;
       return g;
     };
     const t0 = performance.now();
     const blob = await pl.exportVideo(() => {}, { ui: false, skipPauses: true });
+    const ms = performance.now() - t0;
     pl._videoFrame = orig;
-    return { size: blob.size, ms: performance.now() - t0, duration: pl.duration, overlay };
+    const { skipPauses } = await import('/js/recording/player.js'), { readMp4 } = await import('/tests/mp4Reader.js');
+    const video = readMp4(new Uint8Array(await blob.arrayBuffer())).tracks.find(t => t.handler === 'vide');
+    return { size: blob.size, ms, duration: pl.duration, overlay, skipped: skipPauses(pl._activity(false), pl.duration).duration,
+             frames: video.samples.length, length: video.duration / video.timescale * 1000 };
   });
   console.log(JSON.stringify(made));
   expect(made.size).toBeGreaterThan(1000);
   expect(made.overlay, 'no toolbar and panels painted').toBe(null);
   expect(made.duration).toBeGreaterThan(6000);
   expect(made.ms, 'the video made without the pause').toBeLessThan(made.duration - 3000);
+  // as long as the recording without its pause, to the frame
+  expect(made.frames).toBe(Math.ceil(made.skipped * 30 / 1000));
+  expect(made.length - made.skipped).toBeGreaterThanOrEqual(0);
+  expect(made.length - made.skipped).toBeLessThan(1000 / 30);
+  expect(errors).toEqual([]);
+});
+
+// A recording made here: `steps` while it records (`voice`: with the microphone, Chromium's fake one), then opened.
+async function recordAndOpen(page, steps, { voice = false } = {}) {
+  await openPainting(page);
+  await tap(page, 'toolbar-record');
+  if (voice) await page.locator('#collab-rec-audio').check();
+  await page.locator('#collab-rec-start').click();
+  await expect(page.locator('#collab-canvas-status')).toHaveText(voice ? 'Recording your canvas and your voice' : 'Recording your canvas');
+  await steps();
+  await tap(page, 'toolbar-record');
+  await expect.poll(() => page.evaluate(() => !!document.querySelector('.toast button')), { timeout: 20000 }).toBe(true);
+  await page.locator('.toast button', { hasText: 'Open' }).click();
+  await expect.poll(() => page.evaluate(() => !!(app.gallery.player && app.gallery.player.isOpen)), { timeout: 20000 }).toBe(true);
+}
+
+async function strokes(page) {
+  const box = await page.locator('#canvas').boundingBox();
+  for (const y of [200, 300]) {
+    await page.mouse.move(box.x + 240, box.y + y);
+    await page.mouse.down();
+    await page.mouse.move(box.x + 400, box.y + y + 60, { steps: 10 });
+    await page.mouse.up();
+    await page.waitForTimeout(400);
+  }
+}
+
+test('a video is made frame by frame: every frame at its time, even at 100 ms a frame to paint; it plays and seeks as painted', async ({ page, browserName }) => {
+  test.skip(browserName === 'webkit', NO_VIDEO);
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  await recordAndOpen(page, async () => {
+    await strokes(page);
+    await tap(page, 'toolbar-colorPicker');                             // a panel opened: a frame that paints it
+    await page.waitForTimeout(500);
+    await tap(page, 'toolbar-colorPicker');
+    await tap(page, 'toolbar-layers');
+    await page.waitForTimeout(500);
+    await tap(page, 'toolbar-layers');
+    await page.waitForTimeout(300);
+  });
+
+  // an export whose frames are painted as they come, some kept to compare with the video; `slow`: each takes 100 ms
+  const exportIn = (slow) => page.evaluate(async (slow) => {
+    const { readMp4 } = await import('/tests/mp4Reader.js');
+    const pl = app.gallery.player, orig = pl._videoFrame.bind(pl);
+    const kept = new Map(), keep = [10, 40, 70], hashes = [];
+    let frames = 0, W = 0, H = 0;
+    pl._videoFrame = (out, canvas, options) => {
+      const f = orig(out, canvas, options);
+      W = out.width; H = out.height;
+      const g = (t, v) => {
+        f(t, v);
+        const px = out.getContext('2d').getImageData(0, 0, W, H).data;
+        if (keep.includes(frames)) kept.set(frames, px);
+        let h = 0;
+        for (let k = 0; k < px.length; k += 3) h = (h * 31 + px[k]) | 0;
+        hashes.push(h);
+        frames++;
+        if (slow) { const until = performance.now() + 100; while (performance.now() < until); }
+      };
+      g.ready = f.ready;
+      g.dispose = f.dispose;
+      return g;
+    };
+    const t0 = performance.now();
+    const blob = await pl.exportVideo(() => {});
+    const ms = performance.now() - t0;
+    pl._videoFrame = orig;
+    const track = readMp4(new Uint8Array(await blob.arrayBuffer())).tracks.find(t => t.handler === 'vide');
+    // the file in a <video>: its length and size, and frame i seeked to (the middle of its time) against the one painted
+    const el = document.createElement('video');
+    el.muted = true;
+    el.src = URL.createObjectURL(blob);
+    await new Promise((ok, err) => { el.onloadeddata = ok; el.onerror = () => err(new Error('the video does not load: ' + (el.error && el.error.message))); });
+    const c = document.createElement('canvas');
+    c.width = W; c.height = H;
+    const ctx = c.getContext('2d', { willReadFrequently: true });
+    const diffs = {};
+    for (const i of [...keep, 'end']) {
+      el.currentTime = i === 'end' ? el.duration - 0.5 / 30 : (i + 0.5) / 30;
+      await new Promise((ok) => { el.onseeked = ok; });
+      if (i === 'end') break;
+      ctx.drawImage(el, 0, 0, W, H);
+      const a = ctx.getImageData(0, 0, W, H).data, b = kept.get(i);
+      let sum = 0;
+      for (let k = 0; k < a.length; k += 4) sum += Math.abs(a[k] - b[k]) + Math.abs(a[k + 1] - b[k + 1]) + Math.abs(a[k + 2] - b[k + 2]);
+      diffs[i] = sum / (a.length / 4 * 3);
+    }
+    URL.revokeObjectURL(el.src);
+    return { ms, frames, duration: pl.duration, type: blob.type, size: blob.size, W, H, width: el.videoWidth, height: el.videoHeight,
+             seconds: el.duration, timescale: track.timescale, samples: track.samples.map(s => [s.time, s.duration, s.sync]), diffs, hashes };
+  }, slow);
+
+  const check = (made) => {
+    const n = Math.ceil(made.duration * 30 / 1000);
+    expect(made.type).toBe('video/mp4');
+    expect(made.frames, 'frames painted').toBe(n);
+    expect(made.timescale).toBe(30000);
+    expect(made.samples.length, 'frames in the file').toBe(n);
+    // every frame at i / 30 s for 1 / 30 s: no gap, none twice; a keyframe every 2 s
+    expect(made.samples.filter((s, i) => s[0] !== i * 1000 || s[1] !== 1000)).toEqual([]);
+    expect(made.samples.map((s, i) => [i, s[2]]).filter(([i, key]) => key !== (i % 60 === 0))).toEqual([]);
+    // as long as the recording (to the frame), the screen's size
+    expect(made.seconds * 1000 - made.duration).toBeGreaterThanOrEqual(0);
+    expect(made.seconds * 1000 - made.duration).toBeLessThan(1000 / 30);
+    expect([made.width, made.height]).toEqual([made.W, made.H]);
+    // each frame seeked to is the frame painted, but for the compression
+    expect(Object.keys(made.diffs)).toEqual(['10', '40', '70']);
+    for (const i in made.diffs) expect(made.diffs[i], 'frame ' + i).toBeLessThan(3);
+  };
+
+  const slow = await exportIn(true);
+  console.log('slow', JSON.stringify({ ...slow, samples: slow.samples.length, hashes: undefined }));
+  check(slow);
+  expect(slow.ms, 'each frame took 100 ms to paint').toBeGreaterThan(slow.frames * 100);
+
+  const fast = await exportIn(false);
+  console.log('normal', JSON.stringify({ ...fast, samples: fast.samples.length, hashes: undefined }));
+  check(fast);
+  expect(fast.ms, 'faster than real time').toBeLessThan(fast.duration);
+  // the same frames, whatever each took to paint: the toolbar's glows and the panels' animations follow the video
+  expect(fast.hashes.map((h, i) => (h === slow.hashes[i] ? '.' : 'X')).join('')).toBe('.'.repeat(fast.frames));
+
+  // Cancel during the export: it stops (an AbortError), and the player makes the next one
+  const cancelled = await page.evaluate(async () => {
+    const pl = app.gallery.player;
+    let at = 0;
+    const result = await pl.exportVideo((f) => { at = f; if (f >= 0.3) pl.cancelExport(); }).then(() => 'made', (e) => e.name);
+    return { result, at, exporting: pl.exporting, again: (await pl.exportVideo(() => {})).size };
+  });
+  expect(cancelled.result).toBe('AbortError');
+  expect(cancelled.at).toBeLessThan(0.5);
+  expect(cancelled.exporting).toBe(false);
+  expect(cancelled.again).toBeGreaterThan(1000);
+
+  // without a video encoder: recorded in real time, as before
+  const recorded = await page.evaluate(async () => {
+    const pl = app.gallery.player, VE = window.VideoEncoder;
+    window.VideoEncoder = undefined;
+    try {
+      const t0 = performance.now();
+      const blob = await pl.exportVideo(() => {});
+      return { ms: performance.now() - t0, type: blob.type, size: blob.size, duration: pl.duration };
+    } finally {
+      window.VideoEncoder = VE;
+    }
+  });
+  console.log('recorded', JSON.stringify(recorded));
+  expect(recorded.type).toMatch(/^video\/(webm|mp4)/);
+  expect(recorded.size).toBeGreaterThan(1000);
+  expect(recorded.ms, 'in real time').toBeGreaterThan(recorded.duration);
+  expect(errors).toEqual([]);
+});
+
+test('the voice of each sitting is in the video where the sitting plays, in sync within a frame', async ({ page, browserName }) => {
+  test.skip(browserName === 'webkit', NO_VIDEO);
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  await recordAndOpen(page, async () => {
+    await strokes(page);
+    await page.waitForTimeout(2500);                                    // the fake microphone's beeps
+  }, { voice: true });
+
+  const made = await page.evaluate(async () => {
+    const { readMp4 } = await import('/tests/mp4Reader.js');
+    const pl = app.gallery.player, blob = pl.blob;
+    // two sittings of the same recording, back to back
+    const onClose = pl.onClose;
+    pl.onClose = null;
+    await pl.open([blob, blob], { continues: [false, true] });
+    pl.onClose = onClose;
+    const decode = async (b) => (await new OfflineAudioContext(1, 1, 48000).decodeAudioData(await b.arrayBuffer())).getChannelData(0);
+    const source = await decode(pl._audios[0].blob);
+    // what the video should hold: each sitting's voice from its start, cut at its end
+    const segs = pl.engine.segments, n = Math.round(pl.duration * 48);
+    const want = new Float32Array(n);
+    for (const s of segs) {
+      const from = Math.round(s.offset * 48), to = Math.min(n, Math.round((s.offset + s.duration) * 48));
+      want.set(source.subarray(0, Math.max(0, to - from)), from);
+    }
+    const peak = want.reduce((m, x) => Math.max(m, Math.abs(x)), 0);
+    // where a sound starts after 50 ms of quiet (a third of the peak)
+    const onsets = (x) => {
+      const out = [];
+      let quiet = 0;
+      for (let i = 0; i < x.length; i++) {
+        if (Math.abs(x[i]) >= peak / 3) { if (quiet >= 2400) out.push(i); quiet = 0; } else quiet++;
+      }
+      return out;
+    };
+    const run = async () => {
+      const file = await pl.exportVideo(() => {});
+      const mp4 = readMp4(new Uint8Array(await file.arrayBuffer()));
+      const got = await decode(file);
+      const a = onsets(want), b = onsets(got);
+      const off = a.map(i => { const j = b.reduce((best, k) => (Math.abs(k - i) < Math.abs(best - i) ? k : best), Infinity); return (j - i) / 48; });
+      const audio = mp4.tracks.find(t => t.handler === 'soun'), video = mp4.tracks.find(t => t.handler === 'vide');
+      return { onsets: a.length, found: b.length, off, worst: Math.max(...off.map(Math.abs)), codec: audio && audio.entry.type,
+               audioMs: audio && audio.duration / audio.timescale * 1000, videoMs: video.duration / video.timescale * 1000,
+               decodedMs: got.length / 48 };
+    };
+    const streamed = await run();
+    // decoded whole (decodeAudioData), as where AudioDecoder cannot decode the recording
+    const AD = window.AudioDecoder;
+    window.AudioDecoder = undefined;
+    let whole;
+    try { whole = await run(); } finally { window.AudioDecoder = AD; }
+    return { duration: pl.duration, segments: segs.map(s => [s.offset, s.duration]), peak, streamed, whole };
+  });
+  console.log(JSON.stringify(made));
+  expect(made.segments.length).toBe(2);
+  expect(made.peak).toBeGreaterThan(0.05);
+  for (const run of [made.streamed, made.whole]) {
+    expect(run.codec).toMatch(/^(mp4a|Opus)$/);
+    expect(run.onsets, 'beeps in both sittings').toBeGreaterThanOrEqual(4);
+    expect(run.found).toBe(run.onsets);
+    expect(run.worst, 'the voice off by (ms)').toBeLessThan(1000 / 30);
+    // the voice as long as the video, to the frame
+    expect(Math.abs(run.audioMs - run.videoMs)).toBeLessThan(1000 / 30);
+    expect(Math.abs(run.decodedMs - run.videoMs)).toBeLessThan(1000 / 30);
+  }
   expect(errors).toEqual([]);
 });
